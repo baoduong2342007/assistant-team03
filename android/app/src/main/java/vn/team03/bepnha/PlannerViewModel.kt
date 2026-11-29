@@ -695,21 +695,28 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
                     revisingProposal = null
                     "Các món đã khớp với thực đơn đang dùng."
                 } else reply.text
+                // Screen changes the user did not ask for become buttons, so the reply stays on screen.
+                val (offered, kept) = proposal.actions.zip(proposal.descriptions).partition { (action, _) ->
+                    AssistantLinks.leavesChat(action) &&
+                        !AssistantLinks.requested(turn.prompt, action, engine.recipes[action.recipeId]?.name)
+                }
+                val runnable = proposal.copy(actions = kept.map { it.first }, descriptions = kept.map { it.second })
                 unansweredMessageIds -= turn.messageId
                 assistantHistory = assistantHistory + AssistantChatMessage("assistant", replyText.take(8000),
                     (reply.recipeIds + proposal.actions.filter { it.type == AssistantActionType.open_recipe }.mapNotNull { it.recipeId }).distinct(),
-                    id = responseId, source = reply.source, notice = reply.notice)
-                if (proposal.needsConfirmation) {
+                    id = responseId, source = reply.source, notice = reply.notice,
+                    links = offered.map { it.first }.filter { AssistantLinks.label(it) != null }.distinct())
+                if (runnable.needsConfirmation) {
                     offeredMeals = null
                     revisingProposal = null
-                    assistantProposal = proposal
+                    assistantProposal = runnable
                 } else {
                     // READ and LOW actions run now (LOW can be undone). The response is complete
                     // before navigation/actions can invalidate the turn.
                     activeTurn = null
                     assistantBusy = false
-                    if (proposal.actions.any { it.mutates }) revisingProposal = null
-                    executeAssistantActions(proposal, confirmed = false)
+                    if (runnable.actions.any { it.mutates }) revisingProposal = null
+                    executeAssistantActions(runnable, confirmed = false)
                 }
             } catch (exception: CancellationException) {
                 throw exception
@@ -831,27 +838,44 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
         }
         actions.forEach { action ->
             when (action.type) {
-                AssistantActionType.navigate -> {
-                    update(state.copy(date = action.date, meal = action.meal)); navigate(requireNotNull(action.screen))
-                }
-                AssistantActionType.open_recipe -> {
-                    update(state.copy(date = action.date, meal = action.meal))
-                    openRecipe(requireNotNull(action.recipeId))
-                }
+                AssistantActionType.navigate, AssistantActionType.open_recipe, AssistantActionType.open_sheet,
+                AssistantActionType.close_assistant, AssistantActionType.start_cook_along -> openScreen(action)
                 AssistantActionType.select_meal -> if (action.date in days) update(state.copy(date = action.date, meal = action.meal))
-                AssistantActionType.open_sheet -> {
-                    update(state.copy(date = action.date, meal = action.meal))
-                    if (action.option == "reminder") openReminders() else openSwap(requireNotNull(action.index))
-                }
-                AssistantActionType.close_assistant -> closeAssistant()
                 AssistantActionType.share_shopping_list ->
                     effect = PlannerEffect.Share(shoppingText(action.date, if (action.option == "day") engine.meals.toSet() else setOf(action.meal)))
                 AssistantActionType.add_to_calendar -> effect = PlannerEffect.Calendar(engine.timeline(state, action.date, action.meal))
                 AssistantActionType.request_permission ->
                     effect = if (action.option == "exact_alarms") PlannerEffect.ExactAlarms else PlannerEffect.Notifications
-                AssistantActionType.start_cook_along -> startCookAlong(action.date, action.meal)
                 else -> Unit
             }
+        }
+    }
+
+    /** A button under a chat reply ("Mở Đi chợ", "Nấu cùng tôi"); checked again because the week may have moved on. */
+    fun openAssistantLink(action: AssistantAction) {
+        if (!assistantVisible || assistantBusy || assistantProposal != null || !AssistantLinks.leavesChat(action)) return
+        try {
+            commands.apply(state, action, today, System.currentTimeMillis())
+        } catch (exception: IllegalArgumentException) {
+            assistantHistory = assistantHistory + AssistantChatMessage("assistant",
+                "Không mở được: ${exception.message ?: "bữa này không còn trong thực đơn."}", source = AssistantSource.SYSTEM)
+            return
+        }
+        openScreen(action)
+    }
+
+    private fun openScreen(action: AssistantAction) {
+        fun selectTarget() { if (!action.global && action.date in days) update(state.copy(date = action.date, meal = action.meal)) }
+        when (action.type) {
+            AssistantActionType.navigate -> { selectTarget(); navigate(requireNotNull(action.screen)) }
+            AssistantActionType.open_recipe -> { selectTarget(); openRecipe(requireNotNull(action.recipeId)) }
+            AssistantActionType.open_sheet -> {
+                selectTarget()
+                if (action.option == "reminder") openReminders() else openSwap(requireNotNull(action.index))
+            }
+            AssistantActionType.close_assistant -> closeAssistant()
+            AssistantActionType.start_cook_along -> startCookAlong(action.date, action.meal)
+            else -> Unit
         }
     }
     fun assistantSuggestions(): List<String> = when {

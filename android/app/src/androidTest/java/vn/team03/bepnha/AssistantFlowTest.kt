@@ -43,6 +43,9 @@ class AssistantFlowTest {
             vm().openAssistant(); vm().askAssistant("Xem đậu hũ")
         }
         compose.waitUntil(5000) { !vm().assistantBusy }
+        // "Xem đậu hũ" does not name the recipe in full, so the reply stays on screen with a button to open it.
+        compose.runOnIdle { assertNull(vm().sheet) }
+        compose.onNodeWithText("Xem Đậu hũ sốt cà chua").performScrollTo().performClick()
         compose.onNodeWithContentDescription("Đóng").performClick()
         compose.onNodeWithText("Công thức bạn cần").assertExists()
         compose.activityRule.scenario.recreate()

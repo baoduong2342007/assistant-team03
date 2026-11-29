@@ -55,7 +55,12 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge(SystemBarStyle.light(paper, paper), SystemBarStyle.light(surface, surface))
         if (Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = false
         ReminderStore.createChannel(this)
-        planner.openNotification(intent)
+        // A reminder tap is handled once. Recreation (rotation, dark mode, restore after the process was killed)
+        // and reopening from Recents bring back the same intent; handling it again would close the chat and
+        // drop its pending answer. New taps arrive in onNewIntent.
+        if (savedInstanceState == null && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) {
+            planner.openNotification(intent)
+        }
         val actions = NativeActions(::requestNotifications, ::requestExactAlarms, ::openCalendar, { text ->
             getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Bếp Nhà", text))
             planner.showMessage("Đã sao chép danh sách đi chợ.")

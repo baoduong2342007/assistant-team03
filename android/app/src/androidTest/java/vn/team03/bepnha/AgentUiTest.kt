@@ -88,6 +88,64 @@ class AgentUiTest {
         compose.runOnIdle { assertFalse(recipe in vm().state.favorites) }
     }
 
+    @Test fun replyThatPointsToAnotherScreenStaysReadableAndOffersButtons() {
+        compose.runOnIdle {
+            val date = vm().state.date
+            vm().assistantTransport = { _, _, _ ->
+                AssistantReply("Bữa tối còn thiếu hành lá. Bạn qua màn hình đi chợ để xem chi tiết nhé.", listOf(
+                    AssistantAction(AssistantActionType.navigate, date, Meal.DINNER, screen = Screen.SHOPPING),
+                    AssistantAction(AssistantActionType.start_cook_along, date, Meal.DINNER),
+                    AssistantAction(AssistantActionType.close_assistant, date, Meal.DINNER),
+                ))
+            }
+            vm().openAssistant()
+            vm().askAssistant("Còn thiếu nguyên liệu gì cho bữa tối?")
+        }
+        compose.waitUntil(5000) { !vm().assistantBusy }
+        compose.runOnIdle {
+            assertTrue("chat stays open", vm().assistantVisible)
+            assertEquals(Screen.TODAY, vm().screen)
+            assertNull(vm().cookAlong)
+        }
+        compose.onNodeWithText("Bữa tối còn thiếu hành lá", substring = true).assertIsDisplayed()
+        compose.onNodeWithTag("assistant-link-start_cook_along").assertExists()
+        compose.onNodeWithTag("assistant-link-close_assistant").assertExists()
+        compose.onNodeWithTag("assistant-link-navigate").performScrollTo().assertTextEquals("Mở Đi chợ").performClick()
+        compose.runOnIdle {
+            assertFalse(vm().assistantVisible)
+            assertEquals(Screen.SHOPPING, vm().screen)
+            assertEquals(Meal.DINNER, vm().state.meal)
+        }
+    }
+
+    @Test fun askingToOpenAScreenStillOpensIt() {
+        compose.runOnIdle {
+            val state = vm().state
+            vm().assistantTransport = { _, _, _ ->
+                AssistantReply("Mở danh sách đi chợ.", listOf(AssistantAction(AssistantActionType.navigate, state.date, state.meal, screen = Screen.SHOPPING)))
+            }
+            vm().openAssistant()
+            vm().askAssistant("Mở danh sách đi chợ")
+        }
+        compose.waitUntil(5000) { !vm().assistantVisible }
+        compose.runOnIdle { assertEquals(Screen.SHOPPING, vm().screen) }
+    }
+
+    @Test fun cookAlongButtonStartsCookingFromTheChat() {
+        compose.runOnIdle {
+            val state = vm().state
+            vm().assistantTransport = { _, _, _ ->
+                AssistantReply("Món mặn nấu trước, canh nấu sau.", listOf(AssistantAction(AssistantActionType.start_cook_along, state.date, state.meal)))
+            }
+            vm().openAssistant()
+            vm().askAssistant("Nấu món nào trước?")
+        }
+        compose.waitUntil(5000) { !vm().assistantBusy }
+        compose.runOnIdle { assertNull(vm().cookAlong); assertTrue(vm().assistantVisible) }
+        compose.onNodeWithTag("assistant-link-start_cook_along").performScrollTo().performClick()
+        compose.runOnIdle { assertNotNull(vm().cookAlong); assertFalse(vm().assistantVisible) }
+    }
+
     @Test fun clearingHistoryAsksFirstAndKeepsMealData() {
         compose.runOnIdle {
             vm().assistantTransport = { _, _, _ -> AssistantReply("Món nấu nhanh có trứng chiên.", emptyList()) }

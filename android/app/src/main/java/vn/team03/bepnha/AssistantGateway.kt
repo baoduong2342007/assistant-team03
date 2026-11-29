@@ -16,6 +16,8 @@ data class AssistantChatMessage(
     val source: AssistantSource = AssistantSource.AI,
     val notice: String? = null,
     val at: Long = System.currentTimeMillis(),
+    /** Screen-changing actions offered as buttons under the reply (see [AssistantLinks]); never saved to the device. */
+    val links: List<AssistantAction> = emptyList(),
 )
 data class AssistantMealSuggestion(
     val id: Int,
