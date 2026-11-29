@@ -232,7 +232,9 @@ data class AssistantMealCard(
                                 verticalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
                                 links.forEach { (action, label) ->
-                                    OutlinedButton(onClick = { onLink(action) }, shape = RoundedCornerShape(14.dp),
+                                    // Leaving now would drop the answer being prepared or the open proposal.
+                                    OutlinedButton(onClick = { onLink(action) }, enabled = !ui.busy && ui.proposal.isEmpty(),
+                                        shape = RoundedCornerShape(14.dp),
                                         border = BorderStroke(1.dp, KitchenGreen),
                                         modifier = Modifier.heightIn(min = 48.dp).testTag("assistant-link-${action.type.name}")) {
                                         Text(label, style = MaterialTheme.typography.labelLarge)

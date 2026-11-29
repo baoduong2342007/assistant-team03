@@ -29,12 +29,40 @@ class AssistantLinksTest {
         assertFalse(AssistantLinks.requested("Nhắc mình chuẩn bị bữa này", action(AssistantActionType.open_sheet, option = "reminder")))
     }
 
+    /** Words that read like "mở" or "qua" once accents are dropped (review of PR #45). */
+    @Test fun lookalikeWordsDoNotOpenAScreen() {
+        listOf(
+            "Đắt quá mua gì rẻ hơn?" to Screen.SHOPPING, "Hôm qua mua gì?" to Screen.SHOPPING,
+            "Ít dầu mỡ mua gì nấu?" to Screen.SHOPPING, "Đắt quá mua đồ khác thôi" to Screen.SHOPPING,
+            "Hôm qua thực đơn có gì?" to Screen.PLAN, "Ăn ít mỡ thực đơn nào hợp?" to Screen.PLAN,
+            "Ăn ít mỡ, thực đơn nhẹ thôi" to Screen.PLAN, "Hôm qua thực đơn nhiều thịt quá" to Screen.PLAN,
+            "Hôm qua vào bếp lúc mấy giờ?" to Screen.COOK, "Ngon quá bếp nhà ơi" to Screen.COOK,
+            "Món ít dầu mỡ hôm nay ăn gì?" to Screen.TODAY, "Món ít dầu mỡ hôm nay nhé" to Screen.TODAY,
+            // Typed without accents: the words that are left still do not name a screen.
+            "dat qua mua do khac" to Screen.SHOPPING, "ngon qua bep nha oi" to Screen.COOK, "hom qua thuc don nhieu thit" to Screen.PLAN,
+        ).forEach { (prompt, screen) -> assertFalse(prompt, AssistantLinks.requested(prompt, open(screen))) }
+        listOf("Thịt kho nấu cùng trứng được không?", "Cải xanh nấu cùng gì ngon?", "Thịt kho nấu cùng trứng cút",
+            "Mấy giờ bắt đầu nấu cơm?", "Khi nào bắt đầu nấu").forEach {
+            assertFalse(it, AssistantLinks.requested(it, action(AssistantActionType.start_cook_along)))
+        }
+        assertFalse(AssistantLinks.requested("Để thạch đông lại", action(AssistantActionType.close_assistant)))
+    }
+
+    @Test fun questionsNeverCountAsARequest() {
+        assertFalse(AssistantLinks.requested("Mở thực đơn ở đâu?", open(Screen.PLAN)))
+        assertFalse(AssistantLinks.requested("Bắt đầu nấu được không", action(AssistantActionType.start_cook_along)))
+    }
+
     @Test fun plainRequestsOpenTheScreenAtOnce() {
         assertTrue(AssistantLinks.requested("Mở thực đơn bữa này", open(Screen.PLAN)))
         assertTrue(AssistantLinks.requested("mo danh sach di cho", open(Screen.SHOPPING)))
         assertTrue(AssistantLinks.requested("Chuyển sang màn hình gia đình", open(Screen.FAMILY)))
         assertTrue(AssistantLinks.requested("Qua món đã lưu đi", open(Screen.FAVORITES)))
         assertTrue(AssistantLinks.requested("Mở vào bếp", open(Screen.COOK)))
+        assertTrue(AssistantLinks.requested("Mở màn hình hôm nay", open(Screen.TODAY)))
+        assertTrue(AssistantLinks.requested("Qua trang chủ", open(Screen.TODAY)))
+        assertTrue(AssistantLinks.requested("mo thuc don bua nay", open(Screen.PLAN)))
+        assertTrue(AssistantLinks.requested("Mở danh sách đi chợ", open(Screen.SHOPPING)))
         assertTrue(AssistantLinks.requested("Bắt đầu nấu bữa tối thôi", action(AssistantActionType.start_cook_along)))
         assertTrue(AssistantLinks.requested("Nấu cùng mình nhé", action(AssistantActionType.start_cook_along)))
         assertTrue(AssistantLinks.requested("Đóng trợ lý", action(AssistantActionType.close_assistant)))

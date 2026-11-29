@@ -853,7 +853,7 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
 
     /** A button under a chat reply ("Mở Đi chợ", "Nấu cùng tôi"); checked again because the week may have moved on. */
     fun openAssistantLink(action: AssistantAction) {
-        if (!assistantVisible || !AssistantLinks.leavesChat(action)) return
+        if (!assistantVisible || assistantBusy || assistantProposal != null || !AssistantLinks.leavesChat(action)) return
         try {
             commands.apply(state, action, today, System.currentTimeMillis())
         } catch (exception: IllegalArgumentException) {
