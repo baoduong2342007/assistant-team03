@@ -33,4 +33,13 @@ class ChatStoreTest {
         assertEquals(1, restored.size); assertEquals("ok", restored.single().text)
         assertEquals(AssistantSource.SYSTEM, restored.single().source)
     }
+
+    @Test fun repliesSavedAsRawJsonAreRestoredAsTheirSentence() {
+        val json = org.json.JSONArray(listOf(
+            org.json.JSONObject().put("role", "assistant").put("text", "```json\n{\"reply\": \"Chào bạn!\", \"actions\": [{\"type\": \"close_assistant\"}]}\n```"),
+            org.json.JSONObject().put("role", "assistant").put("text", "{\"type\": \"close_assistant\"}"),
+            org.json.JSONObject().put("role", "user").put("text", "{\"a\": 1}"),
+        )).toString()
+        assertEquals(listOf("Chào bạn!", "{\"a\": 1}"), ChatStore.decode(json, recipes).map { it.text })
+    }
 }
