@@ -258,4 +258,55 @@ class AssistantServiceTest {
             AssistantCommands(engine).proposal(state, reply.actions, day, 0)
         }
     }
+
+    private fun text(value: String) = AssistantModelReply(text = value)
+
+    @Test fun toolCallWrittenAsJsonBecomesTheSameValidatedProposal() {
+        val written = """
+            ```json
+            {
+              "reply": "Chào bạn! Mình giúp gì cho bữa cơm nhà mình?",
+              "actions": [ { "type": "close_assistant" } ]
+            }
+            ```
+        """.trimIndent()
+        val reply = ask(text(written), "Chào bạn. Hãy trả câu trả lời bằng json")
+        assertEquals("Chào bạn! Mình giúp gì cho bữa cơm nhà mình?", reply.text)
+        assertEquals(listOf(AssistantActionType.close_assistant), reply.actions.map { it.type })
+    }
+
+    @Test fun writtenJsonWithBadActionsKeepsOnlyTheSentence() {
+        val reply = ask(text("""{"reply": "Mình đổi món nhé.", "actions": [{"type": "launch_rocket"}]}"""), "Đổi món giúp mình")
+        assertEquals("Mình đổi món nhé.", reply.text)
+        assertTrue(reply.actions.isEmpty())
+    }
+
+    @Test fun jsonOrCodeWithoutASentenceIsNeverShownRaw() {
+        listOf("""{"type": "close_assistant"}""", """[{"type": "navigate", "screen": "PLAN"}]""", "```kotlin\nprintln(1)\n```").forEach { raw ->
+            val reply = ask(text(raw), "Trả lời bằng json")
+            assertEquals(raw, AssistantService.GAVE_UP, reply.text)
+            assertTrue(raw, reply.actions.isEmpty())
+        }
+    }
+
+    @Test fun ordinaryTextWithBracketsIsKept() {
+        listOf("Tối nay nấu canh chua cá nhé.", "{Gà kho gừng} hợp với cơm trắng.", "[Mẹo] Ướp gà 15 phút cho thấm.").forEach { plain ->
+            assertEquals(plain, ask(text(plain), "Tối nay nấu gì?").text)
+        }
+    }
+
+    @Test fun leakedJsonRepliesAreNotSentBackAsHistory() = runBlocking {
+        var payload: JSONObject? = null
+        val provider = AssistantProvider { sent -> payload = sent; AssistantSession { text("Dạ được ạ.") } }
+        val history = listOf(
+            AssistantChatMessage("user", "Trả lời bằng json"),
+            AssistantChatMessage("assistant", "```json\n{\"reply\": \"Chào bạn!\", \"actions\": []}\n```"),
+            AssistantChatMessage("assistant", "{\"actions\": [{\"type\": \"close_assistant\"}]}"),
+            AssistantChatMessage("user", "{\"ghi chú\": \"người dùng tự gõ\"}"),
+        )
+        AssistantService(engine, provider, clock = { 0L }).ask("Cảm ơn", history, AssistantTestCatalog.context())
+        val sent = requireNotNull(payload).getJSONArray("history")
+        assertEquals(listOf("user" to "Trả lời bằng json", "assistant" to "Chào bạn!", "user" to "{\"ghi chú\": \"người dùng tự gõ\"}"),
+            (0 until sent.length()).map { sent.getJSONObject(it).let { m -> m.getString("role") to m.getString("text") } })
+    }
 }

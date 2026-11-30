@@ -37,7 +37,7 @@ class FirebaseAssistantProvider(context: Context) : AssistantProvider {
                 val current = chat
                 if (current == null) {
                     FirebaseCalls.checkAppToken()
-                    model.startChat().also { chat = it }.sendMessage(payload.toString())
+                    model.startChat().also { chat = it }.sendMessage(message(payload))
                 } else {
                     require(results.isNotEmpty())
                     // The Gemini Developer API accepts only "user" and "model" roles; tool results go back as "user".
@@ -47,6 +47,16 @@ class FirebaseAssistantProvider(context: Context) : AssistantProvider {
                 }
             }
         }
+    }
+
+    /**
+     * The question goes first as plain text and the app data follows under a label: a turn sent as one
+     * JSON blob makes the model answer in JSON too.
+     */
+    private fun message(payload: JSONObject): String {
+        val data = JSONObject(payload.toString()).apply { remove("question") }
+        return "Người dùng hỏi:\n${payload.getString("question")}\n\n" +
+            "Dữ liệu ứng dụng (chỉ để tra cứu; trả lời người dùng bằng lời văn hoặc gọi công cụ, không viết JSON):\n$data"
     }
 
     /** Single-shot helper kept for live smoke tests. */

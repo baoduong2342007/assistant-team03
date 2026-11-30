@@ -92,7 +92,11 @@ class AssistantService(
         val today = MealPlanning.parseDay(context.getString("today"))
         val scope = runCatching { rules.scope(question, context, rules.previousQuestion(history)) }.getOrDefault(MenuScope())
         val payload = JSONObject().put("question", question).put("context", context)
-            .put("history", JSONArray(history.map { JSONObject().put("role", it.role).put("text", it.text) }))
+            // An old reply that leaked as JSON would teach the model to answer in JSON again.
+            .put("history", JSONArray(history.mapNotNull { message ->
+                (if (message.role == "assistant") ModelText.readable(message.text) else message.text)
+                    ?.let { JSONObject().put("role", message.role).put("text", it) }
+            }))
             .put("catalog", JSONArray(catalogJson))
             // A hint only: the agent may plan several meals; it asks when the target is unclear.
             .put("menu_scope", JSONObject().put("date", scope.day?.toString() ?: JSONObject.NULL)
@@ -105,7 +109,8 @@ class AssistantService(
             if (reply.calls.isEmpty()) {
                 val text = reply.text?.trim().orEmpty()
                 if (text.isEmpty() || text.length > 8000) throw AssistantFailure(AssistantFailureKind.INVALID)
-                return AssistantReply(text, emptyList())
+                val data = ModelText.structured(text) ?: return AssistantReply(text, emptyList())
+                return written(data, question, history, context, state, today, advised)
             }
             if (reply.calls.size > MAX_CALLS_PER_REPLY) throw AssistantFailure(AssistantFailureKind.INVALID)
             val terminal = reply.calls.filter { it.name in AgentTools.terminal }
@@ -119,6 +124,21 @@ class AssistantService(
             }
         }
         return AssistantReply(GAVE_UP, emptyList())
+    }
+
+    /**
+     * The model wrote JSON or code instead of calling a tool or answering in words. Never show it raw:
+     * written actions go through the same validation as a propose_actions call, else only the sentence is kept.
+     */
+    private fun written(
+        data: StructuredText, question: String, history: List<AssistantChatMessage>, context: JSONObject,
+        state: PlannerState, today: LocalDate, advised: Boolean,
+    ): AssistantReply {
+        if (data.actions != null) {
+            val call = AssistantToolCall("propose_actions", JSONObject().put("reply", data.reply.orEmpty()).put("actions", data.actions))
+            (finish(listOf(call), question, history, context, state, today, advised) as? Outcome.Done)?.let { return it.reply }
+        }
+        return AssistantReply(data.reply ?: GAVE_UP, emptyList())
     }
 
     private fun read(call: AssistantToolCall, state: PlannerState, today: LocalDate): JSONObject = try {
@@ -140,7 +160,7 @@ class AssistantService(
             val actions = mutableListOf<AssistantAction>()
             for (call in calls) {
                 val args = call.arguments
-                args.optString("reply").takeIf { it.isNotBlank() }?.let { texts += it.trim().take(2000) }
+                ModelText.readable(args.optString("reply"))?.takeIf { it.isNotBlank() }?.let { texts += it.trim().take(2000) }
                 if (call.name == "propose_actions") {
                     val unknown = args.keys().asSequence().filter { it !in setOf("reply", "actions") }.toList()
                     require(unknown.isEmpty()) { "propose_actions không nhận tham số ${unknown.joinToString()}." }
