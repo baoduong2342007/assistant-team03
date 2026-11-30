@@ -275,10 +275,25 @@ class AssistantServiceTest {
         assertEquals(listOf(AssistantActionType.close_assistant), reply.actions.map { it.type })
     }
 
-    @Test fun writtenJsonWithBadActionsKeepsOnlyTheSentence() {
+    @Test fun writtenJsonWithBadActionsDoesNotKeepItsPromise() {
         val reply = ask(text("""{"reply": "Mình đổi món nhé.", "actions": [{"type": "launch_rocket"}]}"""), "Đổi món giúp mình")
-        assertEquals("Mình đổi món nhé.", reply.text)
+        assertEquals(AssistantService.GAVE_UP, reply.text)
         assertTrue(reply.actions.isEmpty())
+    }
+
+    @Test fun writtenActionsAgainstTheUsersWordsEndAsOnASecondTry() {
+        val written = JSONObject().put("reply", "Mình đã đổi món mặn rồi nhé.")
+            .put("actions", JSONArray().put(AssistantTestCatalog.swapJson(0, "tofu"))).toString()
+        val reply = ask(text(written), "toi mai doi mon canh thanh canh chua ca, giu man va rau")
+        assertEquals(AssistantService.UNSURE, reply.text)
+        assertTrue(reply.actions.isEmpty())
+    }
+
+    @Test fun bareJsonAfterASentenceIsNeverShownRaw() {
+        assertEquals("Chào bác", ask(text("""Dạ câu trả lời JSON đây ạ: {"reply": "Chào bác"}"""), "Trả lời bằng json").text)
+        val closing = ask(text("""Chào bạn! {"actions": [{"type": "close_assistant"}]}"""), "Trả lời bằng json")
+        assertEquals("Chào bạn!", closing.text)
+        assertEquals(listOf(AssistantActionType.close_assistant), closing.actions.map { it.type })
     }
 
     @Test fun jsonOrCodeWithoutASentenceIsNeverShownRaw() {

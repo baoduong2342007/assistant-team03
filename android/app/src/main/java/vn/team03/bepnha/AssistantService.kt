@@ -110,7 +110,7 @@ class AssistantService(
                 val text = reply.text?.trim().orEmpty()
                 if (text.isEmpty() || text.length > 8000) throw AssistantFailure(AssistantFailureKind.INVALID)
                 val data = ModelText.structured(text) ?: return AssistantReply(text, emptyList())
-                return written(data, question, history, context, state, today, advised)
+                return written(data, question, history, context, state, today)
             }
             if (reply.calls.size > MAX_CALLS_PER_REPLY) throw AssistantFailure(AssistantFailureKind.INVALID)
             val terminal = reply.calls.filter { it.name in AgentTools.terminal }
@@ -128,17 +128,18 @@ class AssistantService(
 
     /**
      * The model wrote JSON or code instead of calling a tool or answering in words. Never show it raw:
-     * written actions go through the same validation as a propose_actions call, else only the sentence is kept.
+     * written actions go through the same validation as a propose_actions call. There is no tool call to send an
+     * error back on, so this is the last try: diet or wording advice ends as it does on a second try, and invalid
+     * actions end in [GAVE_UP] rather than the model's sentence, which may promise a change that was not made.
      */
     private fun written(
         data: StructuredText, question: String, history: List<AssistantChatMessage>, context: JSONObject,
-        state: PlannerState, today: LocalDate, advised: Boolean,
+        state: PlannerState, today: LocalDate,
     ): AssistantReply {
-        if (data.actions != null) {
-            val call = AssistantToolCall("propose_actions", JSONObject().put("reply", data.reply.orEmpty()).put("actions", data.actions))
-            (finish(listOf(call), question, history, context, state, today, advised) as? Outcome.Done)?.let { return it.reply }
-        }
-        return AssistantReply(data.reply ?: GAVE_UP, emptyList())
+        if (data.actions == null) return AssistantReply(data.reply ?: GAVE_UP, emptyList())
+        val call = AssistantToolCall("propose_actions", JSONObject().put("reply", data.reply.orEmpty()).put("actions", data.actions))
+        return (finish(listOf(call), question, history, context, state, today, advised = true) as? Outcome.Done)?.reply
+            ?: AssistantReply(GAVE_UP, emptyList())
     }
 
     private fun read(call: AssistantToolCall, state: PlannerState, today: LocalDate): JSONObject = try {
