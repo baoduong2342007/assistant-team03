@@ -18,6 +18,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material3.*
@@ -196,12 +197,13 @@ private const val OTHER_GROUP = "Khác"
         containerColor = Color.White) {
         Column(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 28.dp).testTag("shopping-add-sheet"),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Box(Modifier.size(22.dp).background(Color(0xFF689F38), CircleShape), contentAlignment = Alignment.Center) {
                     Icon(Icons.Outlined.Add, null, Modifier.size(16.dp), tint = Color.White)
                 }
                 Text("Thêm vào danh sách đi chợ", style = MaterialTheme.typography.titleMedium, color = KitchenGreen,
-                    modifier = Modifier.semantics { heading() })
+                    modifier = Modifier.weight(1f).semantics { heading() })
+                FilledTonalIconButton(onClick = onClose) { Icon(Icons.Outlined.Close, "Đóng") }
             }
             val fieldColors = TextFieldDefaults.colors(unfocusedContainerColor = GroupBackground, focusedContainerColor = GroupBackground,
                 errorContainerColor = GroupBackground, unfocusedIndicatorColor = Color.Transparent, focusedIndicatorColor = Color.Transparent,

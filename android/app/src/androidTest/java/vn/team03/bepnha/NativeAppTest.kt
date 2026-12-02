@@ -271,6 +271,61 @@ class NativeAppTest {
         compose.onNodeWithTag("ingredient-Gạo").assertTextContains("720 g", substring = true)
     }
 
+    @Test fun allRecipesAndCategoryBrowseShowTopBarBackAndReturnToToday() {
+        compose.onNodeWithTag("today-filters").performClick()
+        compose.onNodeWithText("Tất cả công thức").performClick()
+        compose.onNodeWithContentDescription("Quay lại").assertIsDisplayed()
+        compose.onNodeWithTag("home-greeting").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Quay lại").performClick()
+        compose.onNodeWithTag("home-greeting").assertIsDisplayed()
+
+        onToday("today-category-SOUP").performScrollTo().performClick()
+        compose.onNodeWithContentDescription("Quay lại").assertIsDisplayed()
+        compose.onNodeWithTag("today-category-all").performClick()
+        compose.onNodeWithContentDescription("Quay lại").assertIsDisplayed()
+        compose.onNodeWithText("Tất cả công thức").assertIsDisplayed()
+
+        compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        compose.onNodeWithTag("home-greeting").assertIsDisplayed()
+    }
+
+    @Test fun askScreenHasBackButtonAndMultiStepStackPopsInOrder() {
+        val vm = ViewModelProvider(compose.activity)[PlannerViewModel::class.java]
+        compose.onNodeWithTag("tab-shopping").performClick()
+        compose.onNodeWithTag("more-menu").performClick()
+        compose.onNodeWithContentDescription("Thông tin gia đình").performClick()
+        compose.onNodeWithTag("family-list").performScrollToNode(hasText("Xem món đã lưu"))
+        compose.onNodeWithText("Xem món đã lưu").performClick()
+        compose.runOnIdle { assertEquals(Screen.FAVORITES, vm.screen) }
+
+        compose.onNodeWithContentDescription("Quay lại").performClick()
+        compose.runOnIdle { assertEquals(Screen.FAMILY, vm.screen) }
+        compose.onNodeWithContentDescription("Quay lại").performClick()
+        compose.runOnIdle { assertEquals(Screen.SHOPPING, vm.screen) }
+        compose.onNodeWithTag("shopping-list").assertIsDisplayed()
+
+        compose.onNodeWithTag("tab-cook").performClick()
+        compose.onNodeWithTag("more-menu").performClick()
+        compose.onNodeWithTag("tab-ask").performClick()
+        compose.runOnIdle { assertEquals(Screen.ASK, vm.screen) }
+        compose.onNodeWithContentDescription("Quay lại").assertIsDisplayed().performClick()
+        compose.runOnIdle { assertEquals(Screen.COOK, vm.screen) }
+        compose.onNodeWithTag("cook-list").assertIsDisplayed()
+    }
+
+    @Test fun addShoppingItemSheetHasCloseButtonAndTodayWeekButtonOpensWeekTab() {
+        compose.onNodeWithTag("tab-shopping").performClick()
+        compose.onNodeWithTag("shopping-add").performClick()
+        compose.onNodeWithTag("shopping-add-sheet").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Đóng").assertIsDisplayed().performClick()
+        compose.onNodeWithTag("shopping-add-sheet").assertDoesNotExist()
+
+        compose.onNodeWithTag("tab-today").performClick()
+        compose.onNodeWithText("Cả tuần ›").performClick()
+        compose.onNodeWithTag("plan-week").assertIsSelected()
+        compose.onNodeWithTag("week-list").assertIsDisplayed()
+    }
+
     /** The Today list is lazy: cards below the week strip and fridge card are composed only once scrolled to. */
     private fun onToday(tag: String): SemanticsNodeInteraction {
         compose.onNodeWithTag("today-list").performScrollToNode(hasTestTag(tag))

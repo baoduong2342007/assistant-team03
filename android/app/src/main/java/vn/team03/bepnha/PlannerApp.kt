@@ -1,6 +1,7 @@
 @file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 package vn.team03.bepnha
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -35,6 +36,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -78,6 +80,7 @@ import kotlinx.coroutines.isActive
         }
     }
     val cooking = vm.cookAlong != null
+    val todayBrowsing = !cooking && !vm.assistantVisible && vm.screen == Screen.TODAY && vm.todayBrowsing
     val page = when {
         cooking -> PlannerPage.Cooking
         vm.assistantVisible -> PlannerPage.Chat
@@ -90,26 +93,37 @@ import kotlinx.coroutines.isActive
     if (activeSheet != null) SideEffect { closingSheet = activeSheet }
     val shownSheet = activeSheet ?: closingSheet
     val menu = rememberSaveable(vm.notificationVersion) { mutableStateOf(false) }
+    val keyboard = LocalSoftwareKeyboardController.current
     val timer = if (vm.assistantVisible || cooking) null else vm.timerUi()
+    BackHandler(enabled = todayBrowsing && shownSheet == null && !imeOpen && !menu.value) {
+        keyboard?.hide()
+        vm.back()
+    }
     KitchenFrame(
-        title = if (cooking) "Nấu cùng tôi" else if (vm.assistantVisible) "Hỏi Bếp Nhà" else if (vm.screen == Screen.TODAY) "Bếp Nhà" else vm.screen.title,
+        title = when {
+            cooking -> "Nấu cùng tôi"
+            vm.assistantVisible -> "Hỏi Bếp Nhà"
+            todayBrowsing -> vm.todayBrowseTitle
+            vm.screen == Screen.TODAY -> "Bếp Nhà"
+            else -> vm.screen.title
+        },
         selected = vm.screen,
-        homeName = if (!cooking && !vm.assistantVisible && vm.screen == Screen.TODAY) vm.state.profile.name else null,
+        homeName = if (!cooking && !vm.assistantVisible && vm.screen == Screen.TODAY && !todayBrowsing) vm.state.profile.name else null,
         homeMeal = vm.state.meal.title,
         assistant = vm.assistantVisible || cooking,
-        showBack = cooking || vm.assistantVisible || vm.screen in listOf(Screen.FAMILY, Screen.FAVORITES),
+        showBack = cooking || vm.assistantVisible || todayBrowsing || vm.screen.isDetail,
         hideNavigation = imeOpen,
         menu = menu,
         padContent = false,
         timer = timer,
         extraTimers = if (!vm.assistantVisible && !cooking && vm.state.timers.size > 1) ({ TimerBar(vm) }) else null,
-        onBack = { vm.back() }, onTab = vm::navigate, onAssistant = vm::openAssistant,
+        onBack = { keyboard?.hide(); vm.back() }, onTab = vm::selectTab, onAssistant = vm::openAssistant,
         onPantry = { vm.navigate(Screen.ASK) }, onFamily = { vm.navigate(Screen.FAMILY) }, onReminder = vm::openReminders,
         onFavorites = { vm.navigate(Screen.FAVORITES) }, onCancelTimer = { timer?.let { vm.cancelTimer(it.id) } },
         snackbarHost = { SnackbarHost(snackbar) },
     ) { padding ->
         PlannerMotionHost(page, vm.backDestination(), shownSheet == null && !imeOpen && !menu.value,
-            onBack = { vm.back() }, screenStates = screenStates, contentPadding = padding) { destination, active ->
+            returning = vm.navReturning, onBack = { keyboard?.hide(); vm.back() }, screenStates = screenStates, contentPadding = padding) { destination, active ->
             when (destination) {
                 PlannerPage.Cooking -> CookAlongScreen(vm, active)
                 PlannerPage.Chat -> AssistantScreen(vm, active)

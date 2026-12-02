@@ -108,20 +108,23 @@ import java.time.LocalTime
     val current = remember(index) { vm.menu.getOrNull(index) } ?: return
     // Dishes that fit the family's diet profile come first; the others say why they do not fit.
     val choices = vm.engine.recipes.values.filter { it.kind == current.kind && it.id != current.id }
-    LazyColumn(Modifier.fillMaxWidth().testTag("swap-list"), contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        item { SheetTitle("Đổi món", vm) }
-        item { Text("Chọn món thay cho ${current.name.lowercase(PlannerEngine.locale)}. Danh sách đi chợ và lịch nấu sẽ tự cập nhật.", color = KitchenMuted) }
-        items(choices, key = { it.id }) { recipe ->
-            OutlinedCard(onClick = { vm.swap(index, recipe.id) }, modifier = Modifier.fillMaxWidth().testTag("choose-${recipe.id}"),
-                shape = MaterialTheme.shapes.large, border = BorderStroke(1.dp, KitchenLine),
-                colors = CardDefaults.outlinedCardColors(containerColor = KitchenSurface)) {
-                Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                    RecipePortrait(recipe, 60.dp)
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(recipe.name, style = MaterialTheme.typography.titleMedium)
-                        Text("${recipe.minutes} phút · ${PlannerEngine.caloriesLabel(recipe.calories)}", style = MaterialTheme.typography.bodyMedium, color = KitchenMuted)
+    Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
+        SheetTitle("Đổi món", vm)
+        LazyColumn(Modifier.fillMaxWidth().weight(1f, fill = false).testTag("swap-list"),
+            contentPadding = PaddingValues(top = 8.dp, bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            item { Text("Chọn món thay cho ${current.name.lowercase(PlannerEngine.locale)}. Danh sách đi chợ và lịch nấu sẽ tự cập nhật.", color = KitchenMuted) }
+            items(choices, key = { it.id }) { recipe ->
+                OutlinedCard(onClick = { vm.swap(index, recipe.id) }, modifier = Modifier.fillMaxWidth().testTag("choose-${recipe.id}"),
+                    shape = MaterialTheme.shapes.large, border = BorderStroke(1.dp, KitchenLine),
+                    colors = CardDefaults.outlinedCardColors(containerColor = KitchenSurface)) {
+                    Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        RecipePortrait(recipe, 60.dp)
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(recipe.name, style = MaterialTheme.typography.titleMedium)
+                            Text("${recipe.minutes} phút · ${PlannerEngine.caloriesLabel(recipe.calories)}", style = MaterialTheme.typography.bodyMedium, color = KitchenMuted)
+                        }
+                        Icon(Icons.AutoMirrored.Outlined.ArrowForward, null, Modifier.size(18.dp), tint = KitchenGreen)
                     }
-                    Icon(Icons.AutoMirrored.Outlined.ArrowForward, null, Modifier.size(18.dp), tint = KitchenGreen)
                 }
             }
         }
@@ -147,33 +150,35 @@ import java.time.LocalTime
     var timeText by rememberSaveable(vm.state.key) { mutableStateOf(vm.state.profile.time(vm.state.meal).toString()) }
     var enabled by rememberSaveable(vm.state.key) { mutableStateOf(vm.reminderEnabled) }
     val time = LocalTime.parse(timeText)
-    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 30.dp),
-        verticalArrangement = Arrangement.spacedBy(20.dp)) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
         SheetTitle("Nhắc mình vào bếp", vm)
-        Text("${vm.state.meal.title}\n${PlannerEngine.fullDate(vm.state.date)}", color = KitchenMuted)
-        Text("Giờ ăn áp dụng cho mọi ${vm.state.meal.title.lowercase()}, không chỉ ngày này.", style = MaterialTheme.typography.bodySmall, color = KitchenMuted)
-        Text("Cả nhà ăn lúc mấy giờ?", style = MaterialTheme.typography.titleMedium)
-        KitchenOutlinedButton(onClick = { actions.pickTime(time) { timeText = it.toString() } },
-            modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp).testTag("meal-time")) {
-            Text(timeText, fontSize = 28.sp, fontWeight = FontWeight.SemiBold)
+        Column(Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(top = 8.dp, bottom = 30.dp),
+            verticalArrangement = Arrangement.spacedBy(20.dp)) {
+            Text("${vm.state.meal.title}\n${PlannerEngine.fullDate(vm.state.date)}", color = KitchenMuted)
+            Text("Giờ ăn áp dụng cho mọi ${vm.state.meal.title.lowercase()}, không chỉ ngày này.", style = MaterialTheme.typography.bodySmall, color = KitchenMuted)
+            Text("Cả nhà ăn lúc mấy giờ?", style = MaterialTheme.typography.titleMedium)
+            KitchenOutlinedButton(onClick = { actions.pickTime(time) { timeText = it.toString() } },
+                modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp).testTag("meal-time")) {
+                Text(timeText, fontSize = 28.sp, fontWeight = FontWeight.SemiBold)
+            }
+            Row(Modifier.fillMaxWidth().heightIn(min = 56.dp)
+                .toggleable(value = enabled, role = Role.Switch, onValueChange = { enabled = it }).testTag("reminder-enabled"),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("Nhắc khi đến giờ chuẩn bị", modifier = Modifier.weight(1f))
+                Switch(checked = enabled, onCheckedChange = null)
+            }
+            PermissionInfo(vm, actions)
+            Text("Lịch nhắc dùng được khi đóng ứng dụng. Chế độ tiết kiệm pin hoặc dừng bắt buộc có thể ảnh hưởng thông báo.",
+                style = MaterialTheme.typography.bodySmall, color = KitchenMuted)
+            KitchenButton(onClick = {
+                vm.saveReminder(time, enabled)
+                if (enabled && !vm.notifications) actions.notifications()
+            }, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)) { Text("Lưu lịch nhắc") }
+            KitchenOutlinedButton(onClick = {
+                val profile = if (vm.state.meal == Meal.LUNCH) vm.state.profile.copy(lunch = time) else vm.state.profile.copy(dinner = time)
+                actions.calendar(vm.engine.timeline(vm.state.copy(profile = profile)))
+            }, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)) { Text("Thêm vào lịch điện thoại") }
         }
-        Row(Modifier.fillMaxWidth().heightIn(min = 56.dp)
-            .toggleable(value = enabled, role = Role.Switch, onValueChange = { enabled = it }).testTag("reminder-enabled"),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("Nhắc khi đến giờ chuẩn bị", modifier = Modifier.weight(1f))
-            Switch(checked = enabled, onCheckedChange = null)
-        }
-        PermissionInfo(vm, actions)
-        Text("Lịch nhắc dùng được khi đóng ứng dụng. Chế độ tiết kiệm pin hoặc dừng bắt buộc có thể ảnh hưởng thông báo.",
-            style = MaterialTheme.typography.bodySmall, color = KitchenMuted)
-        KitchenButton(onClick = {
-            vm.saveReminder(time, enabled)
-            if (enabled && !vm.notifications) actions.notifications()
-        }, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)) { Text("Lưu lịch nhắc") }
-        KitchenOutlinedButton(onClick = {
-            val profile = if (vm.state.meal == Meal.LUNCH) vm.state.profile.copy(lunch = time) else vm.state.profile.copy(dinner = time)
-            actions.calendar(vm.engine.timeline(vm.state.copy(profile = profile)))
-        }, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)) { Text("Thêm vào lịch điện thoại") }
     }
 }
 

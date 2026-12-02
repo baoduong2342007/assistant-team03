@@ -54,7 +54,7 @@ internal sealed interface PlannerPage {
 }
 
 private val PlannerPage.isDetail: Boolean
-    get() = this !is PlannerPage.ScreenPage || screen == Screen.FAMILY || screen == Screen.FAVORITES
+    get() = this !is PlannerPage.ScreenPage || screen.isDetail
 
 private val routeSpring = spring<Float>(dampingRatio = 0.9f, stiffness = 430f, visibilityThreshold = 0.002f)
 internal val selectionSpring = spring<Float>(dampingRatio = 0.84f, stiffness = 560f)
@@ -123,6 +123,7 @@ internal fun PlannerMotionHost(
     page: PlannerPage,
     backDestination: PlannerPage?,
     backEnabled: Boolean,
+    returning: Boolean = false,
     onBack: () -> Unit,
     screenStates: SaveableStateHolder,
     contentPadding: PaddingValues,
@@ -191,14 +192,14 @@ internal fun PlannerMotionHost(
             else {
                 val detail = initialState.isDetail || targetState.isDetail
                 val duration = if (detail) 250 else 160
-                val returning = initialState.isDetail && !targetState.isDetail
+                val isReturning = returning || seekingFrom != null || (initialState.isDetail && !targetState.isDetail)
                 val enter = fadeIn(tween(duration, easing = LinearEasing))
                 val exit = fadeOut(tween(duration, easing = LinearEasing))
                 if (detail) {
                     (enter + slideInHorizontally(tween(duration, easing = LinearEasing)) {
-                        if (returning) -shift else shift
+                        if (isReturning) -shift else shift
                     }) togetherWith (exit + slideOutHorizontally(tween(duration, easing = LinearEasing)) {
-                        if (returning) shift else -shift
+                        if (isReturning) shift else -shift
                     })
                 } else enter togetherWith exit
             }.using(null)
