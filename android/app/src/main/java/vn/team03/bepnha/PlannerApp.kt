@@ -320,7 +320,7 @@ private data class SheetPresentation(val version: Int, val content: PlannerSheet
 
 @Composable fun MealOverview(vm: PlannerViewModel, modifier: Modifier = Modifier) {
     val menu = vm.menu
-    val cost = PlannerEngine.money(vm.engine.cost(menu, vm.state.profile.people)).replace(' ', '\u00A0')
+    val energy = PlannerEngine.caloriesLabel(vm.engine.calories(menu))
     val duration = "${vm.engine.minutes(menu)} phút"
     Surface(modifier.fillMaxWidth(), color = KitchenGreen, contentColor = Color.White, shape = MaterialTheme.shapes.extraLarge) {
         Column {
@@ -332,19 +332,19 @@ private data class SheetPresentation(val version: Int, val content: PlannerSheet
                     val dividerColor = KitchenOnGreen.copy(alpha = 0.27f)
                     if (maxWidth < 235.dp || LocalDensity.current.fontScale > 1.4f) {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            MealMetric("Chi phí ước tính", cost)
+                            MealMetric("Năng lượng / người", energy)
                             HorizontalDivider(color = dividerColor)
                             MealMetric("Thời gian nấu", duration)
                         }
                     } else {
                         Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                            MealMetric("Chi phí ước tính", cost, Modifier.weight(1.2f))
+                            MealMetric("Năng lượng / người", energy, Modifier.weight(1.2f))
                             VerticalDivider(Modifier.fillMaxHeight(), color = dividerColor)
                             MealMetric("Thời gian nấu", duration, Modifier.weight(1f))
                         }
                     }
                 }
-                Text(if (vm.state.meal.tray) "Chưa tính gạo và gia vị có sẵn." else "Chưa tính gia vị có sẵn.", style = MaterialTheme.typography.bodySmall, color = KitchenOnGreen)
+                Text(if (vm.state.meal.tray) "Ước tính cho 1 người ăn, chưa tính cơm trắng." else "Ước tính cho 1 phần ăn.", style = MaterialTheme.typography.bodySmall, color = KitchenOnGreen)
             }
         }
     }
@@ -494,8 +494,8 @@ private data class SheetPresentation(val version: Int, val content: PlannerSheet
                 HorizontalDivider(color = KitchenLine)
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Column(Modifier.weight(1f)) {
-                        Text("Chi phí ước tính", style = MaterialTheme.typography.bodySmall, color = KitchenMuted)
-                        Text(PlannerEngine.money(vm.engine.cost(menu, vm.state.profile.people)), style = MaterialTheme.typography.titleMedium, color = KitchenGreen)
+                        Text("Năng lượng / người", style = MaterialTheme.typography.bodySmall, color = KitchenMuted)
+                        Text(PlannerEngine.caloriesLabel(vm.engine.calories(menu)), style = MaterialTheme.typography.titleMedium, color = KitchenGreen)
                     }
                     TextButton(
                         onClick = { vm.selectDate(day); vm.navigate(Screen.TODAY) },

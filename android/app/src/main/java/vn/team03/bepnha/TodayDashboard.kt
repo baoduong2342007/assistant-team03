@@ -217,7 +217,7 @@ private val SearchFilter = Color(0xFF689F38)
                     Surface(color = Color(0xFFEBF4DC), shape = RoundedCornerShape(5.dp)) {
                         Text(recipe.kind.label, Modifier.padding(horizontal = 8.dp, vertical = 3.dp), style = MaterialTheme.typography.labelMedium, color = KitchenGreen)
                     }
-                    Text("${recipe.minutes} phút · ${vm.state.profile.people} người", style = MaterialTheme.typography.bodySmall, color = KitchenMuted)
+                    Text("${recipe.minutes} phút · ${PlannerEngine.caloriesLabel(recipe.calories)} · ${vm.state.profile.people} người", style = MaterialTheme.typography.bodySmall, color = KitchenMuted)
                 }
                 Column {
                     IconButton(onClick = { vm.toggleFavorite(recipe.id) }) {
@@ -270,7 +270,7 @@ private val SearchFilter = Color(0xFF689F38)
             }
             Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
                 KitchenIcon(KitchenGlyph.CLOCK, Modifier.size(14.dp), KitchenMuted)
-                Text("${recipe.minutes} phút", style = MaterialTheme.typography.bodySmall, color = KitchenMuted)
+                Text("${recipe.minutes} phút · ${PlannerEngine.caloriesLabel(recipe.calories)}", style = MaterialTheme.typography.bodySmall, color = KitchenMuted)
             }
         }
     }

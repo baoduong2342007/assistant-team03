@@ -28,7 +28,7 @@ class RecipeRepository(context: Context) {
                     }, item.getJSONArray("steps").strings(), item.getString("tip"),
                     item.optJSONArray("tags")?.strings()?.toSet().orEmpty(),
                     item.optJSONArray("allergens")?.strings()?.toSet().orEmpty(),
-                    item.optString("sodium", ""))
+                    item.optString("sodium", ""), calories = item.optInt("calories", 0))
             }
             val choices = root.getJSONArray("combinations")
             return PlannerEngine(recipes, (0 until choices.length()).map { choices.getJSONArray(it).strings() },

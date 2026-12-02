@@ -158,7 +158,7 @@ private val fridgeStaples = listOf("Thịt heo", "Thịt gà", "Cá", "Tôm", "T
         Row(verticalAlignment = Alignment.CenterVertically) {
             KitchenEyebrow(if (meal.tray) "MÂM CƠM ${index + 1}" else "GỢI Ý ${index + 1}", KitchenTerracotta)
             Spacer(Modifier.weight(1f))
-            Text("${vm.engine.minutes(dishes)} phút · ~${PlannerEngine.money(vm.engine.cost(dishes, vm.state.profile.people)).replace(' ', ' ')}",
+            Text("${vm.engine.minutes(dishes)} phút · ${PlannerEngine.caloriesLabel(vm.engine.calories(dishes))}/người",
                 style = MaterialTheme.typography.bodySmall, color = KitchenMuted)
         }
         dishes.forEach { recipe ->

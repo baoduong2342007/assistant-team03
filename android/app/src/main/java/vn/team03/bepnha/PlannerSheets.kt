@@ -58,7 +58,7 @@ import java.time.LocalTime
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                             RecipeKindLabel(recipe.kind)
                             Text(recipe.name, style = MaterialTheme.typography.headlineSmall)
-                            Text("${recipe.minutes} phút · $people người", style = MaterialTheme.typography.bodyMedium, color = KitchenMuted)
+                            Text("${recipe.minutes} phút · ${PlannerEngine.caloriesLabel(recipe.calories)} · $people người", style = MaterialTheme.typography.bodyMedium, color = KitchenMuted)
                         }
                     }
                     Text(recipe.note, style = MaterialTheme.typography.bodyMedium)
@@ -119,7 +119,7 @@ import java.time.LocalTime
                     RecipePortrait(recipe, 60.dp)
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(recipe.name, style = MaterialTheme.typography.titleMedium)
-                        Text("${recipe.minutes} phút · ~${PlannerEngine.money((recipe.cost * vm.state.profile.people / 4.0).toLong())}", style = MaterialTheme.typography.bodyMedium, color = KitchenMuted)
+                        Text("${recipe.minutes} phút · ${PlannerEngine.caloriesLabel(recipe.calories)}", style = MaterialTheme.typography.bodyMedium, color = KitchenMuted)
                     }
                     Icon(Icons.AutoMirrored.Outlined.ArrowForward, null, Modifier.size(18.dp), tint = KitchenGreen)
                 }

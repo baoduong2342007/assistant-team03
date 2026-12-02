@@ -2,6 +2,7 @@ package vn.team03.bepnha
 
 import android.app.Application
 import android.content.Intent
+import android.media.AudioManager
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -16,6 +17,7 @@ import vn.team03.bepnha.voice.LiveCookController
 import vn.team03.bepnha.voice.LiveCookEngine
 import vn.team03.bepnha.voice.LiveCookSetup
 import vn.team03.bepnha.voice.LiveCookState
+import vn.team03.bepnha.voice.SpeechState
 import vn.team03.bepnha.voice.VoiceCommand
 import vn.team03.bepnha.voice.VoiceController
 import vn.team03.bepnha.voice.VoiceState
@@ -31,6 +33,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.LocalDate
 import java.time.LocalTime
+
+private const val CookMediaMuted = "Âm lượng đa phương tiện đang tắt. Hãy tăng âm lượng để nghe hướng dẫn."
+private const val CookTtsUnsupported = "Máy chưa có giọng đọc tiếng Việt. Vào Cài đặt > Chuyển văn bản thành giọng nói để tải tiếng Việt, hoặc bấm “Bấm để trò chuyện”."
 
 class PlannerViewModel(application: Application, private val savedState: SavedStateHandle) : AndroidViewModel(application) {
     val engine = RecipeRepository(application).engine
@@ -358,8 +363,22 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
     fun cookBack() = goBack(announce = true)
     fun readStep() {
         val session = cookAlong ?: return
-        val spoken = CookAlongPlan.spoken(session)
-        if (liveCookOpen) liveCook.say(CookLivePrompt.readStep(AssistantVoice.spoken(spoken))) else voice.speak(AssistantVoice.spoken(spoken))
+        val spoken = AssistantVoice.spoken(CookAlongPlan.spoken(session))
+        if (liveCookOpen) {
+            liveCook.say(CookLivePrompt.readStep(spoken))
+            return
+        }
+        if (voice.speech.value == SpeechState.Unsupported) {
+            voiceNotice = CookTtsUnsupported
+            return
+        }
+        val audioManager = getApplication<Application>().getSystemService(AudioManager::class.java)
+        if (audioManager?.getStreamVolume(AudioManager.STREAM_MUSIC) == 0) {
+            voiceNotice = CookMediaMuted
+        } else if (voiceNotice == CookMediaMuted || voiceNotice == CookTtsUnsupported) {
+            voiceNotice = null
+        }
+        voice.speak(spoken)
     }
     fun cookTimer(minutes: Int) { setCookTimer(minutes, announce = true) }
     fun exitCookAlong() {
