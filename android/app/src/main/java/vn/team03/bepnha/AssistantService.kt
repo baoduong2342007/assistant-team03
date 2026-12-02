@@ -380,7 +380,7 @@ class AssistantService(
         val text = (0..1).joinToString("\n\n") { i ->
             val ids = batch.getJSONObject(i).stringList("recipe_ids", 1, 3)
             val recipes = ids.map(engine.recipes::getValue)
-            "Mâm ${i + 1}: ${recipes.joinToString { it.name }}. Ước tính ${engine.cost(recipes, context.getInt("people"))} đồng, ${engine.minutes(recipes)} phút."
+            "Mâm ${i + 1}: ${recipes.joinToString { it.name }}. Ước tính ${PlannerEngine.caloriesLabel(engine.calories(recipes))}/người, ${engine.minutes(recipes)} phút."
         }
         return AssistantReply(text, emptyList(), source = AssistantSource.LOCAL)
     }

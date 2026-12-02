@@ -29,7 +29,7 @@ import java.time.LocalDate
 data class TodayUi(
     val today: LocalDate, val date: LocalDate, val days: List<LocalDate>,
     val meal: Meal, val people: Int, val menu: List<Recipe>,
-    val favorites: Set<String>, val cost: String, val minutes: Int,
+    val favorites: Set<String>, val calories: Int, val minutes: Int,
 )
 
 @Composable fun TodayContent(
@@ -65,9 +65,10 @@ data class TodayUi(
             Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 Surface(color = KitchenSoft, shape = RoundedCornerShape(16.dp)) {
                     Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        KitchenAmount("Chi phí ước tính", ui.cost)
+                        KitchenAmount("Năng lượng / người", PlannerEngine.caloriesLabel(ui.calories))
                         Text("${ui.menu.size} món cho ${ui.people} người", style = MaterialTheme.typography.bodySmall)
-                        Text("Khoảng ${ui.minutes} phút. Chưa tính gạo và gia vị có sẵn.",
+                        Text(if (ui.meal.tray) "Khoảng ${ui.minutes} phút. Ước tính cho 1 người ăn, chưa tính cơm trắng."
+                            else "Khoảng ${ui.minutes} phút. Ước tính cho 1 phần ăn.",
                             style = MaterialTheme.typography.bodySmall, color = KitchenMuted)
                     }
                 }
@@ -125,7 +126,7 @@ data class TodayUi(
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(recipe.kind.label, style = MaterialTheme.typography.bodySmall, color = KitchenMuted)
                 Text(recipe.name, style = MaterialTheme.typography.titleMedium)
-                Text("${recipe.minutes} phút", style = MaterialTheme.typography.bodySmall, color = KitchenMuted)
+                Text("${recipe.minutes} phút · ${PlannerEngine.caloriesLabel(recipe.calories)}", style = MaterialTheme.typography.bodySmall, color = KitchenMuted)
             }
             IconButton(onClick = onSave, modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)) {
                 Icon(if (saved) Icons.Outlined.Favorite else Icons.Outlined.FavoriteBorder,

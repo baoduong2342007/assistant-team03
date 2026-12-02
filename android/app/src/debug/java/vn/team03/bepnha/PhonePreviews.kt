@@ -12,9 +12,9 @@ annotation class PhonePreviews
 
 private val previewDate = LocalDate.of(2026, 11, 6)
 private val previewRecipes = listOf(
-    Recipe("pork", "Thịt kho trứng", RecipeKind.MAIN, "🍲", 35, 65000, "", emptyList(), emptyList(), ""),
-    Recipe("soup", "Canh rau ngót thịt bằm", RecipeKind.SOUP, "🥣", 15, 25000, "", emptyList(), emptyList(), ""),
-    Recipe("greens", "Rau muống xào tỏi", RecipeKind.VEG, "🥬", 10, 15000, "", emptyList(), emptyList(), ""),
+    Recipe("pork", "Thịt kho trứng", RecipeKind.MAIN, "🍲", 35, 65000, "", emptyList(), emptyList(), "", calories = 530),
+    Recipe("soup", "Canh rau ngót thịt bằm", RecipeKind.SOUP, "🥣", 15, 25000, "", emptyList(), emptyList(), "", calories = 85),
+    Recipe("greens", "Rau muống xào tỏi", RecipeKind.VEG, "🥬", 10, 15000, "", emptyList(), emptyList(), "", calories = 65),
 )
 private val previewContext = AssistantUiState(
     context = "Bữa tối cho 4 người", date = "Thứ Sáu, 6 tháng 11",
@@ -29,7 +29,7 @@ private val previewContext = AssistantUiState(
         KitchenFrame(title = "Bếp Nhà") {
             TodayContent(
                 TodayUi(previewDate, previewDate, (0L..6L).map(previewDate::plusDays), Meal.DINNER, 4,
-                    previewRecipes, emptySet(), "105.000 đ", 40),
+                    previewRecipes, emptySet(), previewRecipes.sumOf { it.calories }, 40),
                 {}, {}, {}, {}, {}, {}, {}, {},
             )
         }

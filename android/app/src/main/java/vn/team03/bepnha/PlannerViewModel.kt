@@ -2,6 +2,7 @@ package vn.team03.bepnha
 
 import android.app.Application
 import android.content.Intent
+import android.media.AudioManager
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -16,6 +17,7 @@ import vn.team03.bepnha.voice.LiveCookController
 import vn.team03.bepnha.voice.LiveCookEngine
 import vn.team03.bepnha.voice.LiveCookSetup
 import vn.team03.bepnha.voice.LiveCookState
+import vn.team03.bepnha.voice.SpeechState
 import vn.team03.bepnha.voice.VoiceCommand
 import vn.team03.bepnha.voice.VoiceController
 import vn.team03.bepnha.voice.VoiceState
@@ -31,6 +33,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.LocalDate
 import java.time.LocalTime
+
+private const val CookMediaMuted = "Âm lượng đa phương tiện đang tắt. Hãy tăng âm lượng để nghe hướng dẫn."
+private const val CookTtsUnsupportedBase = "Máy chưa có giọng đọc tiếng Việt. Vào Cài đặt > Chuyển văn bản thành giọng nói để tải tiếng Việt"
 
 class PlannerViewModel(application: Application, private val savedState: SavedStateHandle) : AndroidViewModel(application) {
     val engine = RecipeRepository(application).engine
@@ -124,6 +129,11 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
             voiceController = created
             created.setRate(state.voice.rate)
             viewModelScope.launch { created.state.collect(::onVoice) }
+            viewModelScope.launch {
+                created.speech.collect { speech ->
+                    if (speech == SpeechState.Unsupported && voiceNotice == CookMediaMuted) voiceNotice = null
+                }
+            }
             // Read new replies and pending proposals aloud while the assistant is open.
             viewModelScope.launch {
                 snapshotFlow { assistantHistory.lastOrNull() to assistantProposal }.collect { (last, proposal) -> speakNew(last, proposal) }
@@ -356,10 +366,27 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
     }
     fun cookNext() = advance(announce = true)
     fun cookBack() = goBack(announce = true)
+    private fun cookTtsUnsupportedNotice(): String =
+        if (cookUsesLive) "$CookTtsUnsupportedBase, hoặc bấm “Bấm để trò chuyện”." else "$CookTtsUnsupportedBase."
+
     fun readStep() {
         val session = cookAlong ?: return
-        val spoken = CookAlongPlan.spoken(session)
-        if (liveCookOpen) liveCook.say(CookLivePrompt.readStep(AssistantVoice.spoken(spoken))) else voice.speak(AssistantVoice.spoken(spoken))
+        val spoken = AssistantVoice.spoken(CookAlongPlan.spoken(session))
+        if (liveCookOpen) {
+            liveCook.say(CookLivePrompt.readStep(spoken))
+            return
+        }
+        if (voice.speech.value == SpeechState.Unsupported) {
+            voiceNotice = cookTtsUnsupportedNotice()
+            return
+        }
+        val audioManager = getApplication<Application>().getSystemService(AudioManager::class.java)
+        if (audioManager?.getStreamVolume(AudioManager.STREAM_MUSIC) == 0) {
+            voiceNotice = CookMediaMuted
+        } else if (voiceNotice == CookMediaMuted || voiceNotice?.startsWith(CookTtsUnsupportedBase) == true) {
+            voiceNotice = null
+        }
+        voice.speak(spoken)
     }
     fun cookTimer(minutes: Int) { setCookTimer(minutes, announce = true) }
     fun exitCookAlong() {

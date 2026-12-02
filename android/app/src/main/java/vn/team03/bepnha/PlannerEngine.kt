@@ -35,6 +35,7 @@ class PlannerEngine(
             today -> "hôm nay"; today.plusDays(1) -> "ngày mai"; today.plusDays(2) -> "ngày kia"
             else -> "${weekday(date).lowercase(locale)} ${shortDate(date)}"
         }
+        fun caloriesLabel(kcal: Int): String = "$kcal\u00A0kcal"
         fun money(value: Long): String = NumberFormat.getCurrencyInstance(locale).apply { maximumFractionDigits = 0 }.format(value)
         fun quantity(value: Double): String = NumberFormat.getNumberInstance(locale).apply { maximumFractionDigits = 1 }.format(value)
         fun normalize(text: String): String = Normalizer.normalize(text.lowercase(locale), Normalizer.Form.NFD)
@@ -114,6 +115,8 @@ class PlannerEngine(
 
     fun minutes(menu: List<Recipe>) = if (menu.size == 1) menu[0].minutes + 5
         else maxOf(menu[0].minutes, menu[1].minutes + menu[2].minutes) + 15
+    fun calories(menu: List<Recipe>): Int = menu.sumOf { it.calories }
+
     fun cost(menu: List<Recipe>, people: Int) = (menu.sumOf { it.cost } * people / 4.0).roundToLong()
 
     /** Merged shopping list. Each rice tray (one per main dish) adds 90 g of rice per person. */

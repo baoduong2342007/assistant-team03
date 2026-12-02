@@ -34,6 +34,8 @@ data class Recipe(
     val allergens: Set<String> = emptySet(),
     /** Estimated sodium per serving: "low", "mid", "high", or "" when unknown. */
     val sodium: String = "",
+    /** Estimated kcal per serving. */
+    val calories: Int = 0,
 ) {
     companion object {
         val TAGS = setOf("low_salt", "low_sugar", "soft", "low_fat", "vegetarian")

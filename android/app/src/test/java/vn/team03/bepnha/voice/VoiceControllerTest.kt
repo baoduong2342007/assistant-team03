@@ -1,6 +1,7 @@
 package vn.team03.bepnha.voice
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -95,6 +96,23 @@ class VoiceControllerTest {
         voice.start()
         voice.stop()
         assertEquals(1, recognizer.stops)
+    }
+
+    @Test fun stoppedSpeechCanBeReadAgainWithoutStaleCallbacksChangingState() {
+        ready()
+        voice.speak("Bước một")
+        val stopped = speaker.spoken.single().third
+
+        voice.stopSpeaking()
+        assertEquals(SpeechState.Ready, voice.speech.value)
+        voice.speak("Bước một")
+        val repeated = speaker.spoken.last().third
+        assertNotEquals(stopped, repeated)
+
+        speaker.listener.onError(stopped)
+        assertEquals(SpeechState.Speaking, voice.speech.value)
+        speaker.listener.onDone(repeated)
+        assertEquals(SpeechState.Ready, voice.speech.value)
     }
 
     @Test fun speechIsQueuedUntilEngineIsReady() {

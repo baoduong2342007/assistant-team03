@@ -3,7 +3,6 @@ package vn.team03.bepnha
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -25,10 +24,12 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.PathBuilder
+import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.selection.selectable
@@ -49,73 +50,201 @@ import androidx.compose.material.icons.outlined.ShoppingCart
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.text.style.TextAlign
-enum class KitchenGlyph { BOWL, CLOCK, PEOPLE, SPARKLE, MIC, FRIDGE, ASSISTANT, POT, SLIDERS }
+
+enum class KitchenGlyph {
+    BOWL, CLOCK, PEOPLE, SPARKLE, MIC, FRIDGE, ASSISTANT, POT, SLIDERS;
+
+    private val vector by lazy { buildKitchenVector(this) }
+
+    internal fun imageVector(): ImageVector = vector
+}
+
 val LocalMealPhoto = staticCompositionLocalOf<ImageBitmap> { error("Meal photo must be provided by MainActivity") }
 
 /** Small native line illustrations; no icon-font or network dependency. */
 @Composable fun KitchenIcon(glyph: KitchenGlyph, modifier: Modifier = Modifier, tint: Color = KitchenGreen) {
-    Canvas(modifier.size(22.dp)) {
-        val stroke = Stroke(width = 1.65f, cap = StrokeCap.Round)
-        scale(size.width / 24f, size.height / 24f, pivot = androidx.compose.ui.geometry.Offset.Zero) {
-            fun path(build: Path.() -> Unit) = drawPath(Path().apply(build), tint, style = stroke)
-            when (glyph) {
-                KitchenGlyph.BOWL -> {
-                    path { moveTo(3f, 11f); lineTo(21f, 11f); cubicTo(20f, 21f, 4f, 21f, 3f, 11f); moveTo(8f, 22f); lineTo(16f, 22f) }
-                    listOf(7f, 12f, 17f).forEach { x -> path { moveTo(x, 7f); cubicTo(x - 3, 4f, x + 3, 3f, x, 1f) } }
+    Icon(imageVector = glyph.imageVector(), contentDescription = null, modifier = modifier.size(22.dp), tint = tint)
+}
+
+private fun buildKitchenVector(glyph: KitchenGlyph): ImageVector {
+    val builder = ImageVector.Builder(
+        name = glyph.name,
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f,
+    )
+    val ink = SolidColor(Color.Black)
+    fun lineArt(draw: PathBuilder.() -> Unit) {
+        builder.path(stroke = ink, strokeLineWidth = 1.7f, strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round, pathBuilder = draw)
+    }
+    with(builder) {
+        when (glyph) {
+            KitchenGlyph.BOWL -> {
+                lineArt {
+                    moveTo(3f, 11f)
+                    lineTo(21f, 11f)
+                    curveTo(20f, 21f, 4f, 21f, 3f, 11f)
+                    moveTo(8f, 22f)
+                    lineTo(16f, 22f)
                 }
-                KitchenGlyph.POT -> {
-                    path {
-                        moveTo(5f, 11f); lineTo(5f, 18f); cubicTo(5f, 20f, 6f, 21f, 8f, 21f)
-                        lineTo(16f, 21f); cubicTo(18f, 21f, 19f, 20f, 19f, 18f); lineTo(19f, 11f)
-                        moveTo(3f, 11f); lineTo(21f, 11f)
-                        moveTo(7f, 8f); lineTo(17f, 8f)
-                        moveTo(10f, 8f); lineTo(10f, 6f); lineTo(14f, 6f); lineTo(14f, 8f)
-                        moveTo(5f, 14f); lineTo(2f, 14f); lineTo(2f, 17f); lineTo(5f, 17f)
-                        moveTo(19f, 14f); lineTo(22f, 14f); lineTo(22f, 17f); lineTo(19f, 17f)
-                        moveTo(8f, 4f); lineTo(8f, 2f); moveTo(16f, 4f); lineTo(16f, 2f)
+                lineArt {
+                    listOf(7f, 12f, 17f).forEach { x ->
+                        moveTo(x, 7f)
+                        curveTo(x - 3, 4f, x + 3, 3f, x, 1f)
                     }
                 }
-                KitchenGlyph.CLOCK -> {
-                    drawCircle(tint, 9f, androidx.compose.ui.geometry.Offset(12f, 12f), style = stroke)
-                    path { moveTo(12f, 6f); lineTo(12f, 12f); lineTo(16f, 14f) }
+            }
+            KitchenGlyph.POT -> {
+                lineArt {
+                    moveTo(5f, 11f)
+                    lineTo(5f, 18f)
+                    curveTo(5f, 20f, 6f, 21f, 8f, 21f)
+                    lineTo(16f, 21f)
+                    curveTo(18f, 21f, 19f, 20f, 19f, 18f)
+                    lineTo(19f, 11f)
+                    moveTo(3f, 11f)
+                    lineTo(21f, 11f)
+                    moveTo(7f, 8f)
+                    lineTo(17f, 8f)
+                    moveTo(10f, 8f)
+                    lineTo(10f, 6f)
+                    lineTo(14f, 6f)
+                    lineTo(14f, 8f)
+                    moveTo(5f, 14f)
+                    lineTo(2f, 14f)
+                    lineTo(2f, 17f)
+                    lineTo(5f, 17f)
+                    moveTo(19f, 14f)
+                    lineTo(22f, 14f)
+                    lineTo(22f, 17f)
+                    lineTo(19f, 17f)
+                    moveTo(8f, 4f)
+                    lineTo(8f, 2f)
+                    moveTo(16f, 4f)
+                    lineTo(16f, 2f)
                 }
-                KitchenGlyph.PEOPLE -> {
-                    drawCircle(tint, 3.2f, androidx.compose.ui.geometry.Offset(9f, 7f), style = stroke)
-                    path { moveTo(2f, 21f); lineTo(2f, 18f); cubicTo(2f, 11f, 16f, 11f, 16f, 18f); lineTo(16f, 21f); moveTo(17f, 4f); cubicTo(22f, 5f, 22f, 10f, 17f, 11f); moveTo(19f, 14f); cubicTo(22f, 15f, 22f, 18f, 22f, 21f) }
+            }
+            KitchenGlyph.CLOCK -> {
+                lineArt {
+                    circle(12f, 12f, 9f)
+                    moveTo(12f, 6f)
+                    lineTo(12f, 12f)
+                    lineTo(16f, 14f)
                 }
-                KitchenGlyph.SPARKLE -> {
-                    path { moveTo(10f, 3f); lineTo(12f, 9f); lineTo(18f, 11f); lineTo(12f, 13f); lineTo(10f, 19f); lineTo(8f, 13f); lineTo(2f, 11f); lineTo(8f, 9f); close(); moveTo(20f, 1f); lineTo(20f, 6f); moveTo(17.5f, 3.5f); lineTo(22.5f, 3.5f) }
+            }
+            KitchenGlyph.PEOPLE -> {
+                lineArt {
+                    circle(9f, 7f, 3.2f)
+                    moveTo(2f, 21f)
+                    lineTo(2f, 18f)
+                    curveTo(2f, 11f, 16f, 11f, 16f, 18f)
+                    lineTo(16f, 21f)
+                    moveTo(17f, 4f)
+                    curveTo(22f, 5f, 22f, 10f, 17f, 11f)
+                    moveTo(19f, 14f)
+                    curveTo(22f, 15f, 22f, 18f, 22f, 21f)
                 }
-                KitchenGlyph.ASSISTANT -> {
-                    // The main star, rather than the combined bounds with its small accent, is centered at 12,12.
-                    path {
-                        moveTo(12f, 3.5f); lineTo(14.25f, 9.75f); lineTo(20.5f, 12f)
-                        lineTo(14.25f, 14.25f); lineTo(12f, 20.5f); lineTo(9.75f, 14.25f)
-                        lineTo(3.5f, 12f); lineTo(9.75f, 9.75f); close()
-                        moveTo(20f, 2f); lineTo(20f, 6f); moveTo(18f, 4f); lineTo(22f, 4f)
+            }
+            KitchenGlyph.SPARKLE -> {
+                lineArt {
+                    moveTo(10f, 3f)
+                    lineTo(12f, 9f)
+                    lineTo(18f, 11f)
+                    lineTo(12f, 13f)
+                    lineTo(10f, 19f)
+                    lineTo(8f, 13f)
+                    lineTo(2f, 11f)
+                    lineTo(8f, 9f)
+                    close()
+                    moveTo(20f, 1f)
+                    lineTo(20f, 6f)
+                    moveTo(17.5f, 3.5f)
+                    lineTo(22.5f, 3.5f)
+                }
+            }
+            KitchenGlyph.ASSISTANT -> {
+                // Keep the main star centered at (12, 12).
+                lineArt {
+                    moveTo(12f, 3.5f)
+                    lineTo(14.25f, 9.75f)
+                    lineTo(20.5f, 12f)
+                    lineTo(14.25f, 14.25f)
+                    lineTo(12f, 20.5f)
+                    lineTo(9.75f, 14.25f)
+                    lineTo(3.5f, 12f)
+                    lineTo(9.75f, 9.75f)
+                    close()
+                    moveTo(20f, 2f)
+                    lineTo(20f, 6f)
+                    moveTo(18f, 4f)
+                    lineTo(22f, 4f)
+                }
+            }
+            KitchenGlyph.MIC -> {
+                lineArt {
+                    moveTo(9f, 7f)
+                    curveTo(9f, 3f, 15f, 3f, 15f, 7f)
+                    lineTo(15f, 11f)
+                    curveTo(15f, 15f, 9f, 15f, 9f, 11f)
+                    close()
+                }
+                lineArt {
+                    moveTo(5.5f, 11f)
+                    curveTo(5.5f, 19.5f, 18.5f, 19.5f, 18.5f, 11f)
+                    moveTo(12f, 17.5f)
+                    lineTo(12f, 21f)
+                    moveTo(8.5f, 21f)
+                    lineTo(15.5f, 21f)
+                }
+            }
+            KitchenGlyph.SLIDERS -> {
+                val sliders = listOf(6f to 15f, 12f to 8f, 18f to 15f)
+                lineArt {
+                    sliders.forEach { (y, _) ->
+                        moveTo(3f, y)
+                        lineTo(21f, y)
                     }
                 }
-                KitchenGlyph.MIC -> {
-                    path { moveTo(9f, 7f); cubicTo(9f, 3f, 15f, 3f, 15f, 7f); lineTo(15f, 11f); cubicTo(15f, 15f, 9f, 15f, 9f, 11f); close() }
-                    path { moveTo(5.5f, 11f); cubicTo(5.5f, 19.5f, 18.5f, 19.5f, 18.5f, 11f); moveTo(12f, 17.5f); lineTo(12f, 21f); moveTo(8.5f, 21f); lineTo(15.5f, 21f) }
+                path(fill = ink) {
+                    sliders.forEach { (y, knob) -> circle(knob, y, 3.6f) }
                 }
-                KitchenGlyph.SLIDERS -> {
-                    val bold = Stroke(width = 2f, cap = StrokeCap.Round)
-                    listOf(6f to 15f, 12f to 8f, 18f to 15f).forEach { (y, knob) ->
-                        drawLine(tint, Offset(3f, y), Offset(21f, y), strokeWidth = 2f, cap = StrokeCap.Round)
-                        drawCircle(tint, 2.6f, Offset(knob, y))
-                        drawCircle(tint, 2.6f, Offset(knob, y), style = bold)
-                    }
+            }
+            KitchenGlyph.FRIDGE -> {
+                lineArt {
+                    moveTo(8f, 2f)
+                    lineTo(16f, 2f)
+                    curveTo(17.2f, 2f, 18f, 2.8f, 18f, 4f)
+                    lineTo(18f, 20f)
+                    curveTo(18f, 21.2f, 17.2f, 22f, 16f, 22f)
+                    lineTo(8f, 22f)
+                    curveTo(6.8f, 22f, 6f, 21.2f, 6f, 20f)
+                    lineTo(6f, 4f)
+                    curveTo(6f, 2.8f, 6.8f, 2f, 8f, 2f)
+                    close()
                 }
-                KitchenGlyph.FRIDGE -> {
-                    path { moveTo(8f, 2f); lineTo(16f, 2f); cubicTo(17.2f, 2f, 18f, 2.8f, 18f, 4f); lineTo(18f, 20f); cubicTo(18f, 21.2f, 17.2f, 22f, 16f, 22f)
-                        lineTo(8f, 22f); cubicTo(6.8f, 22f, 6f, 21.2f, 6f, 20f); lineTo(6f, 4f); cubicTo(6f, 2.8f, 6.8f, 2f, 8f, 2f); close() }
-                    path { moveTo(6f, 10f); lineTo(18f, 10f); moveTo(9f, 5f); lineTo(9f, 7.5f); moveTo(9f, 13f); lineTo(9f, 16.5f) }
+                lineArt {
+                    moveTo(6f, 10f)
+                    lineTo(18f, 10f)
+                    moveTo(9f, 5f)
+                    lineTo(9f, 7.5f)
+                    moveTo(9f, 13f)
+                    lineTo(9f, 16.5f)
                 }
             }
         }
     }
+    return builder.build()
 }
+
+private fun PathBuilder.circle(x: Float, y: Float, radius: Float) {
+    moveTo(x - radius, y)
+    arcToRelative(radius, radius, 0f, false, true, radius * 2, 0f)
+    arcToRelative(radius, radius, 0f, false, true, -radius * 2, 0f)
+    close()
+}
+
 @Composable fun KitchenBrand() {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Box(Modifier.size(38.dp).clip(MaterialTheme.shapes.small).background(KitchenGreen), contentAlignment = Alignment.Center) {

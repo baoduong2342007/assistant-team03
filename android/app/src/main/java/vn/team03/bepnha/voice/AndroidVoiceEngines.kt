@@ -89,15 +89,10 @@ internal class AndroidSpeakerEngine(private val context: Context) : SpeakerEngin
                 listener.onInit(success = false, vietnamese = false)
                 return@TextToSpeech
             }
-            val result = try {
-                engine.setLanguage(Locale.forLanguageTag(VoiceController.LANGUAGE))
-            } catch (_: RuntimeException) {
-                TextToSpeech.LANG_NOT_SUPPORTED
-            }
-            val vietnamese = result != TextToSpeech.LANG_MISSING_DATA && result != TextToSpeech.LANG_NOT_SUPPORTED
+            val vietnamese = selectVietnamese(engine)
             engine.setAudioAttributes(
                 AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_ASSISTANT)
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
                     .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                     .build(),
             )
@@ -110,6 +105,23 @@ internal class AndroidSpeakerEngine(private val context: Context) : SpeakerEngin
             })
             ready = vietnamese
             listener.onInit(success = true, vietnamese = vietnamese)
+        }
+    }
+
+    private fun selectVietnamese(engine: TextToSpeech): Boolean {
+        fun setLanguage(locale: Locale): Boolean =
+            runCatching { engine.setLanguage(locale) }.getOrDefault(TextToSpeech.LANG_NOT_SUPPORTED) >= TextToSpeech.LANG_AVAILABLE
+
+        if (setLanguage(Locale.forLanguageTag(VoiceController.LANGUAGE))) return true
+        if (setLanguage(Locale.forLanguageTag("vi"))) return true
+        val vietnameseVoices = runCatching { engine.voices }.getOrNull().orEmpty()
+            .filter {
+                it.locale?.language.equals("vi", ignoreCase = true) &&
+                    TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED !in it.features.orEmpty()
+            }
+            .sortedBy { it.isNetworkConnectionRequired }
+        return vietnameseVoices.any { voice ->
+            runCatching { engine.setVoice(voice) }.getOrDefault(TextToSpeech.ERROR) == TextToSpeech.SUCCESS
         }
     }
 

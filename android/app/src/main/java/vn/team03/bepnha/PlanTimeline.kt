@@ -87,7 +87,6 @@ private val HeaderCenter = 28.dp
 
 @Composable private fun TimelineMeal(vm: PlannerViewModel, meal: Meal, done: Boolean, first: Boolean, last: Boolean) {
     val dishes = vm.engine.menu(vm.state, meal = meal)
-    val people = vm.state.profile.people
     var menuOpen by remember { mutableStateOf(false) }
     Box(Modifier.fillMaxWidth().padding(horizontal = 20.dp).drawBehind {
         // One continuous track from the first meal's marker down past the last card.
@@ -101,7 +100,7 @@ private val HeaderCenter = 28.dp
                         modifier = Modifier.semantics { heading() })
                     Text("  ${vm.state.profile.time(meal)}", style = MaterialTheme.typography.bodySmall, color = KitchenMuted,
                         modifier = Modifier.weight(1f))
-                    Text(PlannerEngine.money(vm.engine.cost(dishes, people)), style = MaterialTheme.typography.labelLarge, color = KitchenGreen)
+                    Text(PlannerEngine.caloriesLabel(vm.engine.calories(dishes)), style = MaterialTheme.typography.labelLarge, color = KitchenGreen)
                     Box {
                         IconButton(onClick = { menuOpen = true }, modifier = Modifier.testTag("timeline-menu-${meal.value}")) {
                             Icon(Icons.Outlined.MoreVert, "Tùy chọn ${meal.title.lowercase(PlannerEngine.locale)}", tint = KitchenMuted)
@@ -117,7 +116,7 @@ private val HeaderCenter = 28.dp
             }
             dishes.forEach { recipe ->
                 KitchenRowDivider()
-                TimelineDish(vm, recipe, people)
+                TimelineDish(vm, recipe)
             }
         }
         // Drawn outside the panel, which clips its own content.
@@ -132,14 +131,14 @@ private val HeaderCenter = 28.dp
     }
 }
 
-@Composable private fun TimelineDish(vm: PlannerViewModel, recipe: Recipe, people: Int) {
+@Composable private fun TimelineDish(vm: PlannerViewModel, recipe: Recipe) {
     Row(Modifier.fillMaxWidth().clickable(role = Role.Button) { vm.openRecipe(recipe.id) }
         .padding(horizontal = 16.dp, vertical = 10.dp).testTag("timeline-dish-${recipe.id}"),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         RecipePhoto(recipe, Modifier.size(52.dp).clip(RoundedCornerShape(12.dp)))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(recipe.name, style = MaterialTheme.typography.titleSmall, color = KitchenInk, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text("${recipe.kind.label} · ${recipe.minutes} phút · ${PlannerEngine.money(vm.engine.cost(listOf(recipe), people))}",
+            Text("${recipe.kind.label} · ${recipe.minutes} phút · ${PlannerEngine.caloriesLabel(recipe.calories)}",
                 style = MaterialTheme.typography.bodySmall, color = KitchenMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
