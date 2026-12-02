@@ -371,7 +371,7 @@ private data class SheetPresentation(val version: Int, val content: PlannerSheet
                 Text(recipe.name, style = MaterialTheme.typography.titleMedium)
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                     KitchenIcon(KitchenGlyph.CLOCK, Modifier.size(14.dp), KitchenMuted)
-                    Text("${recipe.minutes} phút", style = MaterialTheme.typography.bodySmall, color = KitchenMuted)
+                    Text("${recipe.minutes} phút · ${PlannerEngine.caloriesLabel(recipe.calories)}", style = MaterialTheme.typography.bodySmall, color = KitchenMuted)
                 }
             }
             val saved = recipe.id in vm.state.favorites

@@ -66,6 +66,7 @@ class RecipeCatalogTest {
         assertEquals(7, planned.count { it.meal == Meal.BREAKFAST })
         planned.forEach { assertTrue(engine.validPlan(it.recipeIds, it.meal)) }
         val snapshot = AssistantGateway.snapshot(engine, state, today, Screen.TODAY, null)
+        assertTrue(snapshot.getJSONArray("meals").getJSONObject(0).getInt("calories_per_person") > 0)
         assertEquals(state.plans, AssistantGateway.stateFrom(engine, snapshot).plans)
     }
 

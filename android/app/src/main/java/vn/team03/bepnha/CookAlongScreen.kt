@@ -84,7 +84,7 @@ import vn.team03.bepnha.voice.rememberMicPermission
                 LinearProgressIndicator(progress = { progress.value }, modifier = Modifier.fillMaxWidth())
                 Text("Bước ${session.index + 1} / ${session.steps.size}", style = MaterialTheme.typography.titleMedium,
                     modifier = Modifier.testTag("cook-step-count"))
-                CookSpeechStatus(live, speech)
+                CookSpeechStatus(live, speech, vm.cookUsesLive)
                 KitchenContentTransition(
                     session, "cook step", Modifier.fillMaxWidth(),
                     direction = { from, to -> to.index.compareTo(from.index) },
@@ -150,18 +150,33 @@ import vn.team03.bepnha.voice.rememberMicPermission
     }
 }
 
-@Composable private fun CookSpeechStatus(live: LiveCookState, speech: SpeechState) {
-    val (label, color) = if (live is LiveCookState.Active) {
-        "Đang trò chuyện bằng giọng nói" to KitchenGreen
-    } else when (speech) {
-        SpeechState.Speaking -> "Đang đọc bước hướng dẫn…" to KitchenGreen
-        SpeechState.Initializing -> "Đang khởi tạo giọng đọc…" to KitchenMuted
-        SpeechState.Unsupported ->
-            "Máy chưa có giọng đọc tiếng Việt (cài gói TTS tiếng Việt hoặc dùng Trò chuyện)." to KitchenTerracotta
-        SpeechState.Ready -> "Sẵn sàng đọc hướng dẫn · bấm Đọc lại để nghe" to KitchenMuted
+@Composable private fun CookSpeechStatus(live: LiveCookState, speech: SpeechState, usesLive: Boolean) {
+    val (label, color) = when (live) {
+        is LiveCookState.Connecting -> "Đang kết nối trợ lý giọng nói…" to KitchenMuted
+        is LiveCookState.Active -> "Đang trò chuyện bằng giọng nói" to KitchenGreen
+        else -> when (speech) {
+            SpeechState.Speaking -> "Đang đọc bước hướng dẫn…" to KitchenGreen
+            SpeechState.Initializing -> "Đang khởi tạo giọng đọc…" to KitchenMuted
+            SpeechState.Unsupported -> {
+                val notice = if (usesLive) {
+                    "Máy chưa có giọng đọc tiếng Việt (cài gói TTS tiếng Việt hoặc dùng Trò chuyện)."
+                } else {
+                    "Máy chưa có giọng đọc tiếng Việt (vào Cài đặt TTS để tải tiếng Việt)."
+                }
+                notice to KitchenTerracotta
+            }
+            SpeechState.Ready -> "Sẵn sàng đọc hướng dẫn · bấm Đọc lại để nghe" to KitchenMuted
+        }
     }
-    Text(label, style = MaterialTheme.typography.bodySmall, color = color,
-        modifier = Modifier.testTag("cook-speech-status").semantics { liveRegion = LiveRegionMode.Polite })
+    val statusModifier = Modifier.testTag("cook-speech-status")
+    val announceUnsupported = live !is LiveCookState.Connecting && live !is LiveCookState.Active &&
+        speech == SpeechState.Unsupported
+    Text(
+        label,
+        style = MaterialTheme.typography.bodySmall,
+        color = color,
+        modifier = if (announceUnsupported) statusModifier.semantics { liveRegion = LiveRegionMode.Polite } else statusModifier,
+    )
 }
 
 /** Below this height (per unit of font scale) the cook-along switches to its compact layout. */

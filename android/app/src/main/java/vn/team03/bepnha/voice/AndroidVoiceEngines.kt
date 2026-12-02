@@ -115,7 +115,10 @@ internal class AndroidSpeakerEngine(private val context: Context) : SpeakerEngin
         if (setLanguage(Locale.forLanguageTag(VoiceController.LANGUAGE))) return true
         if (setLanguage(Locale.forLanguageTag("vi"))) return true
         val vietnameseVoices = runCatching { engine.voices }.getOrNull().orEmpty()
-            .filter { it.locale?.language.equals("vi", ignoreCase = true) }
+            .filter {
+                it.locale?.language.equals("vi", ignoreCase = true) &&
+                    TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED !in it.features.orEmpty()
+            }
             .sortedBy { it.isNetworkConnectionRequired }
         return vietnameseVoices.any { voice ->
             runCatching { engine.setVoice(voice) }.getOrDefault(TextToSpeech.ERROR) == TextToSpeech.SUCCESS

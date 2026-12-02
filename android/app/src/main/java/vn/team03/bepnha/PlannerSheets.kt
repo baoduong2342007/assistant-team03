@@ -58,7 +58,7 @@ import java.time.LocalTime
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                             RecipeKindLabel(recipe.kind)
                             Text(recipe.name, style = MaterialTheme.typography.headlineSmall)
-                            Text("${recipe.minutes} phút · ${PlannerEngine.caloriesLabel(recipe.calories)} · $people người", style = MaterialTheme.typography.bodyMedium, color = KitchenMuted)
+                            Text("${recipe.minutes} phút · ${PlannerEngine.caloriesLabel(recipe.calories)}/người · $people người", style = MaterialTheme.typography.bodyMedium, color = KitchenMuted)
                         }
                     }
                     Text(recipe.note, style = MaterialTheme.typography.bodyMedium)

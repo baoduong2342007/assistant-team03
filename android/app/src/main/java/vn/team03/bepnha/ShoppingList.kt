@@ -36,6 +36,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
+import kotlin.math.roundToInt
 
 private val GroupBackground = Color(0xFFF4F1EA)
 private const val OTHER_GROUP = "Khác"
@@ -54,7 +55,7 @@ private const val OTHER_GROUP = "Khác"
         item("summary") {
             val progress = animateFloatAsState(if (items.isEmpty()) 0f else count.toFloat() / items.size,
                 tween(ComponentMotionMillis), label = "shopping progress")
-            val percent = if (items.isEmpty()) 0 else count * 100 / items.size
+            val percent = if (items.isEmpty()) 0 else (count * 100f / items.size).roundToInt()
             val summarySub = if (vm.shoppingMenu.isEmpty()) PlannerEngine.fullDate(vm.state.date)
                 else "${PlannerEngine.fullDate(vm.state.date)} · ${vm.shoppingMenu.size} món · ${vm.state.profile.people} người"
             KitchenPanel {

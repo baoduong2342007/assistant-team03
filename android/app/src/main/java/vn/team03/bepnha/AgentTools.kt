@@ -48,9 +48,9 @@ object AgentTools {
     )
 
     val specs: List<ToolSpec> = listOf(
-        ToolSpec("get_meals", "Xem thực đơn các bữa trong khoảng ngày: tên món, giá ước tính, thời gian nấu, nhắc nấu.",
+        ToolSpec("get_meals", "Xem thực đơn các bữa trong khoảng ngày: tên món, năng lượng (kcal/người), giá ước tính, thời gian nấu, nhắc nấu.",
             mapOf("from" to date, "to" to date), optional = listOf("from", "to")),
-        ToolSpec("search_recipes", "Tìm công thức trong kho theo tên, nhóm món, nguyên liệu, thời gian và giá. Chỉ dùng món có trong kết quả.",
+        ToolSpec("search_recipes", "Tìm công thức trong kho theo tên, nhóm món, nguyên liệu, thời gian, năng lượng và giá. Chỉ dùng món có trong kết quả.",
             mapOf(
                 "query" to ToolParam("string", "Tên món hoặc từ khóa"),
                 "kind" to ToolParam("enum", values = RecipeKind.entries.map { it.name.lowercase() }),

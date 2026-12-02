@@ -110,7 +110,7 @@ private val FieldBackground = Color(0xFFF4F1EA)
             verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text("Chào mừng bạn!", style = KitchenHeroTitle, color = KitchenInk, modifier = Modifier.semantics { heading() })
-                Text("Cho Bếp Nhà biết một chút về gia đình để tính đúng định lượng và chi phí.",
+                Text("Cho Bếp Nhà biết một chút về gia đình để tính đúng định lượng và khẩu phần.",
                     style = MaterialTheme.typography.bodyMedium, color = KitchenMuted)
             }
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {

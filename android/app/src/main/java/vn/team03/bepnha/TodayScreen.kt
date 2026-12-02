@@ -67,7 +67,8 @@ data class TodayUi(
                     Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         KitchenAmount("Năng lượng / người", PlannerEngine.caloriesLabel(ui.calories))
                         Text("${ui.menu.size} món cho ${ui.people} người", style = MaterialTheme.typography.bodySmall)
-                        Text("Khoảng ${ui.minutes} phút. Chưa tính gạo và gia vị có sẵn.",
+                        Text(if (ui.meal.tray) "Khoảng ${ui.minutes} phút. Ước tính cho 1 người ăn, chưa tính cơm trắng."
+                            else "Khoảng ${ui.minutes} phút. Ước tính cho 1 phần ăn.",
                             style = MaterialTheme.typography.bodySmall, color = KitchenMuted)
                     }
                 }

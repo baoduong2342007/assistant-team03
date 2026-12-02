@@ -35,7 +35,7 @@ import java.time.LocalDate
 import java.time.LocalTime
 
 private const val CookMediaMuted = "Âm lượng đa phương tiện đang tắt. Hãy tăng âm lượng để nghe hướng dẫn."
-private const val CookTtsUnsupported = "Máy chưa có giọng đọc tiếng Việt. Vào Cài đặt > Chuyển văn bản thành giọng nói để tải tiếng Việt, hoặc bấm “Bấm để trò chuyện”."
+private const val CookTtsUnsupportedBase = "Máy chưa có giọng đọc tiếng Việt. Vào Cài đặt > Chuyển văn bản thành giọng nói để tải tiếng Việt"
 
 class PlannerViewModel(application: Application, private val savedState: SavedStateHandle) : AndroidViewModel(application) {
     val engine = RecipeRepository(application).engine
@@ -129,6 +129,11 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
             voiceController = created
             created.setRate(state.voice.rate)
             viewModelScope.launch { created.state.collect(::onVoice) }
+            viewModelScope.launch {
+                created.speech.collect { speech ->
+                    if (speech == SpeechState.Unsupported && voiceNotice == CookMediaMuted) voiceNotice = null
+                }
+            }
             // Read new replies and pending proposals aloud while the assistant is open.
             viewModelScope.launch {
                 snapshotFlow { assistantHistory.lastOrNull() to assistantProposal }.collect { (last, proposal) -> speakNew(last, proposal) }
@@ -361,6 +366,9 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
     }
     fun cookNext() = advance(announce = true)
     fun cookBack() = goBack(announce = true)
+    private fun cookTtsUnsupportedNotice(): String =
+        if (cookUsesLive) "$CookTtsUnsupportedBase, hoặc bấm “Bấm để trò chuyện”." else "$CookTtsUnsupportedBase."
+
     fun readStep() {
         val session = cookAlong ?: return
         val spoken = AssistantVoice.spoken(CookAlongPlan.spoken(session))
@@ -369,13 +377,13 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
             return
         }
         if (voice.speech.value == SpeechState.Unsupported) {
-            voiceNotice = CookTtsUnsupported
+            voiceNotice = cookTtsUnsupportedNotice()
             return
         }
         val audioManager = getApplication<Application>().getSystemService(AudioManager::class.java)
         if (audioManager?.getStreamVolume(AudioManager.STREAM_MUSIC) == 0) {
             voiceNotice = CookMediaMuted
-        } else if (voiceNotice == CookMediaMuted || voiceNotice == CookTtsUnsupported) {
+        } else if (voiceNotice == CookMediaMuted || voiceNotice?.startsWith(CookTtsUnsupportedBase) == true) {
             voiceNotice = null
         }
         voice.speak(spoken)
