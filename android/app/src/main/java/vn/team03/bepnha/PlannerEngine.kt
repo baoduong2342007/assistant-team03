@@ -17,6 +17,24 @@ class PlannerEngine(
     val nutrition: NutritionRepository = NutritionRepository.bundled(),
 ) {
     companion object {
+        private val unclearShoppingUnits = setOf(
+            "muong canh", "muong ca phe", "muong", "thia canh", "thia ca phe", "thia",
+            "nhum", "it", "vua du", "tuy thich", "giot",
+        )
+        private val liquidCondimentNames = setOf(
+            "dau an", "tuong ot", "tuong ca", "nuoc mam", "nuoc tuong", "xi dau",
+            "dau hao", "giam", "sa te", "dau me",
+        )
+        private val clearPackUnits = setOf("chai", "binh", "lit", "l", "hu", "hop", "goi", "tui", "lon")
+
+        fun isExcludedFromShopping(item: Ingredient): Boolean {
+            val unitNorm = words(item.unit)
+            if (unitNorm.isEmpty() || unitNorm in unclearShoppingUnits) return true
+
+            val nameNorm = words(item.name)
+            return nameNorm in liquidCondimentNames && unitNorm !in clearPackUnits
+        }
+
         val zone: ZoneId = ZoneId.of("Asia/Ho_Chi_Minh")
         val locale: Locale = Locale.forLanguageTag("vi-VN")
         const val PANTRY = "Gia vị & đồ khô"
@@ -111,24 +129,55 @@ class PlannerEngine(
     fun validEntry(key: String, ids: List<String>) = mealOf(key)?.let { validPlan(ids, it) } == true
 
     fun ensureWeek(state: PlannerState, today: LocalDate): PlannerState {
+        val selected = state.date.takeIf { it >= today && it <= today.plusDays(6) } ?: today
+        fun defaultPlan(dayOffset: Int, meal: Meal): List<String> = when (meal) {
+            Meal.BREAKFAST -> listOf(breakfasts[dayOffset % breakfasts.size])
+            Meal.LUNCH -> combinations[(dayOffset + 3) % combinations.size].toList()
+            Meal.DINNER -> combinations[dayOffset % combinations.size].toList()
+        }
+
+        if (!state.diet.isEmpty) {
+            val missing = (0L..6L).flatMap { offset -> meals.map { today.plusDays(offset) to it } }
+                .filter { (day, meal) -> !validPlan(state.plans[key(day, meal)].orEmpty(), meal) }
+            if (missing.isEmpty()) return state.copy(date = selected)
+
+            val missingKeys = missing.map { (day, meal) -> key(day, meal) }.toSet()
+            var next = state.copy(plans = state.plans - missingKeys, done = state.done - missingKeys, date = selected)
+            val planner = MealPlanner(this)
+            val planned = try {
+                planner.plan(next, missing, PlanConstraints())
+            } catch (_: MealPlanner.NoMealFits) {
+                // Retry separately so an impossible meal does not prevent filling the rest of the week.
+                for ((day, meal) in missing) {
+                    val ids = try {
+                        planner.plan(next, listOf(day to meal), PlanConstraints()).single().recipeIds
+                    } catch (_: MealPlanner.NoMealFits) {
+                        // Leave this meal unplanned. The default rotation may contain allergens.
+                        continue
+                    }
+                    next = setPlan(next, day, meal, ids)
+                }
+                return next
+            }
+            for (meal in planned) next = setPlan(next, meal.date, meal.meal, meal.recipeIds)
+            return next
+        }
         val plans = state.plans.toMutableMap()
         repeat(7) { day -> meals.forEach { meal ->
             val key = key(today.plusDays(day.toLong()), meal)
-            if (!validPlan(plans[key].orEmpty(), meal)) plans[key] = when (meal) {
-                Meal.BREAKFAST -> listOf(breakfasts[day % breakfasts.size])
-                Meal.LUNCH -> combinations[(day + 3) % combinations.size].toList()
-                Meal.DINNER -> combinations[day % combinations.size].toList()
-            }
+            if (!validPlan(plans[key].orEmpty(), meal)) plans[key] = defaultPlan(day, meal)
         } }
-        val selected = state.date.takeIf { it >= today && it <= today.plusDays(6) } ?: today
         return state.copy(plans = plans, date = selected)
     }
 
     fun menu(state: PlannerState, date: LocalDate = state.date, meal: Meal = state.meal): List<Recipe> =
-        state.plans.getValue(key(date, meal)).map { recipes.getValue(it) }
+        state.plans[key(date, meal)]?.takeIf { validPlan(it, meal) }.orEmpty().map { recipes.getValue(it) }
 
-    fun minutes(menu: List<Recipe>) = if (menu.size == 1) menu[0].minutes + 5
-        else maxOf(menu[0].minutes, menu[1].minutes + menu[2].minutes) + 15
+    fun minutes(menu: List<Recipe>) = when (menu.size) {
+        0 -> 0
+        1 -> menu.single().minutes + 5
+        else -> maxOf(menu[0].minutes, menu[1].minutes + menu[2].minutes) + 15
+    }
     fun calories(menu: List<Recipe>): Int = menu.sumOf { it.calories }
 
     fun cost(menu: List<Recipe>, people: Int) = (menu.sumOf { it.cost } * people / 4.0).roundToLong()
@@ -146,11 +195,15 @@ class PlannerEngine(
         return merged.values.toList()
     }
 
+    fun shoppingIngredients(menu: List<Recipe>, people: Int): List<Ingredient> =
+        ingredients(menu, people).filterNot(::isExcludedFromShopping)
+
     fun shoppingMenu(state: PlannerState, date: LocalDate = state.date, meals: Set<Meal> = state.shoppingMeals): List<Recipe> =
         meals.sorted().flatMap { menu(state, date, it) }
 
     fun timeline(state: PlannerState, date: LocalDate = state.date, meal: Meal = state.meal): List<CookingTask> {
         val menu = menu(state, date, meal)
+        if (menu.isEmpty()) return emptyList()
         val finish = date.atTime(state.profile.time(meal)).atZone(zone).toInstant().toEpochMilli()
         if (menu.size == 1) {
             val dish = menu.single()
@@ -187,7 +240,7 @@ class PlannerEngine(
     fun checkedForShopping(state: PlannerState, date: LocalDate, selected: Set<Meal>): Set<String> {
         state.checked[shopKey(date)]?.let { return it }
         val checked = selected.map { meal ->
-            val required = ingredients(menu(state, date, meal), state.profile.people).map { it.key }.toSet()
+            val required = shoppingIngredients(menu(state, date, meal), state.profile.people).map { it.key }.toSet()
             required to checkedFor(state, date, meal)
         }
         return checked.flatMap { it.second }.filter { key -> checked.all { key !in it.first || key in it.second } }.toSet()
@@ -199,11 +252,11 @@ class PlannerEngine(
         if (state.plans[key] == ids) return state
         val result = state.copy(plans = state.plans + (key to ids.toList()), done = state.done - key)
         val shop = shopKey(date)
-        val scope = if (shop in state.checked) meals.filter { key(date, it) in state.plans }.toSet() else setOf(meal)
+        val scope = if (shop in state.checked) meals.filter { key(date, it) in result.plans }.toSet() else setOf(meal)
         val checkKey = if (shop in state.checked) shop else key
         val checked = state.checked[checkKey] ?: return result
-        val previous = ingredients(shoppingMenu(state, date, scope), state.profile.people).associate { it.key to it.amount }
-        val kept = ingredients(shoppingMenu(result, date, scope), state.profile.people)
+        val previous = shoppingIngredients(shoppingMenu(state, date, scope), state.profile.people).associate { it.key to it.amount }
+        val kept = shoppingIngredients(shoppingMenu(result, date, scope), state.profile.people)
             .filter { it.key in checked && it.amount <= (previous[it.key] ?: 0.0) }.map { it.key }.toSet()
         return result.copy(checked = result.checked + (checkKey to kept))
     }
@@ -246,7 +299,7 @@ class PlannerEngine(
         val key = key(date, meal)
         if (!validPlan(state.plans[key].orEmpty(), meal)) return@flatMap emptyList()
         val checked = checkedFor(state, date, meal)
-        ingredients(menu(state, date, meal), state.profile.people)
+        shoppingIngredients(menu(state, date, meal), state.profile.people)
             .filter { it.group != PANTRY && it.key !in checked }.map { it.name }
     }.distinct()
 
@@ -612,7 +665,8 @@ class PlannerEngine(
             val current = menu(state, date, meal)
             val label = "${meal.title.lowercase(locale)} ${dayLabel(date, today)}"
             if (current.any { it.id == options[0].id }) return AssistantAnswer("${options[0].name} đã có trong $label rồi.", listOf(options[0].id))
-            val replaced = current.first { it.kind == options[0].kind }
+            val replaced = current.firstOrNull { it.kind == options[0].kind }
+                ?: return AssistantAnswer("Chưa có thực đơn để đổi món cho $label.", listOf(options[0].id))
             return AssistantAnswer(
                 "Đổi ${replaced.name.lowercase(locale)} thành ${options[0].name.lowercase(locale)} cho $label nhé?" +
                     if (options.size > 1) " Hoặc chọn món khác bên dưới." else "",

@@ -10,10 +10,18 @@ data class AssistantToolCall(val name: String, val arguments: JSONObject, val id
 data class AssistantModelReply(val text: String? = null, val calls: List<AssistantToolCall> = emptyList())
 data class AssistantToolResult(val call: AssistantToolCall, val result: JSONObject)
 
+sealed interface AssistantProgress {
+    data class Status(val text: String) : AssistantProgress
+    data class StreamingText(val text: String) : AssistantProgress
+}
+
 /** One model conversation for one user turn. The first [send] carries no results. */
 fun interface AssistantSession { suspend fun send(results: List<AssistantToolResult>): AssistantModelReply }
 fun interface AssistantProvider {
     fun open(payload: JSONObject): AssistantSession
+    val embedsCatalog: Boolean get() = false
+    fun open(payload: JSONObject, onProgress: (AssistantProgress) -> Unit): AssistantSession = open(payload)
+
     companion object {
         /** A provider whose every model call is answered by [block] (handy for fakes and tests). */
         fun reply(block: suspend (List<AssistantToolResult>) -> AssistantModelReply) = AssistantProvider { AssistantSession { block(it) } }
@@ -48,8 +56,16 @@ class AssistantService(
     companion object {
         const val MAX_MODEL_CALLS = 4
         const val MAX_CALLS_PER_REPLY = 6
+        const val MODEL_HISTORY_LIMIT = 8
+        const val MODEL_HISTORY_CHAR_LIMIT = 600
         const val GAVE_UP = "Mình chưa làm được yêu cầu này. Bạn nói rõ hơn ngày, bữa hoặc món giúp mình nhé."
         const val UNSURE = "Mình chưa chắc đã hiểu đúng món bạn muốn đổi hay giữ. Bạn nói lại giúp mình món và bữa nhé."
+        fun streamablePreview(accumulated: String): String? {
+            val preview = accumulated.trimStart()
+            return preview.takeUnless {
+                it.isEmpty() || it.startsWith('{') || it.startsWith('[') || it.startsWith("```")
+            }
+        }
     }
     private val rules = MealPlanning(engine.recipes)
     private val commands = AssistantCommands(engine)
@@ -68,9 +84,10 @@ class AssistantService(
     internal suspend fun ask(
         question: String, history: List<AssistantChatMessage>, context: JSONObject, snapshot: PlannerState?,
         security: SecuritySettings = snapshot?.security ?: SecuritySettings(), rateLimiter: AiRateLimiter? = null,
+        onProgress: (AssistantProgress) -> Unit = {},
     ): AssistantReply {
         require(question.isNotBlank() && question.length <= 1000 && context.toString().length <= 100_000)
-        val recent = history.takeLast(20)
+        val recent = history.takeLast(MODEL_HISTORY_LIMIT)
         val state by lazy { snapshot ?: AssistantGateway.stateFrom(engine, context) }
         if (!security.cloudAiEnabled) return localTurn(question, recent, context, AssistantFailureKind.LOCAL_ONLY) { state }
         if (MealPlanning.isComparison(question)) compare(context)?.let { return it }
@@ -80,7 +97,9 @@ class AssistantService(
             return localTurn(question, recent, context, AssistantFailureKind.RATE_LIMITED, decision.retryAfterSeconds) { state }
         }
         return try {
-            withTimeoutOrNull(turnTimeoutMillis) { agent(provider, question, recent, context, state, security.piiRedactionEnabled) }
+            withTimeoutOrNull(turnTimeoutMillis) {
+                agent(provider, question, recent, context, state, security.piiRedactionEnabled, onProgress)
+            }
                 ?: localTurn(question, recent, context, AssistantFailureKind.TIMEOUT) { state }
         } catch (e: CancellationException) { throw e
         } catch (e: AssistantFailure) {
@@ -113,7 +132,7 @@ class AssistantService(
 
     private suspend fun agent(
         provider: AssistantProvider, question: String, history: List<AssistantChatMessage>, context: JSONObject,
-        state: PlannerState, redactPii: Boolean,
+        state: PlannerState, redactPii: Boolean, onProgress: (AssistantProgress) -> Unit,
     ): AssistantReply {
         val today = MealPlanning.parseDay(context.getString("today"))
         val scope = runCatching { rules.scope(question, context, rules.previousQuestion(history)) }.getOrDefault(MenuScope())
@@ -123,14 +142,17 @@ class AssistantService(
             // An old reply that leaked as JSON would teach the model to answer in JSON again.
             .put("history", JSONArray(history.mapNotNull { message ->
                 (if (message.role == "assistant") ModelText.readable(message.text) else message.text)
-                    ?.let { JSONObject().put("role", message.role).put("text", outbound(it)) }
+                    ?.let { JSONObject().put("role", message.role).put("text", outbound(it).take(MODEL_HISTORY_CHAR_LIMIT)) }
             }))
-            .put("catalog", JSONArray(catalogJson))
             // A hint only: the agent may plan several meals; it asks when the target is unclear.
             .put("menu_scope", JSONObject().put("date", scope.day?.toString() ?: JSONObject.NULL)
                 .put("meal", scope.meal?.value ?: JSONObject.NULL)
                 .put("clarification", scope.clarification?.let(::outbound) ?: JSONObject.NULL))
-        val session = provider.open(payload)
+        if (!provider.embedsCatalog) payload.put("catalog", JSONArray(catalogJson))
+        val payloadChars = if (BuildConfig.DEBUG) payload.toString().length else 0
+        val tools = mutableListOf<String>()
+        onProgress(AssistantProgress.Status("Đang kết nối trợ lý…"))
+        val session = provider.open(payload, onProgress)
         var results = emptyList<AssistantToolResult>()
         var advised = false
         val turnStart = clock()
@@ -138,10 +160,11 @@ class AssistantService(
         repeat(MAX_MODEL_CALLS) {
             rounds++
             val reply = session.send(results)
+            if (BuildConfig.DEBUG) tools += reply.calls.map { it.name }
             if (reply.calls.isEmpty()) {
                 val text = reply.text?.trim().orEmpty()
                 if (text.isEmpty() || text.length > 8000) throw AssistantFailure(AssistantFailureKind.INVALID)
-                logPerf("chat_turn", rounds, clock() - turnStart)
+                logPerf("chat_turn", rounds, clock() - turnStart, payloadChars, tools)
                 val data = ModelText.structured(text) ?: return AssistantReply(text, emptyList())
                 return written(data, question, history, context, state, today)
             }
@@ -149,24 +172,40 @@ class AssistantService(
             val terminal = reply.calls.filter { it.name in AgentTools.terminal }
             val outcome = if (terminal.isEmpty()) null else finish(terminal, question, history, context, state, today, advised)
             if (outcome is Outcome.Done) {
-                logPerf("chat_turn", rounds, clock() - turnStart)
+                logPerf("chat_turn", rounds, clock() - turnStart, payloadChars, tools)
                 return outcome.reply
             }
             val retry = outcome as Outcome.Retry?
             advised = advised || retry?.advisory == true
+            if (rounds == MAX_MODEL_CALLS) return@repeat
             // Every call needs a response: reads return data, terminal calls return the error to fix.
             results = reply.calls.map { call ->
-                val result = if (call.name in AgentTools.terminal) JSONObject().put("error", retry?.error) else read(call, state, today)
+                val result = if (call.name in AgentTools.terminal) {
+                    JSONObject().put("error", retry?.error)
+                } else {
+                    val status = when (call.name) {
+                        "get_recipe" -> "Đang xem công thức…"
+                        "search_recipes" -> "Đang tìm công thức phù hợp…"
+                        "get_shopping_list" -> "Đang xem danh sách đi chợ…"
+                        "get_meals" -> "Đang kiểm tra thực đơn…"
+                        "get_cooking_plan" -> "Đang xem lịch nấu…"
+                        "lookup_nutrition" -> "Đang tra cứu dinh dưỡng…"
+                        else -> "Đang kiểm tra dữ liệu bếp…"
+                    }
+                    onProgress(AssistantProgress.Status(status))
+                    read(call, state, today)
+                }
                 AssistantToolResult(call, if (redactPii) PrivacyRedactor.redactToolResult(result) else result)
             }
+            if (retry != null) onProgress(AssistantProgress.Status("Đang rà soát lại đề xuất…"))
         }
-        logPerf("chat_turn_gave_up", rounds, clock() - turnStart)
+        logPerf("chat_turn_gave_up", rounds, clock() - turnStart, payloadChars, tools)
         return AssistantReply(GAVE_UP, emptyList())
     }
 
-    private fun logPerf(event: String, rounds: Int, elapsedMs: Long) {
+    private fun logPerf(event: String, rounds: Int, elapsedMs: Long, payloadChars: Int, tools: List<String>) {
         if (BuildConfig.DEBUG) runCatching {
-            android.util.Log.d("BepNhaPerf", "$event rounds=$rounds elapsed_ms=$elapsedMs")
+            android.util.Log.d("BepNhaPerf", "$event rounds=$rounds elapsed_ms=$elapsedMs payload_chars=$payloadChars tools=${tools.joinToString(",")}")
         }
     }
 
@@ -282,7 +321,11 @@ class AssistantService(
         )
         val targets = generateSequence(from) { it.plusDays(1) }.takeWhile { it <= to }.flatMap { day -> meals.map { day to it } }.toList()
         return planner.plan(state, targets, constraints).flatMap { planned ->
-            commands.swapsTo(state.plans.getValue(PlannerEngine.key(planned.date, planned.meal)), planned.recipeIds, planned.date, planned.meal)
+            val current = state.plans[PlannerEngine.key(planned.date, planned.meal)].orEmpty()
+            require(engine.validPlan(current, planned.meal)) {
+                "Chưa có thực đơn để đổi món cho ${planned.meal.title.lowercase(PlannerEngine.locale)} ngày ${planned.date}."
+            }
+            commands.swapsTo(current, planned.recipeIds, planned.date, planned.meal)
         }
     }
 

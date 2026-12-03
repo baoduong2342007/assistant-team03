@@ -98,6 +98,14 @@ object AgentTools {
             .put("minutes", recipe.minutes).put("calories", recipe.calories).put("cost", recipe.cost).put("tags", JSONArray(recipe.tags.sorted()))
     })
 
+    fun compactCatalog(engine: PlannerEngine): String = buildString {
+        append("id|name|kind|min|kcal|cost|tags")
+        for (r in engine.recipes.values) {
+            append('\n')
+            append("${r.id}|${r.name}|${kindName(r.kind)}|${r.minutes}|${r.calories}|${r.cost}|${r.tags.sorted().joinToString(",")}")
+        }
+    }
+
     fun kindName(kind: RecipeKind) = kind.name.lowercase()
 }
 
@@ -176,9 +184,9 @@ class AgentReadTools(private val engine: PlannerEngine, private val rules: MealP
             val meals = args.optString("meal").takeIf { it.isNotBlank() }?.let { listOf(requireNotNull(Meal.from(it)) { "meal phải là breakfast, lunch hoặc dinner." }) } ?: engine.meals
             val selected = meals.toSet()
             val checked = engine.checkedForShopping(state, day, selected)
-            val totals = engine.ingredients(engine.shoppingMenu(state, day, selected), state.profile.people)
+            val totals = engine.shoppingIngredients(engine.shoppingMenu(state, day, selected), state.profile.people)
             JSONObject().put("date", day.toString()).put("items", JSONArray(meals.flatMap { meal ->
-                engine.ingredients(engine.menu(state, day, meal), state.profile.people).map {
+                engine.shoppingIngredients(engine.menu(state, day, meal), state.profile.people).map {
                     JSONObject().put("meal", meal.value).put("key", it.key).put("name", it.name)
                         .put("amount", it.amount).put("unit", it.unit).put("checked", it.key in engine.checkedFor(state, day, meal))
                 }

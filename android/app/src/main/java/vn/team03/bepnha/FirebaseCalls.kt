@@ -10,16 +10,28 @@ import kotlin.coroutines.resumeWithException
 
 /** App Check and error mapping shared by the chat assistant and the "Nấu cùng tôi" Live session. */
 internal object FirebaseCalls {
+    @Volatile private var verifiedUntilMs: Long = 0L
+
     // Fail explicitly on unregistered demo devices instead of silently sending an invalid token.
-    suspend fun checkAppToken() = suspendCancellableCoroutine<Unit> { continuation ->
-        FirebaseAppCheck.getInstance().getAppCheckToken(false)
-            .addOnSuccessListener { if (continuation.isActive) continuation.resume(Unit) }
-            .addOnFailureListener { error ->
-                // Debug builds only: the reason (e.g. "403 App attestation failed") helps register the device.
-                if (BuildConfig.DEBUG) android.util.Log.w("BepNhaAI", "App Check token failed: ${causes(error).joinToString(" <- ") { "${it.javaClass.simpleName}: ${it.message}" }}")
-                if (continuation.isActive) continuation.resumeWithException(AssistantFailure(
-                    if (causes(error).any { it is IOException || it is FirebaseNetworkException }) AssistantFailureKind.NETWORK else AssistantFailureKind.CONFIGURATION))
-            }
+    suspend fun checkAppToken(): Long {
+        val started = System.currentTimeMillis()
+        if (started < verifiedUntilMs) return 0L
+
+        return suspendCancellableCoroutine { continuation ->
+            FirebaseAppCheck.getInstance().getAppCheckToken(false)
+                .addOnSuccessListener { token ->
+                    val now = System.currentTimeMillis()
+                    verifiedUntilMs = minOf(token.expireTimeMillis - 60_000L, now + 10 * 60_000L).coerceAtLeast(0L)
+                    if (continuation.isActive) continuation.resume(System.currentTimeMillis() - started)
+                }
+                .addOnFailureListener { error ->
+                    verifiedUntilMs = 0L
+                    // Debug builds only: the reason (e.g. "403 App attestation failed") helps register the device.
+                    if (BuildConfig.DEBUG) android.util.Log.w("BepNhaAI", "App Check token failed: ${causes(error).joinToString(" <- ") { "${it.javaClass.simpleName}: ${it.message}" }}")
+                    if (continuation.isActive) continuation.resumeWithException(AssistantFailure(
+                        if (causes(error).any { it is IOException || it is FirebaseNetworkException }) AssistantFailureKind.NETWORK else AssistantFailureKind.CONFIGURATION))
+                }
+        }
     }
 
     fun classify(error: Exception): AssistantFailureKind {

@@ -145,6 +145,7 @@ fun WeekConflictReviewSheet(
     today: LocalDate,
     onSwapDish: (LocalDate, Meal, Int) -> Unit,
     onDismiss: () -> Unit,
+    onAutoResolve: () -> Unit = {},
 ) {
     val motion = rememberMotionEnabled()
     val priorityConflicts = remember(conflicts) {
@@ -178,6 +179,13 @@ fun WeekConflictReviewSheet(
             }
             Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = KitchenMuted)
             Spacer(Modifier.height(12.dp))
+            if (priorityConflicts.any { it.hasHardConflict }) {
+                KitchenButton(onClick = onAutoResolve,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).testTag("review-auto-resolve")) {
+                    Text("Tự động đổi tất cả món xung đột")
+                }
+                Spacer(Modifier.height(12.dp))
+            }
             LazyColumn(
                 Modifier.fillMaxWidth().heightIn(max = 460.dp).testTag("conflict-review-list"),
                 contentPadding = PaddingValues(bottom = 24.dp),

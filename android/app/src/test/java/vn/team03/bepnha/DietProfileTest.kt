@@ -23,6 +23,63 @@ class DietProfileTest {
     private fun swap(id: String, index: Int) = call("propose_actions", JSONObject().put("actions", JSONArray().put(
         JSONObject().put("type", "swap_recipe").put("date", day.plusDays(1).toString()).put("meal", "dinner").put("index", index).put("recipe_id", id))))
 
+    private fun fullCatalog() = RecipeRepository.parse(
+        checkNotNull(javaClass.getResourceAsStream("/recipes.json")).bufferedReader().use { it.readText() }
+    )
+
+    @Test fun reconcileWeekReplacesOnlyBlockedDishesAndPreservesSafeOnes() {
+        val engine = fullCatalog()
+        val days = (0L..6L).map(day::plusDays)
+        val initial = engine.ensureWeek(PlannerState(date = day), day)
+        val diet = DietProfile(allergens = setOf("fish"))
+        val before = days.flatMap { date ->
+            Meal.entries.map { meal -> PlannerEngine.key(date, meal) to engine.menu(initial, date, meal) }
+        }.toMap()
+        val dishes = before.values.flatten()
+        assertEquals(21, before.size)
+        assertTrue(dishes.any { "fish" in it.allergens })
+        assertTrue(dishes.any { dish -> dish.ingredients.any { it.name == "Nước mắm" } })
+        val blockedByMeal = before.mapValues { (key, menu) ->
+            assertTrue(key, engine.validEntry(key, menu.map { it.id }))
+            menu.map { engine.evaluator.assessRecipe(it, diet, key).blocked }
+        }
+        assertTrue("Expected a fully safe meal", blockedByMeal.values.any { it.isNotEmpty() && it.none { blocked -> blocked } })
+        assertTrue("Expected a tray with exactly one blocked dish", blockedByMeal.values.any { it.size == 3 && it.count { blocked -> blocked } == 1 })
+
+        val result = MealPlanner(engine).reconcileWeek(initial, days, diet)
+
+        assertTrue(result.replacedDishes > 0)
+        assertTrue(result.replacedMeals > 0)
+        assertEquals(0, result.remainingConflicts)
+        for ((key, menu) in before) {
+            val ids = result.state.plans[key].orEmpty()
+            assertTrue(key, engine.validEntry(key, ids))
+            ids.forEachIndexed { index, id ->
+                val dish = engine.recipes.getValue(id)
+                assertFalse("$key: ${dish.name}", engine.evaluator.assessRecipe(dish, diet, key).blocked)
+                assertFalse("$key: ${dish.name} contains Nước mắm", dish.ingredients.any { it.name == "Nước mắm" })
+                if (!blockedByMeal.getValue(key)[index]) {
+                    assertEquals("$key: safe dish in slot $index", menu[index].id, id)
+                }
+            }
+        }
+    }
+
+    @Test fun reconcileWeekHandlesImpossibleProfileGracefully() {
+        val engine = fullCatalog()
+        val days = (0L..6L).map(day::plusDays)
+        val initial = engine.ensureWeek(PlannerState(date = day), day)
+        val diet = DietProfile(avoid = engine.recipes.values.flatMap { it.ingredients }.map { it.name }.toSet())
+
+        val result = MealPlanner(engine).reconcileWeek(initial, days, diet)
+
+        assertTrue(result.remainingConflicts > 0)
+        for (date in days) for (meal in Meal.entries) {
+            val key = PlannerEngine.key(date, meal)
+            assertTrue(key, engine.validPlan(result.state.plans[key].orEmpty(), meal))
+        }
+    }
+
     @Test fun reasonsExplainWhyADishDoesNotFit() {
         val eggs = engine.recipes.values.first { "egg" in it.allergens && "low_salt" !in it.tags }
         val why = strict.reasons(eggs)

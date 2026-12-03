@@ -98,6 +98,8 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
         get() = questionState
         set(value) { questionState = value.take(1000); savedState["assistant-draft"] = questionState }
     var assistantBusy by mutableStateOf(false); private set
+    var assistantStatus by mutableStateOf<String?>(null); private set
+    var assistantStreamingText by mutableStateOf(""); private set
     var assistantError by mutableStateOf<String?>(null); private set
     var assistantProposal by mutableStateOf<AssistantProposal?>(null); private set
     var assistantRecipeId by mutableStateOf<String?>(null); private set
@@ -134,7 +136,8 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
     var failedMessageId by mutableStateOf<String?>(null); private set
     val assistantConfigured get() = BuildConfig.DEBUG && BuildConfig.FIREBASE_CONFIGURED
     val canRetryAssistant get() = failedMessageId != null && !assistantBusy && assistantProposal == null
-    private val assistantService = AssistantService(engine, if (assistantConfigured) FirebaseAssistantProvider(application) else null)
+    private val firebaseAssistantProvider = if (assistantConfigured) FirebaseAssistantProvider(application, AgentTools.compactCatalog(engine)) else null
+    private val assistantService = AssistantService(engine, firebaseAssistantProvider)
     private val aiRateLimiter = AiRateLimiter(clock = SystemClock::elapsedRealtime)
     internal var assistantTransport: (suspend (String, List<AssistantChatMessage>, org.json.JSONObject) -> AssistantReply)? = null
     private val commands = AssistantCommands(engine)
@@ -244,14 +247,48 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
                 if (raw.isEmpty()) null else req.copy(rawText = raw)
             }.distinctBy { "${it.scope}:${it.mealKey}:${MealPlanning.normalize(it.rawText)}" }.take(20),
         )
-        update(state.copy(diet = cleaned))
-        val conflicts = weekConflicts(cleaned)
-        val hardCount = conflicts.count { it.hasHardConflict }
-        message = when {
-            hardCount > 0 -> "Đã lưu hồ sơ ăn uống. Có $hardCount bữa trong tuần bị xung đột cần xem và đổi món."
-            conflicts.isNotEmpty() -> "Đã lưu hồ sơ ăn uống. Có ${conflicts.size} bữa có lưu ý cần kiểm tra."
-            else -> "Đã lưu hồ sơ ăn uống. Tất cả các bữa trong tuần đều phù hợp."
+        val nextBase = state.copy(diet = cleaned)
+        val result = if (weekConflicts(cleaned).any { it.hasHardConflict }) {
+            MealPlanner(engine).reconcileWeek(nextBase, days, cleaned)
+        } else ReconcileResult(nextBase, 0, 0, 0)
+        val filled = engine.ensureWeek(result.state, today)
+        update(filled)
+        message = "Đã lưu hồ sơ ăn uống. " + reconciliationMessage(result.copy(state = filled))
+    }
+
+    fun autoResolveWeekConflicts() {
+        val result = MealPlanner(engine).reconcileWeek(state, days)
+        update(result.state)
+        dismissSheet()
+        message = if (result.replacedDishes == 0 && result.remainingConflicts == 0) {
+            "Không có bữa xung đột cần tự động đổi. " + reconciliationMessage(result)
+        } else reconciliationMessage(result)
+    }
+
+    private fun reconciliationMessage(result: ReconcileResult): String = buildString {
+        if (result.replacedDishes > 0) {
+            append("Đã tự động đổi ${result.replacedDishes} món xung đột trong ${result.replacedMeals} bữa.")
         }
+        if (result.remainingConflicts > 0) {
+            if (isNotEmpty()) append(' ')
+            append("Còn ${result.remainingConflicts} bữa chưa tìm được món thay thế phù hợp.")
+        }
+        val softCount = weekConflicts(result.state).count { meal ->
+            meal.hasWarnings || meal.mealIssues.any { it.severity == IssueSeverity.UNVERIFIED } ||
+                meal.dishes.any { it.assessment.unverified.isNotEmpty() }
+        }
+        if (softCount > 0) {
+            if (isNotEmpty()) append(' ')
+            append("Có $softCount bữa có lưu ý cần kiểm tra.")
+        }
+        val unplanned = days.sumOf { day -> engine.meals.count { meal ->
+            PlannerEngine.key(day, meal) !in result.state.plans
+        } }
+        if (unplanned > 0) {
+            if (isNotEmpty()) append(' ')
+            append("Có $unplanned bữa chưa có thực đơn phù hợp.")
+        }
+        if (isEmpty()) append("Tất cả các bữa trong tuần đều phù hợp.")
     }
     /** A typed term as an allergen code ("tôm" → shrimp) or canonical ingredient names; null when unknown. */
     fun resolveDietTerm(term: String): Pair<String?, Set<String>>? = runCatching { commands.resolveAvoid(term.trim()) }.getOrNull()
@@ -274,7 +311,9 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
     fun recipeNutrition(recipe: Recipe): RecipeNutrition = engine.evaluator.recipeNutrition(recipe)
     /** Detailed conflict audit across the 7-day plan for [diet]. */
     fun weekConflicts(diet: DietProfile = state.diet): List<MealConflictSummary> =
-        engine.evaluator.auditWeek(state, days, engine, diet)
+        weekConflicts(state, diet)
+    private fun weekConflicts(snapshot: PlannerState, diet: DietProfile = snapshot.diet): List<MealConflictSummary> =
+        engine.evaluator.auditWeek(snapshot, days, engine, diet)
     /** How many planned meals this week contain a dish that conflicts with [diet]. */
     fun mealsOutsideDiet(diet: DietProfile = state.diet): Int = weekConflicts(diet).count { it.hasHardConflict }
     fun dayConflictCount(date: LocalDate, meal: Meal? = state.meal): Int {
@@ -433,6 +472,8 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
     private fun finishClearingAssistantHistory() {
         chatVersion++
         if (assistantBusy || assistantProposal != null) invalidateTurn("")
+        assistantStatus = null
+        assistantStreamingText = ""
         assistantProposal = null
         revisingProposal = null
         offeredMeals = null
@@ -631,6 +672,9 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
         returnToConflictReview = false
         sheet = null
         assistantVisible = true
+        if (firebaseAssistantProvider != null && cloudAiEnabled) {
+            viewModelScope.launch(Dispatchers.IO) { firebaseAssistantProvider.warmUp() }
+        }
         voiceNotice = null
         // Earlier replies were heard (or skipped) already; only read what arrives from now on.
         spokenMessageId = assistantHistory.lastOrNull()?.id
@@ -673,6 +717,23 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
         cancelFinishing()
         readStep()
     }
+
+    fun startCookAlongRecipe(recipeId: String) {
+        val recipe = engine.recipes[recipeId] ?: return
+        if (assistantVisible) finishAssistant(restoreRecipe = false)
+        returnToConflictReview = false
+        sheet = null
+        val taskKey = engine.timeline(state, state.date, state.meal)
+            .firstOrNull { it.recipeId == recipeId }?.key ?: "recipe:$recipeId"
+        val steps = CookAlongPlan.stepsForRecipe(recipe, taskKey)
+        if (steps.isEmpty()) return
+        cookAlong = CookAlong(state.date, state.meal, steps, index = 0, recipeId = recipeId)
+        voiceNotice = null
+        liveUnavailable = false
+        cancelFinishing()
+        readStep()
+    }
+
     fun cookNext() = advance(announce = true)
     fun cookBack() = goBack(announce = true)
     private fun cookTtsUnsupportedNotice(): String =
@@ -720,11 +781,11 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
 
     private fun advance(announce: Boolean) {
         val session = cookAlong ?: return
-        if (session.finishesTask) markTaskDone(session.date, session.meal, session.step.taskKey)
+        if (session.finishesTask) markTaskDone(session)
         if (session.isLast) {
             exitCookAlong()
-            message = "Xong rồi! Chúc cả nhà ngon miệng."
-            voice.speak("Xong rồi! Chúc cả nhà ngon miệng.")
+            message = session.completionMessage
+            voice.speak(session.completionMessage)
             return
         }
         cookAlong = session.copy(index = session.index + 1)
@@ -818,21 +879,23 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
     /** Runs Gemini's function calls on the main thread; the result is what Gemini reads next. */
     private fun onLiveCall(call: LiveCall): JSONObject {
         val session = cookAlong ?: return JSONObject().put("ok", false).put("error", "Đã thoát chế độ nấu.")
-        if (finishing != null) return JSONObject().put("ok", false).put("error", "Bữa này đã nấu xong.")
+        if (finishing != null) {
+            return JSONObject().put("ok", false).put("error", if (session.recipeId == null) "Bữa này đã nấu xong." else session.completionMessage)
+        }
         fun step() = AssistantVoice.spoken(CookAlongPlan.spoken(cookAlong ?: session))
         return when (val command = CookLiveTools.parse(call)) {
             CookLiveTools.Command.Next -> if (session.isLast) {
                 finishing = session
-                markTaskDone(session.date, session.meal, session.step.taskKey)
+                markTaskDone(session)
                 // Let Gemini say goodbye before the cook screen closes; going back cancels this.
                 finishJob = viewModelScope.launch {
                     delay(FINISH_DELAY_MS)
                     if (cookAlong == session && finishing == session) {
                         exitCookAlong()
-                        message = "Xong rồi! Chúc cả nhà ngon miệng."
+                        message = session.completionMessage
                     }
                 }
-                JSONObject().put("ok", true).put("done", true).put("say", "Xong rồi! Chúc cả nhà ngon miệng.")
+                JSONObject().put("ok", true).put("done", true).put("say", session.completionMessage)
             } else {
                 advance(announce = false)
                 JSONObject().put("ok", true).put("step", step())
@@ -862,10 +925,15 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
         const val FINISH_DELAY_MS = 6_000L
     }
 
-    private fun markTaskDone(date: LocalDate, meal: Meal, task: String) {
-        val key = PlannerEngine.key(date, meal)
+    private fun markTaskDone(session: CookAlong) {
+        val key = PlannerEngine.key(session.date, session.meal)
+        val task = session.step.taskKey
         val done = state.done[key].orEmpty()
-        if (task !in done && engine.timeline(state, date, meal).any { it.key == task }) update(state.copy(done = state.done + (key to done + task)))
+        if (task !in done && engine.timeline(state, session.date, session.meal).any {
+                it.key == task && (session.recipeId == null || it.recipeId == session.recipeId)
+            }) {
+            update(state.copy(done = state.done + (key to done + task)))
+        }
     }
     fun closeAssistant() = finishAssistant(restoreRecipe = true)
     private fun finishAssistant(restoreRecipe: Boolean) {
@@ -891,6 +959,8 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
         failedTurn = null
         failedMessageId = null
         assistantBusy = false
+        assistantStatus = null
+        assistantStreamingText = ""
         assistantError = reason
     }
     fun cancelAssistantProposal() {
@@ -1001,14 +1071,32 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
         failedTurn = null
         failedMessageId = null
         assistantBusy = true
+        assistantStatus = "Đang kết nối trợ lý…"
+        assistantStreamingText = ""
         assistantError = null
         activeJob = viewModelScope.launch {
             try {
                 val transport = assistantTransport
                 val reply = withContext(Dispatchers.IO) {
                     val context = turnContext(turn)
-                    if (transport == null) assistantService.ask(turn.prompt, turn.history, context, turn.base, rateLimiter = aiRateLimiter)
-                    else transport(turn.prompt, turn.history, context)
+                    if (transport == null) {
+                        assistantService.ask(
+                            turn.prompt, turn.history, context, turn.base,
+                            rateLimiter = aiRateLimiter,
+                            onProgress = { progress ->
+                                viewModelScope.launch(Dispatchers.Main) {
+                                    if (token != generation || !assistantVisible || !assistantBusy) return@launch
+                                    when (progress) {
+                                        is AssistantProgress.Status -> {
+                                            assistantStatus = progress.text
+                                            assistantStreamingText = ""
+                                        }
+                                        is AssistantProgress.StreamingText -> assistantStreamingText = progress.text
+                                    }
+                                }
+                            },
+                        )
+                    } else transport(turn.prompt, turn.history, context)
                 }
                 if (token != generation || !assistantVisible) return@launch
                 require(state == turn.base) { "Bữa ăn đã thay đổi. Hãy gửi lại câu hỏi cho bữa đang chọn." }
@@ -1067,6 +1155,8 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
             } finally {
                 if (token == generation) {
                     assistantBusy = false
+                    assistantStatus = null
+                    assistantStreamingText = ""
                     activeTurn = null
                     activeJob = null
                 }
@@ -1163,12 +1253,22 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
         var next = base
         actions.forEach { next = commands.apply(next, it, today, System.currentTimeMillis()) }
         if (actions.any { it.mutates } && next != base) {
+            val dietChanged = next.diet != base.diet
+            val explicitSwaps = actions.filter { it.type == AssistantActionType.swap_recipe }
+                .map { it.date to it.meal }.toSet()
+            val reconciliation = if (dietChanged && weekConflicts(next).any { it.hasHardConflict }) {
+                MealPlanner(engine).reconcileWeek(next, days, next.diet, skipMeals = explicitSwaps)
+            } else null
+            if (reconciliation != null) next = reconciliation.state
+            if (dietChanged) next = engine.ensureWeek(next, today)
             val label = actions.zip(proposal.descriptions).filter { it.first.mutates }
                 .joinToString("; ") { it.second.substringAfter('\n').trimEnd('.') }
             val permissions = if ((!notifications || !exactAlarms) && actions.any { it.type in setOf(AssistantActionType.set_reminder, AssistantActionType.start_timer) })
                 " Hãy mở Nhắc nấu để kiểm tra quyền thông báo và nhắc đúng giờ." else ""
-            val outcome = if (confirmed) "Đã lưu và áp dụng các thay đổi đã xác nhận.$permissions Bạn có thể bấm Hoàn tác nếu muốn trả lại."
-                else "Đã làm: $label.$permissions Bấm Hoàn tác hoặc nói “hoàn tác” nếu muốn trả lại."
+            val autoUpdated = reconciliation?.takeIf { it.replacedDishes > 0 || it.remainingConflicts > 0 }
+                ?.let { " " + reconciliationMessage(it.copy(state = next)) }.orEmpty()
+            val outcome = if (confirmed) "Đã lưu và áp dụng các thay đổi đã xác nhận.$autoUpdated$permissions Bạn có thể bấm Hoàn tác nếu muốn trả lại."
+                else "Đã làm: $label.$autoUpdated$permissions Bấm Hoàn tác hoặc nói “hoàn tác” nếu muốn trả lại."
             undo.push(AssistantChange(base, next, label))
             update(next, outcome)
         }
@@ -1277,8 +1377,8 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
             update(state.copy(shopMeals = selected))
             return
         }
-        val previous = engine.ingredients(shoppingMenu, state.profile.people).associate { it.key to it.amount }
-        val more = engine.ingredients(engine.shoppingMenu(state, meals = selected), state.profile.people)
+        val previous = engine.shoppingIngredients(shoppingMenu, state.profile.people).associate { it.key to it.amount }
+        val more = engine.shoppingIngredients(engine.shoppingMenu(state, meals = selected), state.profile.people)
             .filter { it.amount > (previous[it.key] ?: 0.0) }.map { it.key }.toSet()
         update(state.copy(shopMeals = selected, checked = state.checked + (shop to (checkedIngredients - more))))
     }
@@ -1291,7 +1391,7 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
     /** The day's list: ingredients of the chosen meals plus items added by hand; equal items are summed. */
     fun shoppingItems(date: LocalDate = state.date, meals: Set<Meal> = state.shoppingMeals): List<Ingredient> {
         val merged = linkedMapOf<String, Ingredient>()
-        (engine.ingredients(engine.shoppingMenu(state, date, meals), state.profile.people) +
+        (engine.shoppingIngredients(engine.shoppingMenu(state, date, meals), state.profile.people) +
             state.extras[PlannerEngine.shopKey(date)].orEmpty()).forEach { item ->
             merged[item.key] = merged[item.key]?.let { it.copy(amount = it.amount + item.amount) } ?: item
         }
@@ -1348,6 +1448,7 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
         sheet = null
         message = when {
             !enabled -> "Đã tắt nhắc nấu cho bữa này."
+            tasks.isEmpty() -> "Đã lưu giờ ăn. Bếp sẽ nhắc nấu khi có thực đơn cho bữa này."
             tasks.first().at <= now -> "Giờ bắt đầu đã qua. Bạn hãy chỉnh giờ ăn nếu nấu muộn hơn."
             !notifications -> "Đã lưu lịch. Hãy cho phép thông báo để nhận nhắc nấu."
             else -> "Đã đặt nhắc vào bếp lúc ${PlannerEngine.time(tasks.first().at)}."

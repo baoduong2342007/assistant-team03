@@ -52,7 +52,11 @@ private val CookAccent = Color(0xFF5E7F4F)
 @Composable fun CookScreen(vm: PlannerViewModel, actions: NativeActions) {
     val tasks = vm.tasks
     val menu = vm.menu
-    val main = menu.first()
+    val main = menu.firstOrNull()
+    if (main == null) {
+        Text("Chưa có thực đơn phù hợp cho bữa này.", Modifier.padding(20.dp), color = KitchenMuted)
+        return
+    }
     val done = vm.state.done[vm.state.key].orEmpty()
     val completed = tasks.count { it.key in done }
     val meal = vm.state.meal

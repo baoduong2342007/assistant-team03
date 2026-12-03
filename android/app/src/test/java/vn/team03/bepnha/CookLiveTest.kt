@@ -61,6 +61,29 @@ class CookLiveTest {
         assertTrue(open.contains("Hồ sơ ăn uống của gia đình: chưa khai báo dị ứng hay kiêng khem."))
     }
 
+    @Test fun instructionCarriesOnlyTheSingleDishAndItsScaledIngredients() {
+        val twoPeople = state.copy(profile = state.profile.copy(people = 2))
+        val menu = engine.menu(twoPeople)
+        val recipe = engine.recipes.getValue("fish")
+        assertTrue(menu.isNotEmpty())
+        assertFalse(menu.any { it.id == recipe.id })
+        val singleDishSession = CookAlong(
+            twoPeople.date, twoPeople.meal, CookAlongPlan.stepsForRecipe(recipe), recipeId = recipe.id,
+        )
+
+        val text = CookLivePrompt.instruction(engine, twoPeople, singleDishSession)
+
+        assertTrue(text.contains("Món đang nấu: ${recipe.name}, cho 2 người."))
+        val ingredients = recipe.ingredients.joinToString("; ") {
+            "${it.name} ${PlannerEngine.quantity(it.amount / 2)} ${it.unit}".trim()
+        }
+        assertEquals("Nguyên liệu: $ingredients.", text.lineSequence().map { it.trim() }.single { it.startsWith("Nguyên liệu:") })
+        menu.forEach { assertFalse(it.name, text.contains(it.name)) }
+        assertFalse(text.contains("Bữa đang nấu:"))
+        singleDishSession.steps.forEach { assertTrue(it.text, text.contains(it.text)) }
+        assertEquals(text, CookLivePrompt.instruction(engine, twoPeople.copy(plans = emptyMap()), singleDishSession))
+    }
+
     @Test fun liveFailuresSayWhyAndWhetherTheMicrophoneTriesLiveAgain() {
         val transient = listOf(AssistantFailureKind.NETWORK, AssistantFailureKind.TIMEOUT, AssistantFailureKind.UNAVAILABLE)
         val lasting = listOf(AssistantFailureKind.QUOTA, AssistantFailureKind.CONFIGURATION, AssistantFailureKind.UNCONFIGURED)

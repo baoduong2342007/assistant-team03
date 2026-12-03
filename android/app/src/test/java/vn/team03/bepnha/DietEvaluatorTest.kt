@@ -97,6 +97,130 @@ class DietEvaluatorTest {
         assertTrue(conflicts.any { summary -> summary.dishes.any { d -> d.assessment.hardConflicts.any { it.message.contains("nước mắm", ignoreCase = true) } } })
     }
 
+    @Test fun reconciliationReplacesOnlyAllergyConflictsAcrossAllSevenDays() {
+        val days = (0L..6L).map(today::plusDays)
+        val safeTray = listOf("boiled_chicken", "cabbage", "boiled")
+        val dinners = listOf(
+            listOf("fish", "cabbage", "boiled"),
+            listOf("boiled_chicken", "soup", "boiled"),
+            listOf("steamed_shrimp", "cabbage", "boiled"),
+            listOf("boiled_chicken", "cabbage", "gourd_egg"),
+            listOf("fish", "egg_soup", "boiled"),
+            listOf("boiled_chicken", "luffa", "boiled"),
+            listOf("eggs", "cabbage", "boiled"),
+        )
+        val plans = buildMap {
+            days.forEachIndexed { index, day ->
+                put(PlannerEngine.key(day, Meal.BREAKFAST), listOf(if (index == 0) "bread" else "xoi"))
+                put(PlannerEngine.key(day, Meal.LUNCH), safeTray)
+                put(PlannerEngine.key(day, Meal.DINNER), dinners[index])
+            }
+        }
+        val dinnerKey = PlannerEngine.key(today, Meal.DINNER)
+        val lunchKey = PlannerEngine.key(today, Meal.LUNCH)
+        val fishKey = engine.recipes.getValue("fish").ingredients.first().key
+        val cabbageKey = engine.recipes.getValue("cabbage").ingredients.first().key
+        val state = PlannerState(date = today, plans = plans, done = plans.mapValues { setOf("prep") },
+            checked = mapOf(dinnerKey to setOf(fishKey, cabbageKey), lunchKey to setOf(cabbageKey)))
+        val diet = DietProfile(allergens = setOf("fish", "shrimp", "egg"))
+        val result = MealPlanner(engine).reconcileWeek(state, days.reversed() + today, diet)
+
+        assertEquals(diet, result.state.diet)
+        assertEquals(9, result.replacedDishes)
+        assertEquals(8, result.replacedMeals)
+        assertEquals(0, result.remainingConflicts)
+        assertEquals(plans.keys, result.state.plans.keys)
+        plans.forEach { (key, ids) ->
+            val updated = result.state.plans.getValue(key)
+            ids.zip(updated).forEach { (old, new) ->
+                val wasBlocked = evaluator.assessRecipe(engine.recipes.getValue(old), diet, key).blocked
+                assertEquals(key, wasBlocked, old != new)
+                assertEquals(engine.recipes.getValue(old).kind, engine.recipes.getValue(new).kind)
+            }
+            assertEquals(if (ids == updated) setOf("prep") else null, result.state.done[key])
+        }
+        assertEquals(setOf(cabbageKey), result.state.checked[dinnerKey])
+        assertEquals(state.checked[lunchKey], result.state.checked[lunchKey])
+        assertTrue(evaluator.auditWeek(result.state, days, engine).none { it.hasHardConflict })
+        assertEquals(ReconcileResult(result.state, 0, 0, 0), MealPlanner(engine).reconcileWeek(result.state, days))
+    }
+
+    @Test fun reconciliationLeavesImpossibleMealsAndTheirProgressIntact() {
+        val days = (0L..6L).map(today::plusDays)
+        val initial = engine.ensureWeek(PlannerState(date = today), today)
+        val diet = DietProfile(maxMinutes = 1)
+        val state = initial.copy(diet = diet, done = initial.plans.mapValues { setOf("prep") })
+        val result = MealPlanner(engine).reconcileWeek(state, days)
+
+        assertEquals(ReconcileResult(state, 0, 0, days.size * engine.meals.size), result)
+    }
+
+    @Test fun reconciliationKeepsSafeSlotsWhenAnotherReplacementFitsMealLimits() {
+        val main = engine.recipes.getValue("fish")
+        val slow = engine.recipes.getValue("boiled_chicken").copy(minutes = 70)
+        val fast = slow.copy(id = "fast_chicken", minutes = 15, cost = 10_000)
+        val soup = engine.recipes.getValue("cabbage").copy(minutes = 8, cost = 10_000)
+        val veg = engine.recipes.getValue("boiled").copy(minutes = 7, cost = 10_000)
+        val key = PlannerEngine.key(today, Meal.DINNER)
+        val tray = listOf(main.id, soup.id, veg.id)
+        val fixture = PlannerEngine(listOf(main, slow, fast, soup, veg).associateBy { it.id }, listOf(tray))
+        val diet = DietProfile(allergens = setOf("fish"), maxMinutes = 30, maxCost = 30_000)
+        val state = PlannerState(date = today, plans = mapOf(key to tray), diet = diet)
+        val result = MealPlanner(fixture).reconcileWeek(state, listOf(today))
+
+        assertEquals(listOf(fast.id, soup.id, veg.id), result.state.plans[key])
+        assertEquals(1, result.replacedDishes)
+        assertEquals(1, result.replacedMeals)
+        assertEquals(0, result.remainingConflicts)
+    }
+
+    @Test fun reconciliationReplansTheWholeTrayWhenSafeSlotsPreventMeetingLimits() {
+        val main = engine.recipes.getValue("fish")
+        val safeMain = engine.recipes.getValue("boiled_chicken").copy(minutes = 14, cost = 10_000)
+        val expensiveSoup = engine.recipes.getValue("cabbage").copy(cost = 100_000)
+        val cheapSoup = engine.recipes.getValue("chayote_soup").copy(minutes = 8, cost = 10_000)
+        val veg = engine.recipes.getValue("boiled").copy(minutes = 7, cost = 10_000)
+        val tray = listOf(main.id, expensiveSoup.id, veg.id)
+        val fixture = PlannerEngine(listOf(main, safeMain, expensiveSoup, cheapSoup, veg).associateBy { it.id }, listOf(tray))
+        val key = PlannerEngine.key(today, Meal.DINNER)
+        val state = PlannerState(date = today, plans = mapOf(key to tray),
+            diet = DietProfile(allergens = setOf("fish"), maxMinutes = 30, maxCost = 30_000))
+        val result = MealPlanner(fixture).reconcileWeek(state, listOf(today))
+
+        assertEquals(listOf(safeMain.id, cheapSoup.id, veg.id), result.state.plans[key])
+        assertEquals(2, result.replacedDishes)
+        assertEquals(1, result.replacedMeals)
+        assertEquals(0, result.remainingConflicts)
+    }
+
+    @Test fun reconciliationRanksSoftPreferencesThenVarietyWithinEachKindWindow() {
+        val conflictingTray = listOf("fish", "egg_soup", "gourd_egg")
+        val mains = listOf(
+            engine.recipes.getValue("boiled_chicken").copy(id = "main_a", tags = setOf("low_fat")),
+            engine.recipes.getValue("boiled_chicken").copy(id = "main_b", tags = emptySet()),
+        )
+        val soups = listOf("soup_a", "soup_b").map { engine.recipes.getValue("cabbage").copy(id = it) }
+        val veggies = listOf("veg_a", "veg_b").map { engine.recipes.getValue("boiled").copy(id = it) }
+        val catalog = (conflictingTray.map(engine.recipes::getValue) + mains + soups + veggies).associateBy { it.id }
+        val key = PlannerEngine.key(today, Meal.DINNER)
+        val plans = mapOf(
+            key to conflictingTray,
+            PlannerEngine.key(today.minusDays(2), Meal.DINNER) to listOf("main_a", "soup_a", "veg_a"),
+            PlannerEngine.key(today.plusDays(1), Meal.LUNCH) to listOf("fish", "soup_b", "veg_b"),
+        )
+        val planner = MealPlanner(PlannerEngine(catalog, listOf(conflictingTray)))
+        val diet = DietProfile(allergens = setOf("fish"))
+        val state = PlannerState(date = today, plans = plans, diet = diet)
+
+        val variety = planner.reconcileWeek(state, listOf(today))
+        assertEquals(listOf("main_b", "soup_a", "veg_a"), variety.state.plans[key])
+
+        val preferred = diet.copy(tags = setOf("low_fat"), tagSeverities = mapOf("low_fat" to RequirementSeverity.PREFER))
+        val result = planner.reconcileWeek(state, listOf(today), preferred)
+        assertEquals(listOf("main_a", "soup_a", "veg_a"), result.state.plans[key])
+        assertEquals(0, result.remainingConflicts)
+    }
+
     @Test fun lowSugarReportsFreeSugarThresholdWhenOnlyFreeSugarExceeds() {
         val juice = IngredientNutrition(
             id = "nuoc_ep",

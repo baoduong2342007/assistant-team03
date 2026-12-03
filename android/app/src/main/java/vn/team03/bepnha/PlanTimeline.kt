@@ -156,9 +156,12 @@ private val HeaderCenter = 28.dp
                         modifier = Modifier.semantics { heading() })
                     Text("  ${vm.state.profile.time(meal)}", style = MaterialTheme.typography.bodySmall, color = KitchenMuted,
                         modifier = Modifier.weight(1f))
-                    Text(PlannerEngine.caloriesLabel(vm.engine.calories(dishes)), style = MaterialTheme.typography.labelLarge, color = KitchenGreen)
+                    if (dishes.isNotEmpty()) {
+                        Text(PlannerEngine.caloriesLabel(vm.engine.calories(dishes)), style = MaterialTheme.typography.labelLarge, color = KitchenGreen)
+                    }
                     Box {
-                        IconButton(onClick = { menuOpen = true }, modifier = Modifier.testTag("timeline-menu-${meal.value}")) {
+                        IconButton(onClick = { menuOpen = true }, enabled = dishes.isNotEmpty(),
+                            modifier = Modifier.testTag("timeline-menu-${meal.value}")) {
                             Icon(Icons.Outlined.MoreVert, "Tùy chọn ${meal.title.lowercase(PlannerEngine.locale)}", tint = KitchenMuted)
                         }
                         DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
@@ -169,6 +172,9 @@ private val HeaderCenter = 28.dp
                         }
                     }
                 }
+            }
+            if (dishes.isEmpty()) {
+                Text("Chưa có thực đơn phù hợp.", Modifier.padding(start = 16.dp, end = 16.dp, bottom = 10.dp), color = KitchenMuted)
             }
             if (mealAssessment.mealIssues.isNotEmpty()) {
                 Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {

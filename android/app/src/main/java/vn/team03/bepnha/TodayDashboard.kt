@@ -177,22 +177,31 @@ import androidx.compose.ui.unit.dp
             items(vm.menu.withIndex().toList(), key = { it.value.id }) { (index, recipe) ->
                 TodayMealRow(vm, recipe, index, Modifier.padding(horizontal = 20.dp).then(kitchenItemModifier(motion)))
             }
+            if (vm.menu.isEmpty()) item("unplanned-meal") {
+                Text("Chưa có thực đơn phù hợp cho bữa này.", Modifier.padding(horizontal = 20.dp), color = KitchenMuted)
+            }
             item("explore-heading") {
                 Box(Modifier.padding(horizontal = 20.dp)) { KitchenSection("Khám phá nhóm món", "Tất cả") { browseAll() } }
             }
             item("categories") { TodayCategories(catalog, category, selectCategory) }
-            item("recipes-heading") {
-                Box(Modifier.padding(horizontal = 20.dp)) { KitchenSection("Khám phá công thức", "Tất cả") { browseAll() } }
-            }
-            val recommendations = catalog.filterNot { recipe -> vm.menu.any { it.id == recipe.id } }.take(6)
-            items(recommendations.chunked(columns), key = { "discover-${it.first().id}" }) { row ->
-                Row(Modifier.padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    row.forEach { recipe -> Box(Modifier.weight(1f)) { TodayDiscoveryCard(vm, recipe) } }
-                    if (row.size < columns) Spacer(Modifier.weight(1f))
+            val recommendations = catalog.filterNot { recipe ->
+                vm.menu.any { it.id == recipe.id } || vm.assessRecipe(recipe).blocked
+            }.take(6)
+            if (recommendations.isNotEmpty()) {
+                item("recipes-heading") {
+                    Box(Modifier.padding(horizontal = 20.dp)) { KitchenSection("Khám phá công thức", "Tất cả") { browseAll() } }
+                }
+                items(recommendations.chunked(columns), key = { "discover-${it.first().id}" }) { row ->
+                    Row(Modifier.padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        row.forEach { recipe -> Box(Modifier.weight(1f)) { TodayDiscoveryCard(vm, recipe) } }
+                        if (row.size < columns) Spacer(Modifier.weight(1f))
+                    }
                 }
             }
-            item("overview-heading") { Box(Modifier.padding(horizontal = 20.dp)) { KitchenSection("Tổng quan bữa ăn") } }
-            item("overview") { MealOverview(vm, Modifier.padding(horizontal = 20.dp)) }
+            if (vm.menu.isNotEmpty()) {
+                item("overview-heading") { Box(Modifier.padding(horizontal = 20.dp)) { KitchenSection("Tổng quan bữa ăn") } }
+                item("overview") { MealOverview(vm, Modifier.padding(horizontal = 20.dp)) }
+            }
             item("fridge") { Box(Modifier.padding(horizontal = 20.dp)) { FridgePromo(vm) } }
         }
     }

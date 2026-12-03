@@ -21,6 +21,71 @@ class PlannerEngineTest {
         listOf("bread", "porridge"))
     private fun state() = engine.ensureWeek(PlannerState(date = day), day)
 
+    @Test fun shoppingIngredientsExcludesUnclearUnitsAndBasicCondimentsButKeepsStaplesAndFreshItems() {
+        val trayCatalog = AssistantTestCatalog.engine
+        // Include breakfast recipes omitted by the shared assistant fixture.
+        val fullCatalog = RecipeRepository.parse(
+            checkNotNull(javaClass.getResourceAsStream("/recipes.json")).bufferedReader().use { it.readText() }
+        )
+        val catalog = PlannerEngine(
+            trayCatalog.recipes + fullCatalog.recipes.filterValues { it.kind == RecipeKind.BREAKFAST },
+            trayCatalog.combinations,
+            fullCatalog.breakfasts,
+        )
+        val menu = catalog.recipes.values.toList()
+        val shopping = catalog.shoppingIngredients(menu, 4)
+        val shoppingNames = shopping.map { it.name }.toSet()
+        val excludedNames = setOf("Dầu ăn", "Nước mắm", "Nước tương", "Đường", "Muối", "Tiêu")
+        val unclearUnits = setOf("muỗng canh", "muỗng cà phê")
+        assertTrue(shoppingNames.intersect(excludedNames).isEmpty())
+        assertTrue(shopping.none { it.unit in unclearUnits })
+        for (name in listOf("Gạo", "Bánh mì", "Nước dừa", "Me chua", "Thịt ba chỉ", "Cá basa", "Cà chua")) {
+            assertTrue(name, name in shoppingNames)
+        }
+
+        val pantry = PlannerEngine.PANTRY
+        assertTrue(PlannerEngine.isExcludedFromShopping(Ingredient("Tương ớt", 1.0, "muỗng canh", pantry)))
+        assertTrue(PlannerEngine.isExcludedFromShopping(Ingredient("Hạt nêm", 1.0, "nhúm", pantry)))
+        assertTrue(PlannerEngine.isExcludedFromShopping(Ingredient("Dầu ăn", 1.0, "vừa đủ", pantry)))
+        assertFalse(PlannerEngine.isExcludedFromShopping(Ingredient("Thịt ba chỉ", 400.0, "g", "Thịt, cá & trứng")))
+        assertFalse(PlannerEngine.isExcludedFromShopping(Ingredient("Gạo", 360.0, "g", pantry)))
+
+        val recipeIngredientNames = catalog.ingredients(menu, 4).map { it.name }.toSet()
+        assertTrue(recipeIngredientNames.containsAll(setOf("Nước mắm", "Dầu ăn")))
+    }
+
+    @Test fun ensureWeekRespectsAllergyProfileAndLeavesImpossibleMealsUnplanned() {
+        val trayCatalog = AssistantTestCatalog.engine
+        // The shared assistant fixture omits breakfasts. Include them to cover all 21 meals.
+        val fullCatalog = RecipeRepository.parse(
+            checkNotNull(javaClass.getResourceAsStream("/recipes.json")).bufferedReader().use { it.readText() }
+        )
+        val catalog = PlannerEngine(
+            trayCatalog.recipes + fullCatalog.recipes.filterValues { it.kind == RecipeKind.BREAKFAST },
+            trayCatalog.combinations,
+            fullCatalog.breakfasts,
+        )
+        val start = AssistantTestCatalog.day
+        val initial = PlannerState(date = start)
+        val fishAllergy = DietProfile(allergens = setOf("fish"))
+        val impossible = DietProfile(avoid = catalog.recipes.values.flatMap { it.ingredients }.map { it.name }.toSet())
+
+        val allergyWeek = catalog.ensureWeek(initial.copy(diet = fishAllergy), start)
+        val impossibleWeek = catalog.ensureWeek(initial.copy(diet = impossible), start)
+
+        for (offset in 0L..6L) for (meal in Meal.entries) {
+            val date = start.plusDays(offset)
+            val key = PlannerEngine.key(date, meal)
+            assertTrue("Allergy plan for $key", catalog.validPlan(allergyWeek.plans[key].orEmpty(), meal))
+            catalog.menu(allergyWeek, date, meal).forEach { dish ->
+                assertFalse("$key: ${dish.name}", catalog.evaluator.assessRecipe(dish, fishAllergy, key).blocked)
+                assertFalse("$key: ${dish.name} contains Nước mắm", dish.ingredients.any { it.name == "Nước mắm" })
+            }
+        }
+        assertEquals(21, allergyWeek.plans.size)
+        assertTrue(impossibleWeek.plans.isEmpty())
+    }
+
     @Test fun mealCaloriesSumDishCaloriesPerServing() {
         val menu = listOf(records[0].copy(calories = 315), records[3].copy(calories = 85), records[5].copy(calories = 55))
         assertEquals(455, engine.calories(menu))
@@ -36,6 +101,45 @@ class PlannerEngineTest {
         assertEquals(listOf("tofu", "soup", "greens"), tomorrow.plans[futureKey])
         assertTrue(tomorrow.plans.containsKey(PlannerEngine.key(day.plusDays(7), Meal.DINNER)))
         assertEquals(listOf("bread"), tomorrow.plans[PlannerEngine.key(day.plusDays(7), Meal.BREAKFAST)])
+    }
+
+    @Test fun rolloverFillsMissingAndInvalidMealsUsingDietAndLimits() {
+        val tomorrow = day.plusDays(1)
+        val newDay = day.plusDays(7)
+        val validKey = PlannerEngine.key(tomorrow, Meal.DINNER)
+        val invalidKey = PlannerEngine.key(tomorrow, Meal.LUNCH)
+        val diet = DietProfile(allergens = setOf("egg"), maxMinutes = 45, maxCost = 80_000)
+        val old = state()
+        val result = engine.ensureWeek(old.copy(
+            diet = diet,
+            plans = old.plans + (invalidKey to listOf("unknown")),
+            done = mapOf(invalidKey to setOf("main"), validKey to setOf("prep")),
+        ), tomorrow)
+
+        assertEquals(tomorrow, result.date)
+        assertEquals(old.plans[validKey], result.plans[validKey])
+        assertEquals(setOf("prep"), result.done[validKey])
+        assertNull(result.done[invalidKey])
+        for ((date, meal) in engine.meals.map { newDay to it } + (tomorrow to Meal.LUNCH)) {
+            val key = PlannerEngine.key(date, meal)
+            assertTrue(key, engine.validPlan(result.plans[key].orEmpty(), meal))
+            val covered = engine.evaluator.assessMeal(engine.menu(result, date, meal), diet, result.profile.people, engine, key)
+            assertFalse(key, covered.blocked)
+        }
+    }
+
+    @Test fun anImpossibleTrayLeavesNoBlockedDishesAndDoesNotPreventBreakfast() {
+        val diet = DietProfile(maxMinutes = 30)
+        val result = engine.ensureWeek(PlannerState(date = day, diet = diet), day)
+
+        assertEquals(7, result.plans.size)
+        (0L..6L).map(day::plusDays).forEach { date ->
+            assertEquals(listOf("bread"), result.plans[PlannerEngine.key(date, Meal.BREAKFAST)])
+            assertTrue(engine.menu(result, date, Meal.DINNER).isEmpty())
+            assertTrue(engine.timeline(result, date, Meal.DINNER).isEmpty())
+        }
+        assertEquals(state().plans, engine.ensureWeek(result.copy(plans = emptyMap(), diet = DietProfile()), day).plans)
+        assertTrue(engine.ensureWeek(PlannerState(date = day, diet = DietProfile(allergens = setOf("fish"))), day).plans.isEmpty())
     }
 
     @Test fun quantitiesAndCostsScaleAndSharedIngredientsAreMerged() {

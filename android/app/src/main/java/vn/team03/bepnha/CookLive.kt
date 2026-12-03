@@ -54,8 +54,17 @@ object CookLivePrompt {
         val who = VoiceSettings.clean(outbound(state.voice.addressAs))
         val me = AssistantVoice.self(state.voice.addressAs)
         val people = state.profile.people
-        val menu = engine.menu(state, session.date, session.meal)
-        val ingredients = engine.ingredients(menu, people).joinToString("; ") { item ->
+        val single = session.recipeId?.let(engine.recipes::get)
+        val menu = if (single != null) listOf(single) else engine.menu(state, session.date, session.meal)
+        val header = if (single != null) {
+            "Món đang nấu: ${single.name}, cho $people người."
+        } else {
+            "Bữa đang nấu: ${session.meal.title}, ${PlannerEngine.fullDate(session.date)}, cho $people người.\n" +
+                "Món: ${menu.joinToString { it.name }}."
+        }
+        val scaledIngredients = if (single == null) engine.ingredients(menu, people) else
+            single.ingredients.map { it.copy(amount = it.amount * people / 4.0) }
+        val ingredients = scaledIngredients.joinToString("; ") { item ->
             "${item.name} ${PlannerEngine.quantity(item.amount)} ${item.unit}".trim()
         }
         val steps = session.steps.mapIndexed { i, step -> "${i + 1}. [${step.title}] ${step.text}" }.joinToString("\n")
@@ -65,8 +74,7 @@ object CookLivePrompt {
             Luôn nói tiếng Việt (vi-VN), giọng ấm áp, rõ ràng. Mỗi lượt chỉ 1-3 câu ngắn, trừ khi đọc một bước nấu.
             Gọi người nấu là "$who", xưng là "$me".
 
-            Bữa đang nấu: ${session.meal.title}, ${PlannerEngine.fullDate(session.date)}, cho $people người.
-            Món: ${menu.joinToString { it.name }}.
+            ${header.replace("\n", "\n            ")}
             Nguyên liệu: $ingredients.
             Các bước (${session.steps.size} bước):
             $steps

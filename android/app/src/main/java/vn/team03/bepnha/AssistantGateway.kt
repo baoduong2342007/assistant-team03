@@ -75,7 +75,7 @@ object AssistantGateway {
                 .put("calories_per_person", engine.calories(menu))
                 .put("reminder", key in state.reminders)
             if (key == state.key) {
-                entry.put("ingredients", JSONArray(engine.ingredients(menu, state.profile.people).map { i ->
+                entry.put("ingredients", JSONArray(engine.shoppingIngredients(menu, state.profile.people).map { i ->
                     JSONObject().put("key", i.key).put("amount", i.amount).put("checked", i.key in engine.checkedFor(state, date, meal)) }))
                 entry.put("tasks", JSONArray(engine.timeline(state, date, meal).map { t ->
                     JSONObject().put("key", t.key).put("title", t.title).put("time", PlannerEngine.time(t.at)).put("done", t.key in state.done[key].orEmpty()) }))

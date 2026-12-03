@@ -68,6 +68,8 @@ data class AssistantUiState(
     val micGranted: Boolean = true,
     val speaking: Boolean = false,
     val canClearHistory: Boolean = false,
+    val busyStatus: String? = null,
+    val streamingText: String = "",
 )
 
 data class AssistantMealCard(
@@ -103,6 +105,7 @@ data class AssistantMealCard(
             recipe = vm.assistantRecipeId?.let { vm.engine.recipes[it]?.name },
             messages = vm.assistantHistory, question = vm.assistantQuestion,
             busy = vm.assistantBusy, error = vm.assistantError,
+            busyStatus = vm.assistantStatus, streamingText = vm.assistantStreamingText,
             failedMessageId = vm.failedMessageId, canRetry = vm.canRetryAssistant,
             proposal = vm.assistantProposal?.descriptions.orEmpty(),
             configured = vm.assistantConfigured, suggestions = vm.assistantSuggestions(),
@@ -170,7 +173,7 @@ data class AssistantMealCard(
             if (!more) newMessages = false
         }
     }
-    LaunchedEffect(ui.messages.size, ui.busy, ui.proposal, ui.error, ui.revisionTarget, active) {
+    LaunchedEffect(ui.messages.size, ui.busy, ui.proposal, ui.error, ui.revisionTarget, active, ui.streamingText.isNotEmpty()) {
         if (!active) return@LaunchedEffect
         val added = ui.messages.size > previousCount
         val follow = followingLatest || (added && ui.messages.lastOrNull()?.role == "user")
@@ -272,14 +275,28 @@ data class AssistantMealCard(
                         }
                     }
                     if (ui.busy) item("busy") {
-                        Row(
+                        val streaming = ui.streamingText.isNotBlank()
+                        Column(
                             Modifier.animateItem(fadeInSpec = tween(ComponentMotionMillis), fadeOutSpec = null, placementSpec = null),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                            Text("Bếp Nhà đang chuẩn bị câu trả lời…", style = MaterialTheme.typography.bodyMedium,
-                                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                            if (streaming) {
+                                AssistantMessage(
+                                    "assistant", ui.streamingText, AssistantSource.AI,
+                                    modifier = Modifier.testTag("assistant-streaming"),
+                                )
+                            }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                CircularProgressIndicator(Modifier.size(if (streaming) 16.dp else 20.dp), strokeWidth = 2.dp)
+                                Text(
+                                    if (streaming) "Đang trả lời…" else ui.busyStatus ?: "Bếp Nhà đang chuẩn bị câu trả lời…",
+                                    style = if (streaming) MaterialTheme.typography.bodySmall else MaterialTheme.typography.bodyMedium,
+                                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                                )
+                            }
                         }
                     }
                     if (ui.proposal.isNotEmpty()) item("proposal") {
@@ -575,13 +592,19 @@ data class AssistantMealCard(
 }
 
 @Composable private fun AssistantMessage(message: AssistantChatMessage) {
-    val user = message.role == "user"
-    Column(Modifier.fillMaxWidth().padding(start = if (user) 28.dp else 0.dp, end = if (user) 0.dp else 12.dp),
+    AssistantMessage(message.role, message.text, message.source, notice = message.notice)
+}
+
+@Composable private fun AssistantMessage(
+    role: String, text: String, source: AssistantSource, modifier: Modifier = Modifier, notice: String? = null,
+) {
+    val user = role == "user"
+    Column(modifier.fillMaxWidth().padding(start = if (user) 28.dp else 0.dp, end = if (user) 0.dp else 12.dp),
         horizontalAlignment = if (user) Alignment.End else Alignment.Start,
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             if (!user) KitchenIcon(KitchenGlyph.SPARKLE, Modifier.size(16.dp))
-            Text(if (user) "Bạn" else when (message.source) {
+            Text(if (user) "Bạn" else when (source) {
                 AssistantSource.LOCAL -> "Tra cứu trên máy"
                 AssistantSource.SYSTEM -> "Bếp Nhà"
                 AssistantSource.AI -> "Trợ lý Bếp Nhà"
@@ -594,10 +617,10 @@ data class AssistantMealCard(
             border = if (user) null else BorderStroke(1.dp, KitchenLine.copy(alpha = 0.7f)),
         ) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                message.notice?.let { Text(it, style = MaterialTheme.typography.bodySmall,
+                notice?.let { Text(it, style = MaterialTheme.typography.bodySmall,
                     color = if (user) KitchenOnGreen else KitchenMuted) }
                 SelectionContainer {
-                    Text(message.text, style = MaterialTheme.typography.bodyLarge,
+                    Text(text, style = MaterialTheme.typography.bodyLarge,
                         modifier = if (user) Modifier else Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                 }
             }

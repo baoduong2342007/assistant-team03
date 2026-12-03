@@ -117,6 +117,13 @@ private const val OTHER_GROUP = "Khác"
                     kitchenItemModifier(motion))
             }
         }
+        item("pantry-note") {
+            Text(
+                "Gia vị cơ bản (dầu ăn, nước mắm, tương ớt, muối, đường, tiêu…) không tính vào danh sách đi chợ. Bấm Thêm món nếu nhà sắp hết.",
+                style = MaterialTheme.typography.bodySmall,
+                color = KitchenMuted,
+            )
+        }
         item("cook") {
             Button(onClick = { vm.navigate(Screen.COOK) }, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
                 Text("Vào bếp")

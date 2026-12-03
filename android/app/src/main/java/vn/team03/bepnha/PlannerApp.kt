@@ -197,6 +197,7 @@ import kotlinx.coroutines.isActive
                             today = vm.today,
                             onSwapDish = { date, meal, index -> vm.openMealSwap(date, meal, index, fromConflictReview = true) },
                             onDismiss = { vm.dismissSheet() },
+                            onAutoResolve = vm::autoResolveWeekConflicts,
                         )
                     }
                 }
@@ -366,7 +367,7 @@ private data class SheetPresentation(val sessionId: Int, val content: PlannerShe
                 Text(label, style = MaterialTheme.typography.labelMedium, maxLines = 1,
                     color = if (selected) KitchenGold else KitchenMuted)
                 Text(dishes.joinToString(" ") { it.emoji }, fontSize = 18.sp, lineHeight = 26.sp, maxLines = 1, softWrap = false)
-                Text(dishes.first().name, style = MaterialTheme.typography.labelLarge, minLines = 2, maxLines = 2,
+                Text(dishes.firstOrNull()?.name ?: "Chưa có thực đơn", style = MaterialTheme.typography.labelLarge, minLines = 2, maxLines = 2,
                     overflow = TextOverflow.Ellipsis, color = if (selected) Color.White else KitchenInk)
             }
         }
@@ -377,6 +378,7 @@ private data class SheetPresentation(val sessionId: Int, val content: PlannerShe
 
 @Composable fun MealOverview(vm: PlannerViewModel, modifier: Modifier = Modifier) {
     val menu = vm.menu
+    if (menu.isEmpty()) return
     val energy = PlannerEngine.caloriesLabel(vm.engine.calories(menu))
     val duration = "${vm.engine.minutes(menu)} phút"
     Surface(modifier.fillMaxWidth(), color = KitchenGreen, contentColor = Color.White, shape = MaterialTheme.shapes.extraLarge) {

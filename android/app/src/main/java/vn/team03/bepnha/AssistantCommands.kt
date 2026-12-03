@@ -238,7 +238,7 @@ class AssistantCommands(private val engine: PlannerEngine) {
             }
             AssistantActionType.set_ingredient -> {
                 val ingredient = requireNotNull(action.key) { "Thiếu key nguyên liệu." }
-                require(engine.ingredients(engine.menu(state, action.date, action.meal), state.profile.people).any { it.key == ingredient }) { "Nguyên liệu không thuộc bữa này." }
+                require(engine.shoppingIngredients(engine.menu(state, action.date, action.meal), state.profile.people).any { it.key == ingredient }) { "Nguyên liệu không thuộc bữa này." }
                 val shop = PlannerEngine.shopKey(action.date)
                 val checkedKey = if (shop in state.checked) shop else key
                 state.copy(checked = state.checked + (checkedKey to flag(state.checked[checkedKey].orEmpty(), ingredient)))

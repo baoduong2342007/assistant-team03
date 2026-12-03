@@ -126,10 +126,21 @@ import java.time.LocalTime
         }
         Column(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Thời gian là gợi ý. Bạn cần kiểm tra độ chín thực tế trước khi dùng.", style = MaterialTheme.typography.bodySmall, color = KitchenMuted)
-            KitchenButton(onClick = {
-                vm.startTimer(recipe.minutes, recipe.name)
-                if (!vm.notifications) actions.notifications()
-            }, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)) { Text("Hẹn giờ ${recipe.minutes} phút") }
+            KitchenActions(
+                first = { modifier ->
+                    KitchenButton(onClick = { vm.startCookAlongRecipe(recipe.id) }, modifier = modifier.testTag("recipe-cook-along")) {
+                        Icon(Icons.Outlined.PlayArrow, contentDescription = null)
+                        Spacer(Modifier.width(6.dp))
+                        Text("Nấu cùng tôi")
+                    }
+                },
+                second = { modifier ->
+                    KitchenOutlinedButton(onClick = {
+                        vm.startTimer(recipe.minutes, recipe.name)
+                        if (!vm.notifications) actions.notifications()
+                    }, modifier = modifier.testTag("recipe-start-timer")) { Text("Hẹn giờ ${recipe.minutes} phút") }
+                },
+            )
         }
     }
 }
@@ -284,7 +295,8 @@ import java.time.LocalTime
             KitchenOutlinedButton(onClick = {
                 val profile = vm.state.profile.with(vm.state.meal, time)
                 actions.calendar(vm.engine.timeline(vm.state.copy(profile = profile)))
-            }, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)) { Text("Thêm vào lịch điện thoại") }
+            }, enabled = vm.tasks.isNotEmpty(),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)) { Text("Thêm vào lịch điện thoại") }
         }
     }
 }
@@ -667,13 +679,20 @@ private fun formatMealKeyLabel(mealKey: String?): String {
                 Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
                         when {
-                            hardCount > 0 -> "$hardCount bữa trong tuần đang có món xung đột hồ sơ này:"
+                            hardCount > 0 -> "$hardCount bữa trong tuần có xung đột với hồ sơ này."
                             nonSeasoningCount > 0 -> "$nonSeasoningCount bữa trong tuần có lưu ý cần kiểm tra:"
                             else -> "${draftConflicts.size} bữa có lưu ý kiểm tra nhãn nước mắm/nước tương:"
                         },
                         style = MaterialTheme.typography.labelLarge,
                         color = if (hardCount > 0) DietConflictInk else KitchenInk,
                     )
+                    if (hardCount > 0 && draft != saved) {
+                        Text(
+                            "Khi lưu, Bếp Nhà sẽ tự động đổi các món xung đột nếu tìm được món phù hợp.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = KitchenInk,
+                        )
+                    }
                     draftConflicts.take(3).forEach { summary ->
                         val reasons = summary.mealIssues.map { it.message } +
                             summary.dishes.map { d -> "${d.recipe.name} (${d.assessment.issues.first().message})" }
@@ -694,7 +713,9 @@ private fun formatMealKeyLabel(mealKey: String?): String {
             }
         }
         KitchenButton(onClick = { vm.saveDiet(draft) }, enabled = draft != saved,
-            modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag("diet-save")) { Text("Lưu hồ sơ ăn uống") }
+            modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag("diet-save")) {
+            Text(if (hardCount > 0) "Lưu & cập nhật thực đơn" else "Lưu hồ sơ ăn uống")
+        }
     }
 }
 
