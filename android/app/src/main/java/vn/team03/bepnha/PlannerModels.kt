@@ -127,6 +127,13 @@ data class VoiceSettings(
         fun liveVoice(name: String?) = LIVE_VOICES.firstOrNull { it.first == name }?.first ?: DEFAULT_LIVE_VOICE
     }
 }
+data class SecuritySettings(
+    val cloudAiEnabled: Boolean = true,
+    val piiRedactionEnabled: Boolean = true,
+    val appLockEnabled: Boolean = false,
+    val screenProtectionEnabled: Boolean = false,
+)
+
 data class CookingTimer(val id: Long, val end: Long, val label: String, val date: LocalDate, val meal: Meal)
 data class PlannerState(
     val profile: FamilyProfile = FamilyProfile(),
@@ -144,6 +151,7 @@ data class PlannerState(
     val diet: DietProfile = DietProfile(),
     /** Items the family added by hand to a day's shopping list, keyed by [PlannerEngine.shopKey]. */
     val extras: Map<String, List<Ingredient>> = emptyMap(),
+    val security: SecuritySettings = SecuritySettings(),
 ) {
     val key: String get() = PlannerEngine.key(date, meal)
     val shoppingMeals: Set<Meal> get() = shopMeals.ifEmpty { setOf(meal) }

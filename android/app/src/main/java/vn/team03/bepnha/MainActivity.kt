@@ -12,18 +12,26 @@ import android.os.Bundle
 import android.provider.CalendarContract
 import android.provider.Settings
 import android.speech.RecognizerIntent
+import android.view.WindowManager.LayoutParams.FLAG_SECURE
 import android.widget.Toast
-import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.lifecycleScope
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.res.imageResource
+import androidx.fragment.app.FragmentActivity
 import java.time.LocalTime
+import kotlinx.coroutines.launch
+import vn.team03.bepnha.voice.VoiceController
+import vn.team03.bepnha.voice.VoiceErrorKind
+import vn.team03.bepnha.voice.VoicePermission
+import vn.team03.bepnha.voice.VoiceState
 
 data class NativeActions(
     val notifications: () -> Unit,
@@ -35,11 +43,41 @@ data class NativeActions(
     val listen: () -> Unit = {},
     /** Opens the system share sheet; the user picks the app and recipient. */
     val share: (String) -> Unit = {},
+    val canUseAppLock: () -> Boolean = { false },
+    val authenticate: (title: String, subtitle: String, onSuccess: () -> Unit, onFailure: (String) -> Unit) -> Unit =
+        { _, _, onSuccess, _ -> onSuccess() },
 )
 
 /** Entirely native Android entry point. UI is rendered by Jetpack Compose. */
-class MainActivity : ComponentActivity() {
+class MainActivity : FragmentActivity() {
     private val planner by lazy { ViewModelProvider(this)[PlannerViewModel::class.java] }
+    private val fridgeVoice = lazy {
+        VoiceController.create(applicationContext).also { controller ->
+            lifecycleScope.launch {
+                controller.state.collect { state ->
+                    when (state) {
+                        is VoiceState.Result -> {
+                            controller.reset()
+                            planner.receiveSpeech(state.text)
+                        }
+                        is VoiceState.Error -> {
+                            controller.reset()
+                            toast(when (state.kind) {
+                                VoiceErrorKind.NoNetwork, VoiceErrorKind.Unsupported -> VoiceController.OFFLINE_MESSAGE
+                                VoiceErrorKind.NoPermission -> "Bạn có thể cấp quyền micro hoặc nhập chữ."
+                                VoiceErrorKind.NotHeard -> "Chưa nghe rõ. Bạn có thể nói lại hoặc nhập chữ."
+                            })
+                        }
+                        else -> Unit
+                    }
+                }
+            }
+        }
+    }
+    private val microphonePermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) listen()
+        else toast("Bạn có thể cấp quyền micro hoặc nhập chữ.")
+    }
     private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
         planner.refreshPermissions()
     }
@@ -50,6 +88,15 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val viewModel = planner
+        viewModel.voiceFactory = { app ->
+            VoiceController.create(app).apply {
+                onlineFallbackEnabled = { viewModel.state.security.cloudAiEnabled }
+                onOfflineUnavailable = {
+                    Toast.makeText(app, VoiceController.OFFLINE_MESSAGE, Toast.LENGTH_LONG).show()
+                }
+            }
+        }
         val paper = KitchenPaper.toArgb()
         val surface = KitchenSurface.toArgb()
         enableEdgeToEdge(SystemBarStyle.light(paper, paper), SystemBarStyle.light(surface, surface))
@@ -62,11 +109,21 @@ class MainActivity : ComponentActivity() {
         }, { initial, selected ->
             TimePickerDialog(this, { _, hour, minute -> selected(LocalTime.of(hour, minute)) },
                 initial.hour, initial.minute, true).show()
-        }, ::listen, ::shareText)
+        }, ::listen, ::shareText,
+            canUseAppLock = { AppLockManager.canAuthenticate(this) },
+            authenticate = { title, subtitle, onSuccess, onFailure ->
+                AppLockManager.authenticate(this, title, subtitle, onSuccess, onFailure)
+            },
+        )
+        if (planner.state.security.screenProtectionEnabled) window.setFlags(FLAG_SECURE, FLAG_SECURE)
         setContent {
             BepNhaTheme {
-                val darkHeader = planner.showWelcome || (planner.screen == Screen.TODAY && !planner.assistantVisible && planner.cookAlong == null)
-                androidx.compose.runtime.SideEffect {
+                val darkHeader = !planner.appLocked &&
+                    (planner.showWelcome || (planner.screen == Screen.TODAY && !planner.assistantVisible && planner.cookAlong == null))
+                val screenProtectionEnabled = planner.state.security.screenProtectionEnabled
+                SideEffect {
+                    if (screenProtectionEnabled) window.setFlags(FLAG_SECURE, FLAG_SECURE)
+                    else window.clearFlags(FLAG_SECURE)
                     androidx.core.view.WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars = !darkHeader
                     if (Build.VERSION.SDK_INT < 35) {
                         @Suppress("DEPRECATION")
@@ -77,6 +134,22 @@ class MainActivity : ComponentActivity() {
                 CompositionLocalProvider(LocalMealPhoto provides mealPhoto) { BepNhaApp(planner, actions) }
             }
         }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        planner.onAppForegrounded()
+    }
+
+    override fun onStop() {
+        if (fridgeVoice.isInitialized()) fridgeVoice.value.reset()
+        planner.onAppBackgrounded()
+        super.onStop()
+    }
+
+    override fun onDestroy() {
+        if (fridgeVoice.isInitialized()) fridgeVoice.value.release()
+        super.onDestroy()
     }
 
     override fun onResume() { super.onResume(); planner.refreshPermissions() }
@@ -113,6 +186,15 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun listen() {
+        val allowOnlineFallback = planner.state.security.cloudAiEnabled
+        if (!allowOnlineFallback) {
+            if (VoicePermission.isGranted(this)) {
+                fridgeVoice.value.start(allowOnlineFallback = allowOnlineFallback)
+            } else {
+                microphonePermission.launch(Manifest.permission.RECORD_AUDIO)
+            }
+            return
+        }
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "vi-VN")

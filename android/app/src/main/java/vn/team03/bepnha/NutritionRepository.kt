@@ -3,6 +3,9 @@ package vn.team03.bepnha
 import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
@@ -106,10 +109,14 @@ fun interface ExternalNutritionClient {
     fun search(query: String, cookingMethod: String?, brand: String?): IngredientNutrition?
 }
 
-class NutritionRepository(
+class NutritionRepository private constructor(
     val dataset: NutritionDataset,
-    private val externalClient: ExternalNutritionClient? = null,
+    private val externalClient: ExternalNutritionClient?,
+    private val allowExternal: () -> Boolean,
 ) : NutritionDataSource {
+    constructor(dataset: NutritionDataset, externalClient: ExternalNutritionClient? = null) :
+        this(dataset, externalClient, { true })
+
     override val datasetVersion: String get() = dataset.datasetVersion
     override val sugarCriteria: SugarCriteria get() = dataset.sugarCriteria
 
@@ -216,10 +223,13 @@ class NutritionRepository(
         synchronized(externalCache) {
             if (cacheKey in externalCache) return externalCache[cacheKey]
         }
+        if (!allowExternal()) return null
         val fetched = runCatching { client.search(query, cookingMethod, brand) }.getOrNull()
-        synchronized(externalCache) {
-            if (externalCache.size >= 64) externalCache.remove(externalCache.keys.first())
-            externalCache[cacheKey] = fetched
+        if (allowExternal()) {
+            synchronized(externalCache) {
+                if (externalCache.size >= 64) externalCache.remove(externalCache.keys.first())
+                externalCache[cacheKey] = fetched
+            }
         }
         return fetched
     }
@@ -411,10 +421,10 @@ class NutritionRepository(
         private val TOKEN_REGEX = Regex("[\\p{L}\\p{N}]+")
         private fun round1(value: Double): Double = (value * 10.0).roundToInt() / 10.0
 
-        fun fromAssets(context: Context): NutritionRepository {
+        fun fromAssets(context: Context, allowExternal: () -> Boolean = { true }): NutritionRepository {
             val text = context.assets.open("nutrition.json").bufferedReader().use { it.readText() }
-            val client = BuildConfig.USDA_FDC_API_KEY.takeIf { it.isNotBlank() }?.let(::UsdaFdcClient)
-            return NutritionRepository(parse(text), client)
+            val client = BuildConfig.USDA_FDC_API_KEY.takeIf { it.isNotBlank() }?.let { UsdaFdcClient(it, allowExternal) }
+            return NutritionRepository(parse(text), client, allowExternal)
         }
 
         /** Pure JVM loader for unit tests using test classpath resources. */
@@ -483,20 +493,48 @@ class NutritionRepository(
     }
 }
 
+internal const val MAX_RESPONSE_BYTES = 256 * 1024
+
+internal fun readBoundedUtf8(stream: InputStream, maxBytes: Int = MAX_RESPONSE_BYTES): String {
+    require(maxBytes >= 0)
+    val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+    val output = ByteArrayOutputStream(minOf(maxBytes, buffer.size))
+    var remaining = maxBytes
+    while (remaining > 0) {
+        val count = stream.read(buffer, 0, minOf(buffer.size, remaining))
+        if (count == -1) break
+        output.write(buffer, 0, count)
+        remaining -= count
+    }
+    if (remaining == 0 && stream.read() != -1) throw IOException("Nutrition response exceeds $maxBytes bytes")
+    return output.toString(Charsets.UTF_8.name())
+}
+
+internal fun buildSearchUrl(query: String, cookingMethod: String? = null, brand: String? = null): URL {
+    val searchTerm = listOfNotNull(brand?.takeIf { it.isNotBlank() }, query.trim(), cookingMethod?.takeIf { it.isNotBlank() }).joinToString(" ")
+    val encoded = URLEncoder.encode(searchTerm, Charsets.UTF_8.name())
+    return URL("https://api.nal.usda.gov/fdc/v1/foods/search?query=$encoded&pageSize=1")
+}
+
 /** Lightweight stdlib HTTP client for USDA FoodData Central (used only when an API key is configured). */
-class UsdaFdcClient(private val apiKey: String) : ExternalNutritionClient {
+class UsdaFdcClient(
+    private val apiKey: String,
+    private val allowExternal: () -> Boolean = { true },
+) : ExternalNutritionClient {
     override fun search(query: String, cookingMethod: String?, brand: String?): IngredientNutrition? {
-        val searchTerm = listOfNotNull(brand?.takeIf { it.isNotBlank() }, query.trim(), cookingMethod?.takeIf { it.isNotBlank() }).joinToString(" ")
-        val encoded = URLEncoder.encode(searchTerm, "UTF-8")
-        val url = URL("https://api.nal.usda.gov/fdc/v1/foods/search?api_key=$apiKey&query=$encoded&pageSize=1")
+        if (!allowExternal()) return null
+        val url = buildSearchUrl(query, cookingMethod, brand)
+        require(url.protocol == "https")
         val conn = (url.openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
+            instanceFollowRedirects = false
             connectTimeout = 4_000
             readTimeout = 4_000
+            setRequestProperty("X-Api-Key", apiKey)
         }
         return try {
             if (conn.responseCode !in 200..299) return null
-            val body = conn.inputStream.bufferedReader().use { it.readText() }
+            val body = conn.inputStream.use { readBoundedUtf8(it) }
             val foods = JSONObject(body).optJSONArray("foods") ?: return null
             if (foods.length() == 0) return null
             val first = foods.getJSONObject(0)

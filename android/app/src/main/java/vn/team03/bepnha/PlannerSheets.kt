@@ -322,16 +322,161 @@ import java.time.LocalTime
         item { VoiceSettingsCard(vm) }
         item { ShoppingReminderCard(vm, actions) }
         item { PermissionInfo(vm, actions) }
-        item {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("Dữ liệu của nhà mình", style = MaterialTheme.typography.titleMedium)
-                Text("Thực đơn và công thức lưu trên thiết bị. Chưa có đồng bộ giữa các máy.", color = KitchenMuted)
-                Text("Dùng AI sẽ gửi câu hỏi và ngữ cảnh bữa ăn đến máy chủ. Tìm trong công thức có sẵn dùng được khi mất mạng.",
-                    style = MaterialTheme.typography.bodySmall, color = KitchenMuted)
-                KitchenOutlinedButton(onClick = { vm.navigate(Screen.FAVORITES) },
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)) { Text("Xem món đã lưu") }
+        item { SecurityPrivacyCard(vm, actions) }
+    }
+}
+
+@Composable private fun SecurityPrivacyCard(vm: PlannerViewModel, actions: NativeActions) {
+    val security = vm.state.security
+    var authenticating by remember { mutableStateOf(false) }
+    var confirmClearChat by rememberSaveable { mutableStateOf(false) }
+    var wipeStep by rememberSaveable { mutableIntStateOf(0) }
+
+    KitchenCard {
+        Text(
+            "Bảo mật & Quyền riêng tư",
+            style = MaterialTheme.typography.titleLarge,
+            modifier = Modifier.semantics { heading() },
+        )
+        Text(
+            "Hồ sơ gia đình, dị ứng và lịch sử trò chuyện được mã hóa trên máy bằng Android Keystore.",
+            style = MaterialTheme.typography.bodyLarge,
+            color = KitchenMuted,
+        )
+        SecurityToggle(
+            title = "Trợ lý AI trực tuyến",
+            subtitle = if (security.cloudAiEnabled) "Gửi câu hỏi và ngữ cảnh bữa ăn đến máy chủ khi dùng AI."
+                else "Chỉ dùng công thức và trợ lý có sẵn trên máy",
+            checked = security.cloudAiEnabled,
+            modifier = Modifier.testTag("security-cloud-ai"),
+        ) { vm.saveSecuritySettings(vm.state.security.copy(cloudAiEnabled = it)) }
+        if (security.cloudAiEnabled) {
+            SecurityToggle(
+                title = "Tự động ẩn thông tin cá nhân khi hỏi AI",
+                subtitle = "Che thông tin như số điện thoại và email trước khi gửi câu hỏi.",
+                checked = security.piiRedactionEnabled,
+                modifier = Modifier.testTag("security-pii-redaction"),
+            ) { vm.saveSecuritySettings(vm.state.security.copy(piiRedactionEnabled = it)) }
+        }
+        SecurityToggle(
+            title = "Khóa ứng dụng khi mở lại",
+            subtitle = "Dùng khóa màn hình hoặc sinh trắc học để mở Bếp Nhà.",
+            checked = security.appLockEnabled,
+            enabled = !authenticating,
+            modifier = Modifier.testTag("security-app-lock"),
+        ) { enabled ->
+            if (enabled && !actions.canUseAppLock()) {
+                vm.showMessage("Hãy thiết lập khóa màn hình trong Cài đặt của điện thoại rồi thử lại.")
+            } else if (!authenticating) {
+                authenticating = true
+                actions.authenticate(
+                    "Xác thực khóa ứng dụng",
+                    if (enabled) "Xác thực để bật khóa ứng dụng." else "Xác thực để tắt khóa ứng dụng.",
+                    {
+                        authenticating = false
+                        vm.saveSecuritySettings(vm.state.security.copy(appLockEnabled = enabled))
+                    },
+                    { error ->
+                        authenticating = false
+                        vm.showMessage(error)
+                    },
+                )
             }
         }
+        SecurityToggle(
+            title = "Ẩn nội dung khi chuyển ứng dụng",
+            subtitle = "Ẩn bản xem trước của Bếp Nhà và chặn chụp ảnh màn hình.",
+            checked = security.screenProtectionEnabled,
+            modifier = Modifier.testTag("security-screen-protect"),
+        ) { vm.saveSecuritySettings(vm.state.security.copy(screenProtectionEnabled = it)) }
+
+        HorizontalDivider(color = KitchenLine)
+        Text("Dữ liệu của nhà mình", style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
+        KitchenOutlinedButton(onClick = { vm.navigate(Screen.FAVORITES) }, modifier = Modifier.fillMaxWidth()) {
+            Text("Xem món đã lưu", style = MaterialTheme.typography.bodyLarge)
+        }
+        KitchenOutlinedButton(onClick = { confirmClearChat = true }, modifier = Modifier.fillMaxWidth()) {
+            Text("Xóa lịch sử trò chuyện", style = MaterialTheme.typography.bodyLarge)
+        }
+        OutlinedButton(
+            onClick = { wipeStep = 1 },
+            modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag("security-wipe-all"),
+            shape = MaterialTheme.shapes.small,
+            border = BorderStroke(1.dp, DietConflictInk),
+            colors = ButtonDefaults.outlinedButtonColors(contentColor = DietConflictInk),
+        ) {
+            Text("Xóa toàn bộ dữ liệu trên máy", style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.Center)
+        }
+    }
+
+    if (confirmClearChat) {
+        AlertDialog(
+            onDismissRequest = { confirmClearChat = false },
+            title = { Text("Xóa lịch sử trò chuyện?") },
+            text = { Text("Các tin nhắn sẽ bị xóa khỏi máy.", style = MaterialTheme.typography.bodyLarge) },
+            dismissButton = {
+                TextButton(onClick = { confirmClearChat = false }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Hủy") }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmClearChat = false
+                    vm.clearAssistantHistory()
+                }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Xóa", color = DietConflictInk) }
+            },
+        )
+    }
+
+    if (wipeStep > 0) {
+        val finalStep = wipeStep == 2
+        AlertDialog(
+            onDismissRequest = { wipeStep = 0 },
+            title = { Text("Bước $wipeStep/2 · ${if (finalStep) "Xác nhận xóa hẳn" else "Xóa dữ liệu trên máy"}") },
+            text = {
+                Text(
+                    if (finalStep) "Toàn bộ dữ liệu của Bếp Nhà trên máy này sẽ bị xóa vĩnh viễn. Bạn có chắc muốn xóa?"
+                    else "Thao tác này sẽ xóa hồ sơ gia đình, thông tin dị ứng, lịch sử trò chuyện, nhắc nhở, món đã lưu và các dữ liệu khác của Bếp Nhà trên máy này.",
+                    style = MaterialTheme.typography.bodyLarge,
+                )
+            },
+            dismissButton = {
+                TextButton(onClick = { wipeStep = 0 }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Hủy") }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    if (finalStep) {
+                        wipeStep = 0
+                        vm.wipeAllLocalData()
+                    } else {
+                        wipeStep = 2
+                    }
+                }, modifier = Modifier.heightIn(min = 48.dp)) {
+                    if (finalStep) Text("Xóa hẳn", color = DietConflictInk) else Text("Tiếp tục")
+                }
+            },
+        )
+    }
+}
+
+@Composable private fun SecurityToggle(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    Row(
+        modifier.fillMaxWidth().heightIn(min = 56.dp)
+            .toggleable(value = checked, enabled = enabled, role = Role.Switch, onValueChange = onCheckedChange)
+            .padding(vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(title, style = MaterialTheme.typography.titleMedium)
+            Text(subtitle, style = MaterialTheme.typography.bodyLarge, color = KitchenMuted)
+        }
+        Switch(checked = checked, onCheckedChange = null, enabled = enabled)
     }
 }
 

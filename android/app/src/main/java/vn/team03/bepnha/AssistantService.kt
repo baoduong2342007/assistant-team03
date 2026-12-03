@@ -29,6 +29,8 @@ enum class AssistantFailureKind(val localFallback: Boolean, val explanation: Str
     CONFIGURATION(false, "Chưa xác thực được dịch vụ AI. Nhóm cần kiểm tra cấu hình Firebase, model và đăng ký thiết bị App Check."),
     INVALID(false, "Phản hồi trợ lý chưa hợp lệ. Hãy thử diễn đạt rõ ngày, bữa và món."),
     BLOCKED(false, "AI chưa thể trả lời yêu cầu này. Bạn có thể diễn đạt lại hoặc tra cứu công thức trên máy."),
+    LOCAL_ONLY(true, "Đang bật chế độ chỉ dùng trên máy. Câu hỏi không gửi ra ngoài."),
+    RATE_LIMITED(true, "Bạn vừa gửi nhiều câu hỏi. Đang dùng trợ lý trên máy."),
 }
 class AssistantFailure(val kind: AssistantFailureKind) : IllegalStateException(kind.explanation)
 
@@ -56,16 +58,29 @@ class AssistantService(
     private val catalogJson by lazy { AgentTools.catalogIndex(engine).toString() }
 
     suspend fun ask(question: String, history: List<AssistantChatMessage>, context: JSONObject): AssistantReply =
-        ask(question, history, context, null)
+        ask(question, history, context, security = SecuritySettings())
 
-    internal suspend fun ask(question: String, history: List<AssistantChatMessage>, context: JSONObject, snapshot: PlannerState?): AssistantReply {
+    suspend fun ask(
+        question: String, history: List<AssistantChatMessage>, context: JSONObject,
+        security: SecuritySettings = SecuritySettings(), rateLimiter: AiRateLimiter? = null,
+    ): AssistantReply = ask(question, history, context, null, security, rateLimiter)
+
+    internal suspend fun ask(
+        question: String, history: List<AssistantChatMessage>, context: JSONObject, snapshot: PlannerState?,
+        security: SecuritySettings = snapshot?.security ?: SecuritySettings(), rateLimiter: AiRateLimiter? = null,
+    ): AssistantReply {
         require(question.isNotBlank() && question.length <= 1000 && context.toString().length <= 100_000)
         val recent = history.takeLast(20)
-        if (MealPlanning.isComparison(question)) compare(context)?.let { return it }
         val state by lazy { snapshot ?: AssistantGateway.stateFrom(engine, context) }
+        if (!security.cloudAiEnabled) return localTurn(question, recent, context, AssistantFailureKind.LOCAL_ONLY) { state }
+        if (MealPlanning.isComparison(question)) compare(context)?.let { return it }
         if (provider == null) return localTurn(question, recent, context, AssistantFailureKind.UNCONFIGURED) { state }
+        val decision = rateLimiter?.tryAcquire()
+        if (decision is AiRateLimiter.Decision.Limited) {
+            return localTurn(question, recent, context, AssistantFailureKind.RATE_LIMITED, decision.retryAfterSeconds) { state }
+        }
         return try {
-            withTimeoutOrNull(turnTimeoutMillis) { agent(provider, question, recent, context, state) }
+            withTimeoutOrNull(turnTimeoutMillis) { agent(provider, question, recent, context, state, security.piiRedactionEnabled) }
                 ?: localTurn(question, recent, context, AssistantFailureKind.TIMEOUT) { state }
         } catch (e: CancellationException) { throw e
         } catch (e: AssistantFailure) {
@@ -76,11 +91,19 @@ class AssistantService(
         } catch (_: org.json.JSONException) { throw AssistantFailure(AssistantFailureKind.INVALID) }
     }
 
-    private fun localTurn(question: String, history: List<AssistantChatMessage>, context: JSONObject, kind: AssistantFailureKind, state: () -> PlannerState): AssistantReply {
-        val scope = rules.scope(question, context, rules.previousQuestion(history))
-        val reply = rules.clarification(question, history, context, scope)?.let { AssistantReply(it, emptyList()) }
-            ?: local(question, history, context, scope, state)
-        return reply.copy(source = AssistantSource.LOCAL, notice = kind.explanation)
+    private fun localTurn(
+        question: String, history: List<AssistantChatMessage>, context: JSONObject, kind: AssistantFailureKind,
+        retryAfterSeconds: Int? = null, state: () -> PlannerState,
+    ): AssistantReply {
+        val comparison = if (MealPlanning.isComparison(question)) compare(context) else null
+        val reply = comparison ?: run {
+            val scope = rules.scope(question, context, rules.previousQuestion(history))
+            rules.clarification(question, history, context, scope)?.let { AssistantReply(it, emptyList()) }
+                ?: local(question, history, context, scope, state)
+        }
+        val notice = if (retryAfterSeconds == null) kind.explanation
+            else "${kind.explanation} Vui lòng chờ $retryAfterSeconds giây trước khi thử AI lại."
+        return reply.copy(source = AssistantSource.LOCAL, notice = notice)
     }
 
     private sealed interface Outcome {
@@ -88,15 +111,21 @@ class AssistantService(
         data class Retry(val error: String, val advisory: Boolean = false) : Outcome
     }
 
-    private suspend fun agent(provider: AssistantProvider, question: String, history: List<AssistantChatMessage>, context: JSONObject, state: PlannerState): AssistantReply {
+    private suspend fun agent(
+        provider: AssistantProvider, question: String, history: List<AssistantChatMessage>, context: JSONObject,
+        state: PlannerState, redactPii: Boolean,
+    ): AssistantReply {
         val today = MealPlanning.parseDay(context.getString("today"))
         val scope = runCatching { rules.scope(question, context, rules.previousQuestion(history)) }.getOrDefault(MenuScope())
-        val payload = JSONObject().put("question", question).put("context", context)
-            .put("history", JSONArray(history.map { JSONObject().put("role", it.role).put("text", it.text) }))
+        fun outbound(text: String) = if (redactPii) PrivacyRedactor.redact(text) else text
+        val payload = JSONObject().put("question", outbound(question))
+            .put("context", if (redactPii) PrivacyRedactor.redactSnapshot(context) else context)
+            .put("history", JSONArray(history.map { JSONObject().put("role", it.role).put("text", outbound(it.text)) }))
             .put("catalog", JSONArray(catalogJson))
             // A hint only: the agent may plan several meals; it asks when the target is unclear.
             .put("menu_scope", JSONObject().put("date", scope.day?.toString() ?: JSONObject.NULL)
-                .put("meal", scope.meal?.value ?: JSONObject.NULL).put("clarification", scope.clarification ?: JSONObject.NULL))
+                .put("meal", scope.meal?.value ?: JSONObject.NULL)
+                .put("clarification", scope.clarification?.let(::outbound) ?: JSONObject.NULL))
         val session = provider.open(payload)
         var results = emptyList<AssistantToolResult>()
         var advised = false
@@ -122,7 +151,8 @@ class AssistantService(
             advised = advised || retry?.advisory == true
             // Every call needs a response: reads return data, terminal calls return the error to fix.
             results = reply.calls.map { call ->
-                AssistantToolResult(call, if (call.name in AgentTools.terminal) JSONObject().put("error", retry?.error) else read(call, state, today))
+                val result = if (call.name in AgentTools.terminal) JSONObject().put("error", retry?.error) else read(call, state, today)
+                AssistantToolResult(call, if (redactPii) PrivacyRedactor.redactToolResult(result) else result)
             }
         }
         logPerf("chat_turn_gave_up", rounds, clock() - turnStart)

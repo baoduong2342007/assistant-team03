@@ -8,17 +8,36 @@ import org.json.JSONObject
  * Keeps the last [LIMIT] chat messages on the device so the conversation survives closing the app.
  * Only text is stored: proposals, meal cards and errors are never restored, so nothing old can be executed.
  */
-class ChatStore(context: Context) {
+class ChatStore(context: Context, private val cipher: StorageCipher = LocalCipher.default()) {
     private val preferences = context.getSharedPreferences("bep_nha_chat", Context.MODE_PRIVATE)
 
-    fun load(recipes: Set<String>): List<AssistantChatMessage> =
-        runCatching { decode(preferences.getString("messages", "[]") ?: "[]", recipes) }.getOrDefault(emptyList())
+    fun load(recipes: Set<String>): List<AssistantChatMessage> = synchronized(preferences) {
+        runCatching {
+            val legacy = preferences.getString(MESSAGES, null)
+            val json = legacy ?: preferences.getString(MESSAGES_ENC, null)?.let(cipher::decrypt) ?: "[]"
+            decode(json, recipes).also {
+                if (legacy != null) runCatching { write(legacy) }
+            }
+        }.getOrDefault(emptyList())
+    }
 
-    fun save(messages: List<AssistantChatMessage>) {
-        check(preferences.edit().putString("messages", encode(messages)).commit()) { "Could not save chat" }
+    fun save(messages: List<AssistantChatMessage>) = synchronized(preferences) {
+        write(encode(messages))
+    }
+
+    private fun write(json: String) {
+        check(preferences.edit().putString(MESSAGES_ENC, cipher.encrypt(json)).remove(MESSAGES).commit()) {
+            "Could not save chat"
+        }
+    }
+
+    fun clearAll() = synchronized(preferences) {
+        check(preferences.edit().clear().commit()) { "Could not clear chat" }
     }
 
     companion object {
+        private const val MESSAGES = "messages"
+        private const val MESSAGES_ENC = "messages_enc"
         const val LIMIT = 30
         /** Older messages are kept for reading but not sent to the model ("mai" from last week would mislead it). */
         const val MODEL_WINDOW_MS = 6 * 60 * 60_000L

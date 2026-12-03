@@ -6,8 +6,8 @@ import org.json.JSONObject
 import java.time.LocalDate
 import java.time.LocalTime
 
-class RecipeRepository(context: Context) {
-    val nutrition: NutritionRepository = NutritionRepository.fromAssets(context)
+class RecipeRepository(context: Context, allowExternal: () -> Boolean = { true }) {
+    val nutrition: NutritionRepository = NutritionRepository.fromAssets(context, allowExternal)
     val engine: PlannerEngine = parse(context.assets.open("recipes.json").bufferedReader().use { it.readText() }, nutrition)
 
     companion object {
@@ -41,22 +41,48 @@ class RecipeRepository(context: Context) {
 }
 
 /** Native persistence; the Android app never reads a web page or browser localStorage. */
-class PlannerStorage(context: Context, private val engine: PlannerEngine) {
+class PlannerStorage(
+    context: Context,
+    private val engine: PlannerEngine,
+    private val cipher: StorageCipher = LocalCipher.default(),
+) {
     private val preferences = context.getSharedPreferences("bep_nha_planner_v2", Context.MODE_PRIVATE)
     private val welcome = context.getSharedPreferences(WELCOME_PREFS, Context.MODE_PRIVATE)
+    @Volatile var unreadableEncryptedState: Boolean = false
+        private set
 
     /**
      * The first-run welcome is shown until the family finishes it. Families who used the app before the welcome existed
      * skip it: that is decided once, on the first launch with this version, because the app saves state as soon as it opens.
      */
-    fun welcomeSeen(): Boolean {
-        if (!welcome.contains("seen")) welcome.edit().putBoolean("seen", preferences.contains("state")).commit()
-        return welcome.getBoolean("seen", false)
+    fun welcomeSeen(): Boolean = synchronized(preferences) {
+        if (!welcome.contains("seen")) {
+            welcome.edit().putBoolean("seen", preferences.contains(STATE) || preferences.contains(STATE_ENC)).commit()
+        }
+        welcome.getBoolean("seen", false)
     }
     fun markWelcomeSeen() { welcome.edit().putBoolean("seen", true).apply() }
 
-    fun load(today: LocalDate): PlannerState = runCatching {
-        val root = JSONObject(preferences.getString("state", "{}") ?: "{}")
+    fun load(today: LocalDate): PlannerState = synchronized(preferences) {
+        unreadableEncryptedState = false
+        val hasEncryptedState = preferences.contains(STATE_ENC)
+        runCatching {
+            val legacy = if (hasEncryptedState) null else preferences.getString(STATE, null)
+            val json = if (hasEncryptedState) {
+                checkNotNull(preferences.getString(STATE_ENC, null)?.let(cipher::decrypt))
+            } else legacy ?: "{}"
+            parse(JSONObject(json), today).also {
+                // Keep the legacy value available if encryption fails during the upgrade.
+                if (legacy != null) runCatching { write(legacy) }
+            }
+        }.getOrElse {
+            unreadableEncryptedState = hasEncryptedState
+            val security = SecuritySettings(cloudAiEnabled = !unreadableEncryptedState)
+            engine.ensureWeek(PlannerState(date = today, security = security), today)
+        }
+    }
+
+    private fun parse(root: JSONObject, today: LocalDate): PlannerState {
         val profile = root.optJSONObject("profile") ?: JSONObject()
         fun safeTime(key: String, default: String) = runCatching { LocalTime.parse(profile.optString(key, default)) }
             .getOrDefault(LocalTime.parse(default))
@@ -82,6 +108,15 @@ class PlannerStorage(context: Context, private val engine: PlannerEngine) {
             VoiceSettings.liveVoice(item.optString("live_voice", VoiceSettings.DEFAULT_LIVE_VOICE)))
         } ?: VoiceSettings()
         val diet = root.optJSONObject("diet")?.let { runCatching { dietFrom(it, engine, today) }.getOrNull() } ?: DietProfile()
+        val security = root.optJSONObject("security")?.let { item ->
+            val defaults = SecuritySettings()
+            SecuritySettings(
+                cloudAiEnabled = item.optBoolean("cloud_ai_enabled", defaults.cloudAiEnabled),
+                piiRedactionEnabled = item.optBoolean("pii_redaction_enabled", defaults.piiRedactionEnabled),
+                appLockEnabled = item.optBoolean("app_lock_enabled", defaults.appLockEnabled),
+                screenProtectionEnabled = item.optBoolean("screen_protection_enabled", defaults.screenProtectionEnabled),
+            )
+        } ?: SecuritySettings()
         // Hand-added shopping items; past days are dropped so the store does not grow forever.
         val extras = root.optJSONObject("extras")?.let { json ->
             json.keys().asSequence().mapNotNull { key ->
@@ -93,12 +128,12 @@ class PlannerStorage(context: Context, private val engine: PlannerEngine) {
                 }
             }.filter { it.second.isNotEmpty() }.toMap()
         }.orEmpty()
-        engine.ensureWeek(PlannerState(family, selected, Meal.from(root.optString("meal")) ?: Meal.DINNER, plans,
+        return engine.ensureWeek(PlannerState(family, selected, Meal.from(root.optString("meal")) ?: Meal.DINNER, plans,
             root.optJSONObject("checked").stringLists().mapValues { it.value.toSet() },
             root.optJSONObject("done").stringLists().mapValues { it.value.toSet() },
             root.optJSONArray("favorites")?.strings()?.filter { it in engine.recipes }?.toSet().orEmpty(),
-            root.optJSONArray("reminders")?.strings()?.toSet().orEmpty(), timers, shopMeals, shopping, voice, diet, extras), today)
-    }.getOrElse { engine.ensureWeek(PlannerState(date = today), today) }
+            root.optJSONArray("reminders")?.strings()?.toSet().orEmpty(), timers, shopMeals, shopping, voice, diet, extras, security), today)
+    }
 
     fun save(state: PlannerState) {
         val profile = state.profile
@@ -117,18 +152,36 @@ class PlannerStorage(context: Context, private val engine: PlannerEngine) {
             .put("voice", JSONObject().put("address_as", state.voice.addressAs).put("read_aloud", state.voice.readAloud)
                 .put("rate", state.voice.rate.toDouble()).put("live_voice", state.voice.liveVoice))
             .put("diet", dietJson(state.diet))
+            .put("security", JSONObject().put("cloud_ai_enabled", state.security.cloudAiEnabled)
+                .put("pii_redaction_enabled", state.security.piiRedactionEnabled)
+                .put("app_lock_enabled", state.security.appLockEnabled)
+                .put("screen_protection_enabled", state.security.screenProtectionEnabled))
             .put("extras", JSONObject().apply {
                 state.extras.forEach { (key, items) -> put(key, JSONArray().apply {
                     items.forEach { put(JSONObject().put("name", it.name).put("amount", it.amount).put("unit", it.unit).put("group", it.group)) }
                 }) }
             })
         // Called on the ViewModel's serial IO worker, so confirmed state survives process termination.
-        check(preferences.edit().putString("state", root.toString()).commit()) { "Could not save planner state" }
+        synchronized(preferences) { write(root.toString()) }
+    }
+
+    private fun write(json: String) {
+        check(preferences.edit().putString(STATE_ENC, cipher.encrypt(json)).remove(STATE).commit()) {
+            "Could not save planner state"
+        }
+        unreadableEncryptedState = false
+    }
+
+    fun clearAll() = synchronized(preferences) {
+        check(preferences.edit().clear().commit()) { "Could not clear planner state" }
+        unreadableEncryptedState = false
     }
 
     companion object {
         /** Separate from the planner state so clearing a plan never replays the welcome. */
         const val WELCOME_PREFS = "bep_nha_welcome"
+        private const val STATE = "state"
+        private const val STATE_ENC = "state_enc"
         fun alarmJson(alarms: List<NativeAlarm>): String = JSONArray().apply {
             alarms.forEach { alarm -> put(JSONObject().put("id", alarm.id).put("at", alarm.at)
                 .put("title", alarm.title).put("body", alarm.body).put("date", alarm.date.toString())

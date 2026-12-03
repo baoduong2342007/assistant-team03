@@ -2,6 +2,7 @@ package vn.team03.bepnha
 
 import android.app.Application
 import android.content.Intent
+import android.os.SystemClock
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -35,10 +36,15 @@ import java.time.LocalDate
 import java.time.LocalTime
 
 class PlannerViewModel(application: Application, private val savedState: SavedStateHandle) : AndroidViewModel(application) {
-    val engine = RecipeRepository(application).engine
+    val engine = RecipeRepository(application) { cloudAiEnabled }.engine
     private val storage = PlannerStorage(application, engine)
     var today by mutableStateOf(PlannerEngine.today()); private set
     var state by mutableStateOf(storage.load(today)); private set
+    private val cloudAiEnabled: Boolean get() = state.security.cloudAiEnabled
+    private val appLockPolicy = AppLockPolicy()
+    var appLocked by mutableStateOf(state.security.appLockEnabled); private set
+    var appLockError by mutableStateOf<String?>(null); private set
+    internal var localDataVersion by mutableIntStateOf(0); private set
     var showWelcome by mutableStateOf(!storage.welcomeSeen()); private set
     var screen by mutableStateOf(Screen.TODAY); private set
     var sheet by mutableStateOf<PlannerSheet?>(null); private set
@@ -58,14 +64,13 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
     var fridgeMeal by mutableStateOf(if (state.meal.tray) state.meal else Meal.DINNER); private set
     var assistantVisible by mutableStateOf(false); private set
     private val chatStore = ChatStore(application)
-    private val chatSaves = Channel<List<AssistantChatMessage>>(Channel.CONFLATED)
     private var historyState by mutableStateOf(chatStore.load(engine.recipes.keys))
     /** Restored from the device on start (text only); every change is saved in the background. */
     var assistantHistory: List<AssistantChatMessage>
         get() = historyState
         private set(value) {
             historyState = value
-            chatSaves.trySend(ChatStore.keep(value, unansweredMessageIds.toSet()))
+            writes.trySend(LocalWrite.SaveChat(ChatStore.keep(value, unansweredMessageIds.toSet()), chatVersion))
         }
     private var questionState by mutableStateOf(savedState.get<String>("assistant-draft").orEmpty())
     var assistantQuestion: String
@@ -109,9 +114,22 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
     val assistantConfigured get() = BuildConfig.DEBUG && BuildConfig.FIREBASE_CONFIGURED
     val canRetryAssistant get() = failedMessageId != null && !assistantBusy && assistantProposal == null
     private val assistantService = AssistantService(engine, if (assistantConfigured) FirebaseAssistantProvider(application) else null)
+    private val aiRateLimiter = AiRateLimiter(clock = SystemClock::elapsedRealtime)
     internal var assistantTransport: (suspend (String, List<AssistantChatMessage>, org.json.JSONObject) -> AssistantReply)? = null
     private val commands = AssistantCommands(engine)
-    private val updates = Channel<Pair<PlannerState, String?>>(Channel.UNLIMITED)
+    private sealed interface LocalWrite {
+        data class SavePlanner(
+            val snapshot: PlannerState,
+            val outcome: String?,
+            val chatVersion: Int,
+        ) : LocalWrite
+        data class SaveChat(val messages: List<AssistantChatMessage>, val version: Int) : LocalWrite
+        data class ClearChat(val version: Int) : LocalWrite
+        data object Wipe : LocalWrite
+    }
+    // Serialize writes and deletion so pending saves cannot restore erased data.
+    private val writes = Channel<LocalWrite>(Channel.UNLIMITED)
+    @Volatile private var chatVersion = 0
     private val undo = AssistantUndo()
     /** Reads [state], so it recomposes whenever the data the last change left behind is edited. */
     val canUndoAssistant get() = undo.canUndo(state)
@@ -185,7 +203,7 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
     }
 
     private fun say(text: String) {
-        if (assistantVisible && state.voice.readAloud && text.isNotBlank()) voiceController?.speak(AssistantVoice.spoken(text))
+        if (!appLocked && assistantVisible && state.voice.readAloud && text.isNotBlank()) voiceController?.speak(AssistantVoice.spoken(text))
     }
 
     fun saveDiet(diet: DietProfile) {
@@ -297,22 +315,58 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
 
     init {
         viewModelScope.launch(Dispatchers.IO) {
-            for ((snapshot, outcome) in updates) {
-                try {
-                    storage.save(snapshot)
-                    ReminderStore.synchronize(application, PlannerStorage.alarmJson(engine.alarms(snapshot, System.currentTimeMillis())))
-                    if (outcome != null) withContext(Dispatchers.Main) { assistantHistory = assistantHistory + AssistantChatMessage("assistant", outcome, source = AssistantSource.SYSTEM) }
-                } catch (exception: Exception) {
-                    withContext(Dispatchers.Main) {
-                        message = "Chưa lưu được dữ liệu hoặc lịch nhắc. Bạn hãy mở lại ứng dụng để kiểm tra."
-                        if (outcome != null) assistantError = message
+            for (write in writes) {
+                when (write) {
+                    is LocalWrite.SavePlanner -> {
+                        val (snapshot, outcome, version) = write
+                        val result = runCatching {
+                            storage.save(snapshot)
+                            ReminderStore.synchronize(application, PlannerStorage.alarmJson(engine.alarms(snapshot, System.currentTimeMillis())))
+                        }
+                        if (outcome != null || result.isFailure) withContext(Dispatchers.Main) {
+                            if (version != chatVersion) return@withContext
+                            if (result.isFailure) {
+                                message = "Chưa lưu được dữ liệu hoặc lịch nhắc. Bạn hãy mở lại ứng dụng để kiểm tra."
+                                if (outcome != null) assistantError = message
+                            } else if (outcome != null) {
+                                assistantHistory = assistantHistory + AssistantChatMessage("assistant", outcome, source = AssistantSource.SYSTEM)
+                            }
+                        }
+                    }
+                    is LocalWrite.SaveChat -> {
+                        if (write.version == chatVersion) runCatching { chatStore.save(write.messages) }
+                    }
+                    is LocalWrite.ClearChat -> {
+                        if (write.version != chatVersion) continue
+                        val result = runCatching { chatStore.clearAll() }
+                        withContext(Dispatchers.Main) {
+                            if (write.version != chatVersion) return@withContext
+                            if (result.isSuccess) {
+                                finishClearingAssistantHistory()
+                            } else {
+                                message = "Chưa thể xóa lịch sử trò chuyện lúc này."
+                            }
+                        }
+                    }
+                    LocalWrite.Wipe -> {
+                        val reminders = runCatching { ReminderStore.clearAll(application) }
+                        val chat = runCatching { chatStore.clearAll() }
+                        val planner = runCatching { storage.clearAll() }
+                        withContext(Dispatchers.Main) {
+                            message = if (reminders.isSuccess && chat.isSuccess && planner.isSuccess) {
+                                "Đã xóa toàn bộ dữ liệu trên máy."
+                            } else {
+                                "Chưa xóa được hết dữ liệu trên máy. Bạn hãy thử lại."
+                            }
+                        }
                     }
                 }
             }
         }
-        updates.trySend(state to null)
-        viewModelScope.launch(Dispatchers.IO) {
-            for (messages in chatSaves) runCatching { chatStore.save(messages) }
+        if (storage.unreadableEncryptedState) {
+            message = "Không thể giải mã dữ liệu đã lưu lúc này. Chế độ chỉ dùng trên máy đã được bật để bảo vệ dữ liệu cũ."
+        } else {
+            writes.trySend(LocalWrite.SavePlanner(state, null, chatVersion))
         }
         // Compute fridge tray suggestions off the Main thread; only recompute when relevant inputs change.
         viewModelScope.launch {
@@ -347,6 +401,13 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
     /** "Xóa lịch sử trò chuyện": clears the chat on screen and on the device. Saved meal data is untouched. */
     fun clearAssistantHistory() {
         if (assistantBusy || assistantProposal != null) return
+        writes.trySend(LocalWrite.ClearChat(chatVersion))
+    }
+
+    private fun finishClearingAssistantHistory() {
+        chatVersion++
+        if (assistantBusy || assistantProposal != null) invalidateTurn("")
+        assistantProposal = null
         revisingProposal = null
         offeredMeals = null
         failedTurn = null
@@ -355,7 +416,7 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
         unansweredMessageIds.clear()
         lastMenuChanges = emptyList()
         greetedFor = null
-        assistantHistory = emptyList()
+        historyState = emptyList()
         voiceController?.stopSpeaking()
         message = "Đã xóa lịch sử trò chuyện."
     }
@@ -369,7 +430,12 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
     private fun update(next: PlannerState, outcome: String? = null) {
         if (next != state) {
             if (assistantBusy || assistantProposal != null || revisingProposal != null || failedTurn != null) {
-                invalidateTurn("Bữa ăn đã thay đổi. Hãy gửi lại câu hỏi cho bữa đang chọn.")
+                val reason = if (cloudAiEnabled && !next.security.cloudAiEnabled) {
+                    "Đã tắt trợ lý AI trực tuyến. Bạn có thể gửi lại câu hỏi để tra cứu trên máy."
+                } else {
+                    "Bữa ăn đã thay đổi. Hãy gửi lại câu hỏi cho bữa đang chọn."
+                }
+                invalidateTurn(reason)
             }
             assistantProposal = null
             revisingProposal = null
@@ -377,7 +443,87 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
             lastMenuChanges = emptyList()
         }
         state = next
-        updates.trySend(next to outcome)
+        writes.trySend(LocalWrite.SavePlanner(next, outcome, chatVersion))
+    }
+
+    fun onAppBackgrounded() {
+        appLockPolicy.onBackgrounded()
+    }
+
+    fun onAppForegrounded() {
+        if (!appLockPolicy.shouldLockOnForeground(state.security.appLockEnabled) || appLocked) return
+        appLocked = true
+        appLockError = null
+        stopCookLive()
+        cancelFinishing()
+        voiceController?.reset()
+        stopSpeaking()
+    }
+
+    fun unlockApp() {
+        appLockPolicy.onUnlocked()
+        appLocked = false
+        appLockError = null
+    }
+
+    fun reportAppLockError(message: String) {
+        appLockError = message
+    }
+
+    fun saveSecuritySettings(security: SecuritySettings) {
+        if (state.security == security) return
+        if (cloudAiEnabled && !security.cloudAiEnabled) {
+            stopCookLive()
+            cancelFinishing()
+        }
+        update(state.copy(security = security))
+        if (!security.appLockEnabled) {
+            appLocked = false
+            appLockError = null
+            appLockPolicy.reset()
+        }
+        message = "Đã cập nhật cài đặt bảo mật."
+    }
+
+    fun wipeAllLocalData() {
+        exitCookAlong()
+        invalidateTurn("")
+        finishAssistant(restoreRecipe = false)
+        voiceController?.setRate(VoiceSettings().rate)
+        assistantQuestion = ""
+        assistantError = null
+        assistantRecipeId = null
+        assistantOrigin = Screen.TODAY
+        greetedFor = null
+        lastMenuChanges = emptyList()
+        unansweredMessageIds.clear()
+        historyState = emptyList()
+        spokenMessageId = null
+        spokenProposal = null
+        undo.clear()
+        chatVersion++
+
+        today = PlannerEngine.today()
+        now = System.currentTimeMillis()
+        state = engine.ensureWeek(PlannerState(date = today), today)
+        fridgeItems = emptyList()
+        fridgeDraft = ""
+        fridgeMeal = state.meal
+        fridgeTrays = emptyList()
+        fridgeHiddenCount = 0
+        fridgeHiddenReasons = emptyList()
+        fridgeLoading = false
+        askTab = AskTab.FRIDGE
+        screen = Screen.TODAY
+        sheet = null
+        returnToConflictReview = false
+        effect = null
+        appLocked = false
+        appLockError = null
+        appLockPolicy.reset()
+        message = null
+        localDataVersion++
+        writes.trySend(LocalWrite.Wipe)
     }
     fun navigate(next: Screen) {
         if (assistantVisible) finishAssistant(restoreRecipe = false)
@@ -559,7 +705,7 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
     /** Same rule as the chat assistant; tests may turn it on to drive a fake engine. */
     internal var cookLiveAllowed by mutableStateOf(assistantConfigured)
     /** Whether the microphone talks to Gemini Live rather than parsing short commands on the device. */
-    val cookUsesLive get() = cookLiveAllowed && !liveUnavailable
+    val cookUsesLive get() = cloudAiEnabled && cookLiveAllowed && !liveUnavailable
     /** The cook-along Gemini just finished by voice; the screen closes once Gemini has said goodbye. */
     private var finishing: CookAlong? = null
     private var finishJob: Job? = null
@@ -778,7 +924,7 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
                 val transport = assistantTransport
                 val reply = withContext(Dispatchers.IO) {
                     val context = turnContext(turn)
-                    if (transport == null) assistantService.ask(turn.prompt, turn.history, context, turn.base)
+                    if (transport == null) assistantService.ask(turn.prompt, turn.history, context, turn.base, rateLimiter = aiRateLimiter)
                     else transport(turn.prompt, turn.history, context)
                 }
                 if (token != generation || !assistantVisible) return@launch

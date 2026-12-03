@@ -55,7 +55,25 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 
 @Composable fun BepNhaApp(vm: PlannerViewModel, actions: NativeActions) {
+    if (vm.appLocked) {
+        AppLockScreen(
+            errorMessage = vm.appLockError,
+            onUnlockClick = {
+                actions.authenticate(
+                    "Mở khóa Bếp Nhà",
+                    "Xác thực bằng vân tay, khuôn mặt hoặc mã khóa máy để tiếp tục",
+                    vm::unlockApp,
+                    vm::reportAppLockError,
+                )
+            },
+        )
+        return
+    }
     if (vm.showWelcome) { WelcomeFlow(vm); return }
+    key(vm.localDataVersion) { UnlockedPlannerApp(vm, actions) }
+}
+
+@Composable private fun UnlockedPlannerApp(vm: PlannerViewModel, actions: NativeActions) {
     val snackbar = remember { SnackbarHostState() }
     val owner = LocalLifecycleOwner.current
     val screenStates = rememberSaveableStateHolder()

@@ -50,7 +50,8 @@ object CookLivePrompt {
     const val APP = "[Ứng dụng]"
 
     fun instruction(engine: PlannerEngine, state: PlannerState, session: CookAlong): String {
-        val who = VoiceSettings.clean(state.voice.addressAs)
+        fun outbound(text: String) = if (state.security.piiRedactionEnabled) PrivacyRedactor.redact(text) else text
+        val who = VoiceSettings.clean(outbound(state.voice.addressAs))
         val me = AssistantVoice.self(state.voice.addressAs)
         val people = state.profile.people
         val menu = engine.menu(state, session.date, session.meal)
@@ -58,7 +59,7 @@ object CookLivePrompt {
             "${item.name} ${PlannerEngine.quantity(item.amount)} ${item.unit}".trim()
         }
         val steps = session.steps.mapIndexed { i, step -> "${i + 1}. [${step.title}] ${step.text}" }.joinToString("\n")
-        val diet = state.diet.describe().ifBlank { null }
+        val diet = outbound(state.diet.describe()).ifBlank { null }
         return """
             Bạn là trợ lý nấu ăn của ứng dụng Bếp Nhà, đang hướng dẫn nấu từng bước bằng giọng nói.
             Luôn nói tiếng Việt (vi-VN), giọng ấm áp, rõ ràng. Mỗi lượt chỉ 1-3 câu ngắn, trừ khi đọc một bước nấu.
@@ -95,7 +96,7 @@ object CookLivePrompt {
 
     /** Whether a later tap may try Live again; quota and configuration problems do not clear up during one meal. */
     fun retryable(kind: AssistantFailureKind) = kind !in setOf(
-        AssistantFailureKind.QUOTA, AssistantFailureKind.UNCONFIGURED, AssistantFailureKind.CONFIGURATION,
+        AssistantFailureKind.QUOTA, AssistantFailureKind.UNCONFIGURED, AssistantFailureKind.CONFIGURATION, AssistantFailureKind.LOCAL_ONLY,
     )
 
     /** Said on the cook screen when Gemini Live stops, by cause; [retry] says whether the next tap tries Live again. */
@@ -106,6 +107,7 @@ object CookLivePrompt {
             AssistantFailureKind.QUOTA -> "Gemini Live đang hết lượt dùng."
             AssistantFailureKind.UNCONFIGURED, AssistantFailureKind.CONFIGURATION -> "Máy này chưa được xác thực để dùng Gemini Live."
             AssistantFailureKind.UNAVAILABLE, AssistantFailureKind.INVALID, AssistantFailureKind.BLOCKED -> "Gemini Live tạm thời gặp lỗi."
+            AssistantFailureKind.LOCAL_ONLY, AssistantFailureKind.RATE_LIMITED -> kind.explanation
         }
         return if (retry) "$reason $who bấm nút micro để thử lại, hoặc dùng các nút trên màn hình."
         else "$reason Từ giờ nút micro nghe lệnh ngắn: “tiếp”, “đọc lại”, “quay lại” hoặc “hẹn giờ 10 phút”."
