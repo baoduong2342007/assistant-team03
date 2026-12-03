@@ -128,13 +128,32 @@ private val fridgeStaples = listOf("Thịt heo", "Thịt gà", "Cá", "Tôm", "T
             vm.fridgeItems.isEmpty() -> item(key = "empty") {
                 HintCard("Chọn ít nhất một nguyên liệu, Bếp Nhà sẽ ghép thành mâm cơm đủ món mặn, canh và rau.")
             }
-            trays.isEmpty() -> item(key = "none") {
-                HintCard("Chưa có món hợp với ${vm.fridgeItems.joinToString { it.lowercase(PlannerEngine.locale) }} trong công thức có sẵn. " +
-                    "Bạn thử chọn thêm thịt, cá, trứng hoặc rau.")
+            vm.fridgeLoading && trays.isEmpty() -> item(key = "loading") {
+                Surface(color = KitchenSoft, shape = MaterialTheme.shapes.large) {
+                    Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = KitchenGreen)
+                        Text("Đang tìm mâm phù hợp với nguyên liệu và hồ sơ gia đình…", style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
             }
-            else -> itemsIndexed(trays, key = { _, tray -> tray.ids.joinToString() }) { index, tray ->
-                Box(Modifier.animateItem(fadeInSpec = tween(ComponentMotionMillis), fadeOutSpec = null)) {
-                    TrayCard(vm, tray, index, vm.state.date, vm.fridgeMeal, vm.fridgeItems)
+            trays.isEmpty() -> item(key = "none") {
+                val why = if (vm.fridgeHiddenCount > 0 && vm.fridgeHiddenReasons.isNotEmpty()) {
+                    "Có ${vm.fridgeHiddenCount} món dùng ${vm.fridgeItems.joinToString { it.lowercase(PlannerEngine.locale) }} nhưng đang bị ẩn do hồ sơ ăn uống: ${vm.fridgeHiddenReasons.joinToString("; ")}."
+                } else {
+                    "Chưa có món hợp với ${vm.fridgeItems.joinToString { it.lowercase(PlannerEngine.locale) }} trong công thức có sẵn. Bạn thử chọn thêm thịt, cá, trứng hoặc rau."
+                }
+                HintCard(why)
+            }
+            else -> {
+                if (vm.fridgeHiddenCount > 0 && vm.fridgeHiddenReasons.isNotEmpty()) {
+                    item(key = "hidden-note") {
+                        HintCard("Đã ẩn ${vm.fridgeHiddenCount} món vì vướng hồ sơ: ${vm.fridgeHiddenReasons.take(2).joinToString("; ")}.")
+                    }
+                }
+                itemsIndexed(trays, key = { _, tray -> tray.ids.joinToString() }) { index, tray ->
+                    Box(Modifier.animateItem(fadeInSpec = tween(ComponentMotionMillis), fadeOutSpec = null)) {
+                        TrayCard(vm, tray, index, vm.state.date, vm.fridgeMeal, vm.fridgeItems)
+                    }
                 }
             }
         }
@@ -177,6 +196,11 @@ private val fridgeStaples = listOf("Thịt heo", "Thịt gà", "Cá", "Tôm", "T
                     Text("Dùng ${uses.joinToString { it.lowercase(PlannerEngine.locale) }}", Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                         style = MaterialTheme.typography.labelMedium, maxLines = 2)
                 }
+            }
+        }
+        if (tray.notices.isNotEmpty()) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                tray.notices.take(3).forEach { issue -> DietIssueChip(issue, compact = true) }
             }
         }
         HorizontalDivider(color = KitchenLine)

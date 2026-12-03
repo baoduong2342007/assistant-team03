@@ -40,9 +40,9 @@ object AgentTools {
         "time" to ToolParam("string", "Giờ ăn HH:mm"),
         "enabled" to ToolParam("boolean", "Trạng thái đích"),
         "minutes" to ToolParam("integer", "Số phút từ 1 đến 180"),
-        "label" to ToolParam("string", "Tên ngắn cho hẹn giờ"),
+        "label" to ToolParam("string", "Tên ngắn cho hẹn giờ hoặc nội dung yêu cầu ăn uống tự do (set_custom_requirement)"),
         "key" to ToolParam("string", "Key chính xác của nguyên liệu hoặc bước nấu; set_diet_tag: tag; set_avoid: tên nguyên liệu hoặc chất dị ứng (tôm, cá, trứng...)"),
-        "option" to ToolParam("string", "open_sheet: swap_options|reminder; share_shopping_list: meal|day; request_permission: notifications|exact_alarms"),
+        "option" to ToolParam("string", "open_sheet: swap_options|reminder; share_shopping_list: meal|day; request_permission: notifications|exact_alarms; set_diet_tag: required|prefer; set_custom_requirement: required|family, prefer|family, required|meal, prefer|meal"),
         "name" to ToolParam("string", "Tên gia đình, tối đa 35 ký tự"),
         "cost" to ToolParam("integer", "set_meal_limits: tiền chợ tối đa mỗi bữa (VND), 0 để bỏ giới hạn"),
     )
@@ -59,8 +59,15 @@ object AgentTools {
                 "tags" to ToolParam("array", "Yêu cầu thêm: low_salt, low_sugar, soft, low_fat, vegetarian", items = ToolParam("enum", values = Recipe.TAGS.toList()), maxItems = 5),
                 "ignore_profile" to ToolParam("boolean", "true để xem cả món không hợp hồ sơ ăn uống (chỉ khi người dùng hỏi đích danh)"),
             ), optional = listOf("query", "kind", "include_ingredients", "exclude_ingredients", "max_minutes", "max_cost", "tags", "ignore_profile")),
-        ToolSpec("get_recipe", "Xem đầy đủ một công thức: nguyên liệu theo khẩu phần gia đình, các bước và mẹo.",
+        ToolSpec("get_recipe", "Xem đầy đủ một công thức: nguyên liệu theo khẩu phần gia đình, cách nấu, các bước, mẹo và kiểm tra hồ sơ ăn uống.",
             mapOf("recipe_id" to ToolParam("string"))),
+        ToolSpec("lookup_nutrition", "Tra cứu dữ liệu dinh dưỡng có nguồn (ưu tiên Bảng thành phần thực phẩm Việt Nam 2017, nhãn sản phẩm gia vị, USDA FoodData Central) theo nguyên liệu, cách chế biến, nhãn hàng hoặc recipe_id. Trả số liệu, đơn vị, nguồn, phần còn thiếu (tách đường tổng, đường bổ sung, đường tự do) và kết quả kiểm tra của app.",
+            mapOf(
+                "ingredient" to ToolParam("string", "Tên nguyên liệu hoặc gia vị cần tra cứu"),
+                "cooking_method" to ToolParam("string", "Cách chế biến nếu có (luộc, hấp, chiên, xào, kho...)"),
+                "brand" to ToolParam("string", "Nhãn hàng sản phẩm nếu người dùng nêu (ví dụ cho nước mắm, nước tương, bánh mì)"),
+                "recipe_id" to ToolParam("string", "ID công thức trong kho để app tính tổng dinh dưỡng theo khẩu phần và cảnh báo"),
+            ), optional = listOf("ingredient", "cooking_method", "brand", "recipe_id")),
         ToolSpec("get_shopping_list", "Xem danh sách đi chợ của một bữa hoặc cả ngày. Dùng totals cho số lượng đã gộp và trạng thái đã có; items là chi tiết theo bữa.",
             mapOf("date" to date, "meal" to meal), optional = listOf("meal")),
         ToolSpec("get_cooking_plan", "Xem lịch nấu của một bữa: các bước, giờ bắt đầu, key và trạng thái đã xong.",
@@ -121,29 +128,47 @@ class AgentReadTools(private val engine: PlannerEngine, private val rules: MealP
             val maxMinutes = args.optPositiveInt("max_minutes"); val maxCost = args.optPositiveInt("max_cost")
             val tags = args.optStrings("tags").filter { it in Recipe.TAGS }.toSet()
             val diet = if (args.optBoolean("ignore_profile")) DietProfile() else state.diet
-            val found = engine.recipes.values.filter { recipe ->
+            val found = engine.recipes.values.map { recipe -> recipe to engine.evaluator.assessRecipe(recipe, diet, state.key) }.filter { (recipe, assessment) ->
                 val ingredients = recipe.ingredients.map { it.name }
                 (kind == null || AgentTools.kindName(recipe.kind) == kind) &&
                     (query == null || searchableNames.getValue(recipe.id).any { it.contains(query) }) &&
                     include.all { it in ingredients } && exclude.none { it in ingredients } &&
                     (maxMinutes == null || recipe.minutes <= maxMinutes) && (maxCost == null || recipe.cost <= maxCost) &&
-                    recipe.tags.containsAll(tags) && diet.allows(recipe)
-            }.sortedBy { it.minutes }.take(12)
-            JSONObject().put("recipes", JSONArray(found.map { recipe ->
+                    recipe.tags.containsAll(tags) && !assessment.blocked
+            }.sortedWith(compareBy<Pair<Recipe, RecipeAssessment>> { it.second.preferencePenalty }.thenBy { it.first.minutes }).take(12)
+            JSONObject().put("recipes", JSONArray(found.map { (recipe, _) ->
+                val actual = engine.evaluator.assessRecipe(recipe, state.diet, state.key)
                 JSONObject().put("id", recipe.id).put("name", recipe.name).put("kind", AgentTools.kindName(recipe.kind))
                     .put("minutes", recipe.minutes).put("cost", recipe.cost).put("ingredients", JSONArray(recipe.ingredients.map { it.name }))
-                    .put("tags", JSONArray(recipe.tags.sorted())).put("fits_profile", state.diet.allows(recipe))
-            })).put("note", if (found.isEmpty()) "Không có món nào khớp" + (if (!diet.isEmpty) " với hồ sơ ăn uống (${diet.describe()})" else "") + ". Không được bịa món mới." else JSONObject.NULL)
+                    .put("tags", JSONArray(recipe.tags.sorted())).put("cooking_methods", JSONArray(recipe.cookingMethods.sorted()))
+                    .put("fits_profile", !actual.blocked)
+                    .put("profile_conflicts", JSONArray(actual.hardConflicts.map { it.message }))
+                    .put("profile_notices", JSONArray((actual.warnings + actual.unverified).map { it.message }))
+            })).put("note", if (found.isEmpty()) "Không có món nào khớp" + (if (!diet.isEmpty) " với hồ sơ ăn uống (${diet.describe(state.key)})" else "") + ". Không được bịa món mới." else JSONObject.NULL)
         }
         "get_recipe" -> {
             val recipe = engine.recipes[args.getString("recipe_id")] ?: throw IllegalArgumentException("Không có công thức ${args.getString("recipe_id")}.")
+            val actual = engine.evaluator.assessRecipe(recipe, state.diet, state.key)
             JSONObject().put("id", recipe.id).put("name", recipe.name).put("kind", AgentTools.kindName(recipe.kind))
                 .put("minutes", recipe.minutes).put("cost_for_family", (recipe.cost * state.profile.people / 4.0).toLong())
                 .put("tags", JSONArray(recipe.tags.sorted())).put("allergens", JSONArray(recipe.allergens.sorted()))
-                .put("fits_profile", state.diet.allows(recipe)).put("profile_conflicts", JSONArray(state.diet.reasons(recipe)))
+                .put("cooking_methods", JSONArray(recipe.cookingMethods.sorted()))
+                .put("fits_profile", !actual.blocked)
+                .put("profile_conflicts", JSONArray(actual.summaryMessages()))
                 .put("ingredients", JSONArray(recipe.ingredients.map {
                     JSONObject().put("name", it.name).put("amount", it.amount * state.profile.people / 4.0).put("unit", it.unit)
                 })).put("steps", JSONArray(recipe.steps)).put("tip", recipe.tip)
+        }
+        "lookup_nutrition" -> {
+            val ingredient = args.optString("ingredient").takeIf { it.isNotBlank() }
+            val cookingMethod = args.optString("cooking_method").takeIf { it.isNotBlank() }
+            val brand = args.optString("brand").takeIf { it.isNotBlank() }
+            val recipeId = args.optString("recipe_id").takeIf { it.isNotBlank() }
+            require(ingredient != null || recipeId != null) { "lookup_nutrition cần ít nhất ingredient hoặc recipe_id." }
+            val recipe = recipeId?.let {
+                engine.recipes[it] ?: throw IllegalArgumentException("Không có công thức $it.")
+            }
+            engine.nutrition.lookupJson(ingredient, cookingMethod, brand, recipe, state.diet, engine.evaluator)
         }
         "get_shopping_list" -> {
             val day = requireWindow(args.getString("date"), today)

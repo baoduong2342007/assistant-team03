@@ -115,9 +115,9 @@ private val HeaderCenter = 28.dp
                     }
                 }
             }
-            dishes.forEach { recipe ->
+            dishes.forEachIndexed { index, recipe ->
                 KitchenRowDivider()
-                TimelineDish(vm, recipe, people)
+                TimelineDish(vm, meal, index, recipe, people)
             }
         }
         // Drawn outside the panel, which clips its own content.
@@ -132,15 +132,28 @@ private val HeaderCenter = 28.dp
     }
 }
 
-@Composable private fun TimelineDish(vm: PlannerViewModel, recipe: Recipe, people: Int) {
-    Row(Modifier.fillMaxWidth().clickable(role = Role.Button) { vm.openRecipe(recipe.id) }
+@Composable private fun TimelineDish(vm: PlannerViewModel, meal: Meal, index: Int, recipe: Recipe, people: Int) {
+    val assessment = vm.assessRecipe(recipe, vm.state.date, meal)
+    Column(Modifier.fillMaxWidth().clickable(role = Role.Button) { vm.openRecipe(recipe.id) }
         .padding(horizontal = 16.dp, vertical = 10.dp).testTag("timeline-dish-${recipe.id}"),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        RecipePhoto(recipe, Modifier.size(52.dp).clip(RoundedCornerShape(12.dp)))
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(recipe.name, style = MaterialTheme.typography.titleSmall, color = KitchenInk, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text("${recipe.kind.label} · ${recipe.minutes} phút · ${PlannerEngine.money(vm.engine.cost(listOf(recipe), people))}",
-                style = MaterialTheme.typography.bodySmall, color = KitchenMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            RecipePhoto(recipe, Modifier.size(52.dp).clip(RoundedCornerShape(12.dp)))
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(recipe.name, style = MaterialTheme.typography.titleSmall, color = KitchenInk, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text("${recipe.kind.label} · ${recipe.minutes} phút · ${PlannerEngine.money(vm.engine.cost(listOf(recipe), people))}",
+                    style = MaterialTheme.typography.bodySmall, color = KitchenMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            if (assessment.blocked) {
+                TextButton(
+                    onClick = { vm.openMealSwap(vm.state.date, meal, index) },
+                    contentPadding = PaddingValues(horizontal = 8.dp),
+                    modifier = Modifier.testTag("timeline-swap-${meal.value}-${recipe.id}"),
+                ) { Text("Đổi món", color = DietConflictInk) }
+            }
+        }
+        if (assessment.hasAnyNotice) {
+            DishAssessmentBadges(assessment, compact = true)
         }
     }
 }

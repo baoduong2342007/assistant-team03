@@ -100,17 +100,24 @@ class AssistantService(
         val session = provider.open(payload)
         var results = emptyList<AssistantToolResult>()
         var advised = false
+        val turnStart = clock()
+        var rounds = 0
         repeat(MAX_MODEL_CALLS) {
+            rounds++
             val reply = session.send(results)
             if (reply.calls.isEmpty()) {
                 val text = reply.text?.trim().orEmpty()
                 if (text.isEmpty() || text.length > 8000) throw AssistantFailure(AssistantFailureKind.INVALID)
+                logPerf("chat_turn", rounds, clock() - turnStart)
                 return AssistantReply(text, emptyList())
             }
             if (reply.calls.size > MAX_CALLS_PER_REPLY) throw AssistantFailure(AssistantFailureKind.INVALID)
             val terminal = reply.calls.filter { it.name in AgentTools.terminal }
             val outcome = if (terminal.isEmpty()) null else finish(terminal, question, history, context, state, today, advised)
-            if (outcome is Outcome.Done) return outcome.reply
+            if (outcome is Outcome.Done) {
+                logPerf("chat_turn", rounds, clock() - turnStart)
+                return outcome.reply
+            }
             val retry = outcome as Outcome.Retry?
             advised = advised || retry?.advisory == true
             // Every call needs a response: reads return data, terminal calls return the error to fix.
@@ -118,7 +125,14 @@ class AssistantService(
                 AssistantToolResult(call, if (call.name in AgentTools.terminal) JSONObject().put("error", retry?.error) else read(call, state, today))
             }
         }
+        logPerf("chat_turn_gave_up", rounds, clock() - turnStart)
         return AssistantReply(GAVE_UP, emptyList())
+    }
+
+    private fun logPerf(event: String, rounds: Int, elapsedMs: Long) {
+        if (BuildConfig.DEBUG) runCatching {
+            android.util.Log.d("BepNhaPerf", "$event rounds=$rounds elapsed_ms=$elapsedMs")
+        }
     }
 
     private fun read(call: AssistantToolCall, state: PlannerState, today: LocalDate): JSONObject = try {
@@ -137,30 +151,49 @@ class AssistantService(
             else Outcome.Done(suggestFromTool(calls.single().arguments, question, history, context, state.diet))
         } else {
             val texts = mutableListOf<String>()
-            val actions = mutableListOf<AssistantAction>()
-            for (call in calls) {
+            val proposeCalls = calls.filter { it.name == "propose_actions" }
+            val planCalls = calls.filter { it.name == "plan_meals" }
+            val proposedActions = mutableListOf<AssistantAction>()
+            for (call in proposeCalls) {
                 val args = call.arguments
                 args.optString("reply").takeIf { it.isNotBlank() }?.let { texts += it.trim().take(2000) }
-                if (call.name == "propose_actions") {
-                    val unknown = args.keys().asSequence().filter { it !in setOf("reply", "actions") }.toList()
-                    require(unknown.isEmpty()) { "propose_actions không nhận tham số ${unknown.joinToString()}." }
-                    val list = args.getJSONArray("actions")
-                    actions += (0 until list.length()).map { i ->
-                        try { AssistantGateway.parseAction(list.getJSONObject(i), state.date, state.meal) }
-                        catch (e: IllegalArgumentException) { throw IllegalArgumentException("Thao tác thứ ${i + 1}: ${e.message}") }
-                    }
-                } else actions += planMeals(args, question, history, state, today)
+                val unknown = args.keys().asSequence().filter { it !in setOf("reply", "actions") }.toList()
+                require(unknown.isEmpty()) { "propose_actions không nhận tham số ${unknown.joinToString()}." }
+                val list = args.getJSONArray("actions")
+                proposedActions += (0 until list.length()).map { i ->
+                    try { AssistantGateway.parseAction(list.getJSONObject(i), state.date, state.meal) }
+                    catch (e: IllegalArgumentException) { throw IllegalArgumentException("Thao tác thứ ${i + 1}: ${e.message}") }
+                }
             }
+            // Apply diet and family profile mutations first so plan_meals and dietCheck evaluate against the NEW profile.
+            val profileMutationTypes = setOf(
+                AssistantActionType.set_diet_tag,
+                AssistantActionType.set_avoid,
+                AssistantActionType.set_meal_limits,
+                AssistantActionType.set_custom_requirement,
+                AssistantActionType.set_people,
+            )
+            var projectedState = state
+            proposedActions.filter { it.type in profileMutationTypes }.forEach {
+                projectedState = commands.apply(projectedState, it, today, clock())
+            }
+            val plannedActions = mutableListOf<AssistantAction>()
+            for (call in planCalls) {
+                val args = call.arguments
+                args.optString("reply").takeIf { it.isNotBlank() }?.let { texts += it.trim().take(2000) }
+                plannedActions += planMeals(args, question, history, projectedState, today)
+            }
+            val actions = proposedActions + plannedActions
             val proposal = commands.proposal(state, actions, today, clock())
-            val (dietAdvice, dietNotes) = dietCheck(actions, question, history, state.diet)
+            val (dietAdvice, dietNotes) = dietCheck(actions, question, history, projectedState.diet)
             val wording = advise(actions, question, history)
             val advice = wording ?: dietAdvice
             when {
                 advice != null && advised -> Outcome.Done(AssistantReply(
-                    if (wording != null) UNSURE else "Mình chưa tìm được món hợp hồ sơ ăn uống của gia đình (${state.diet.describe()}). Bạn muốn chọn món nào?",
+                    if (wording != null) UNSURE else "Mình chưa tìm được món hợp hồ sơ ăn uống của gia đình (${projectedState.diet.describe()}). Bạn muốn chọn món nào?",
                     emptyList()))
                 advice != null -> Outcome.Retry(advice, advisory = true)
-                actions.isNotEmpty() && proposal.actions.isEmpty() || actions.isEmpty() && calls.any { it.name == "plan_meals" } ->
+                actions.isNotEmpty() && proposal.actions.isEmpty() || actions.isEmpty() && planCalls.isNotEmpty() ->
                     Outcome.Done(AssistantReply("Các món đã khớp với thực đơn đang dùng.", emptyList()))
                 actions.isEmpty() -> Outcome.Done(AssistantReply(texts.joinToString(" ").ifBlank { GAVE_UP }, emptyList()))
                 else -> Outcome.Done(AssistantReply(
@@ -203,20 +236,33 @@ class AssistantService(
     }
 
     /**
-     * Dishes the model picked that break the family's diet profile are sent back once as advice.
-     * Dishes the user named explicitly are allowed, with a spoken warning in the reply.
+     * Dishes the model picked that hard-conflict with the family's diet profile are sent back once as advice.
+     * Dishes the user named explicitly are allowed, with a prominent warning in the reply.
+     * Soft preference warnings and unverified notices are always surfaced transparently.
      */
     private fun dietCheck(actions: List<AssistantAction>, question: String, history: List<AssistantChatMessage>, diet: DietProfile): Pair<String?, List<String>> {
         if (diet.isEmpty) return null to emptyList()
         val named = rules.requestedRecipes("${rules.previousQuestion(history)} $question").values.toSet()
-        val conflicts = actions.filter { it.type == AssistantActionType.swap_recipe }
-            .mapNotNull { action -> engine.recipes[action.recipeId]?.let { recipe -> recipe to diet.reasons(recipe) } }
-            .filter { it.second.isNotEmpty() }
-        val chosen = conflicts.filter { it.first.id !in named }
-        val advice = if (chosen.isEmpty()) null else "Hồ sơ ăn uống của gia đình: ${diet.describe()}. " +
-            chosen.joinToString(" ") { (recipe, why) -> "${recipe.name} không hợp (${why.joinToString()})." } +
+        val evaluated = actions.filter { it.type == AssistantActionType.swap_recipe }
+            .mapNotNull { action ->
+                val recipe = engine.recipes[action.recipeId] ?: return@mapNotNull null
+                val mealKey = PlannerEngine.key(action.date, action.meal)
+                recipe to engine.evaluator.assessRecipe(recipe, diet, mealKey)
+            }
+        val blockedByModel = evaluated.filter { (recipe, a) -> a.blocked && recipe.id !in named }
+        val advice = if (blockedByModel.isEmpty()) null else "Hồ sơ ăn uống của gia đình: ${diet.describe()}. " +
+            blockedByModel.joinToString(" ") { (recipe, a) -> "${recipe.name} không hợp (${a.hardConflicts.joinToString { it.message }})." } +
             " Hãy chọn món cùng nhóm phù hợp bằng search_recipes, hoặc hỏi lại người dùng."
-        val notes = conflicts.filter { it.first.id in named }.map { (recipe, why) -> "Lưu ý: ${recipe.name} ${why.joinToString()}, chưa hợp hồ sơ ăn uống của gia đình." }
+        val notes = buildList {
+            evaluated.filter { (recipe, a) -> a.blocked && recipe.id in named }.forEach { (recipe, a) ->
+                val why = a.hardConflicts.joinToString("; ") { it.message }
+                add("Cảnh báo hồ sơ ăn uống: ${recipe.name} chưa hợp hồ sơ ăn uống (${why}).")
+            }
+            val softNotes = evaluated.flatMap { (_, a) -> (a.warnings + a.unverified).map { it.message } }.distinct()
+            if (softNotes.isNotEmpty()) {
+                add("Lưu ý kiểm tra: ${softNotes.joinToString("; ")}.")
+            }
+        }
         return advice to notes
     }
 
@@ -278,16 +324,29 @@ class AssistantService(
         if (constraints.unknownExclusion) return AssistantReply("Mình chưa nhận ra nguyên liệu cần tránh. Bạn cho mình tên cụ thể nhé.", emptyList())
         if (constraints.pantry.isEmpty()) return AssistantReply("Mình chưa nhận ra nguyên liệu nào trong kho công thức. Bạn cho mình tên nguyên liệu cụ thể nhé.", emptyList())
         val meal = requireNotNull(scope.meal)
-        val ranked = rules.rankMeals(constraints.pantry, constraints.excluded + diet.avoid, diet::allows, meal) { dishes ->
-            (diet.maxMinutes == null || engine.minutes(dishes) <= diet.maxMinutes) &&
-                (diet.maxCost == null || engine.cost(dishes, people) <= diet.maxCost)
-        }
+        val day = requireNotNull(scope.day)
+        val mealKey = PlannerEngine.key(day, meal)
+        val ranked = rules.rankMeals(
+            pantry = constraints.pantry,
+            excluded = constraints.excluded + diet.avoid,
+            allowed = { recipe -> !engine.evaluator.assessRecipe(recipe, diet, mealKey).blocked },
+            meal = meal,
+            fits = { dishes ->
+                (diet.maxMinutes == null || engine.minutes(dishes) <= diet.maxMinutes) &&
+                    (diet.maxCost == null || engine.cost(dishes, people) <= diet.maxCost)
+            },
+            penalty = { dishes -> dishes.sumOf { engine.evaluator.assessRecipe(it, diet, mealKey).preferencePenalty } },
+        )
         if (ranked.isEmpty()) return AssistantReply("Mình chưa tìm được mâm có thể tận dụng nguyên liệu đã nêu và đáp ứng yêu cầu này" +
-            (if (diet.isEmpty) "." else " cùng hồ sơ ăn uống (${diet.describe()})."), emptyList())
+            (if (diet.isEmpty) "." else " cùng hồ sơ ăn uống (${diet.describe(mealKey)})."), emptyList())
         val options = ranked.filter { !constraints.only || it.missing.isEmpty() }.take(2)
         if (options.isEmpty()) return AssistantReply("Mâm phù hợp nhất vẫn cần thêm nguyên liệu như ${ranked.first().missing.take(3).joinToString()}. Bạn muốn xem lựa chọn có thể mua thêm không?", emptyList())
-        return AssistantReply("Mình gợi ý mâm dưới đây theo nguyên liệu bạn có. Bạn có thể chọn mâm muốn áp dụng.", emptyList(),
-            options.mapIndexed { index, item -> AssistantMealSuggestion(index + 1, requireNotNull(scope.day), requireNotNull(scope.meal), item.recipeIds, item.pantryKeys) },
+        val notices = options.flatMap { opt -> opt.recipeIds.map(engine.recipes::getValue) }
+            .flatMap { r -> engine.evaluator.assessRecipe(r, diet, mealKey).let { it.warnings + it.unverified } }
+            .map { it.message }.distinct()
+        val noteSuffix = if (notices.isEmpty()) "" else " Lưu ý: ${notices.joinToString("; ")}."
+        return AssistantReply("Mình gợi ý mâm dưới đây theo nguyên liệu bạn có. Bạn có thể chọn mâm muốn áp dụng.$noteSuffix", emptyList(),
+            options.mapIndexed { index, item -> AssistantMealSuggestion(index + 1, day, meal, item.recipeIds, item.pantryKeys) },
             suggestionConstraints = constraints)
     }
 
@@ -309,7 +368,8 @@ class AssistantService(
             val dishes = named.values.map(engine.recipes::getValue)
             if (dishes.any { (it.kind == RecipeKind.BREAKFAST) == meal.tray })
                 return AssistantReply("Món bạn nêu thuộc nhóm của bữa khác. Bạn muốn chọn bữa nào?", emptyList())
-            val warnings = dishes.flatMap(diet::reasons).distinct()
+            val mealKey = PlannerEngine.key(requireNotNull(scope.day), meal)
+            val warnings = dishes.flatMap { engine.evaluator.assessRecipe(it, diet, mealKey).summaryMessages() }.distinct()
             val reply = if (warnings.isEmpty()) "Mình đề xuất các thao tác sau."
                 else "Món bạn chọn chưa hợp hồ sơ ăn uống: ${warnings.joinToString()}. Bạn hãy kiểm tra trước khi xác nhận."
             return AssistantReply(reply, named.map { (index, id) ->

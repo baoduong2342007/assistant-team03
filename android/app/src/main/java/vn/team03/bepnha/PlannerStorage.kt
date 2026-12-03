@@ -7,11 +7,12 @@ import java.time.LocalDate
 import java.time.LocalTime
 
 class RecipeRepository(context: Context) {
-    val engine: PlannerEngine = parse(context.assets.open("recipes.json").bufferedReader().use { it.readText() })
+    val nutrition: NutritionRepository = NutritionRepository.fromAssets(context)
+    val engine: PlannerEngine = parse(context.assets.open("recipes.json").bufferedReader().use { it.readText() }, nutrition)
 
     companion object {
         /** Pure parser so JVM tests read the shipped catalog exactly as the app does. */
-        fun parse(json: String): PlannerEngine {
+        fun parse(json: String, nutrition: NutritionRepository = NutritionRepository.bundled()): PlannerEngine {
             val root = JSONObject(json)
             val recipes = root.getJSONArray("recipes").objects().associate { item ->
                 val id = item.getString("id")
@@ -28,11 +29,13 @@ class RecipeRepository(context: Context) {
                     }, item.getJSONArray("steps").strings(), item.getString("tip"),
                     item.optJSONArray("tags")?.strings()?.toSet().orEmpty(),
                     item.optJSONArray("allergens")?.strings()?.toSet().orEmpty(),
-                    item.optString("sodium", ""))
+                    item.optString("sodium", ""),
+                    item.optJSONArray("cooking_methods")?.strings()?.filter { it in Recipe.COOKING_METHODS }?.toSet().orEmpty(),
+                    item.optInt("servings", 4).coerceAtLeast(1))
             }
             val choices = root.getJSONArray("combinations")
             return PlannerEngine(recipes, (0 until choices.length()).map { choices.getJSONArray(it).strings() },
-                root.optJSONArray("breakfasts")?.strings().orEmpty())
+                root.optJSONArray("breakfasts")?.strings().orEmpty(), nutrition)
         }
     }
 }
@@ -78,7 +81,7 @@ class PlannerStorage(context: Context, private val engine: PlannerEngine) {
             item.optBoolean("read_aloud", true), item.optDouble("rate", 0.85).toFloat().takeIf { it in 0.5f..1.5f } ?: 0.85f,
             VoiceSettings.liveVoice(item.optString("live_voice", VoiceSettings.DEFAULT_LIVE_VOICE)))
         } ?: VoiceSettings()
-        val diet = root.optJSONObject("diet")?.let { runCatching { dietFrom(it, engine) }.getOrNull() } ?: DietProfile()
+        val diet = root.optJSONObject("diet")?.let { runCatching { dietFrom(it, engine, today) }.getOrNull() } ?: DietProfile()
         // Hand-added shopping items; past days are dropped so the store does not grow forever.
         val extras = root.optJSONObject("extras")?.let { json ->
             json.keys().asSequence().mapNotNull { key ->
@@ -139,16 +142,59 @@ internal fun dietJson(diet: DietProfile): JSONObject = JSONObject()
     .put("tags", JSONArray(diet.tags.sorted())).put("allergens", JSONArray(diet.allergens.sorted()))
     .put("avoid", JSONArray(diet.avoid.sorted()))
     .put("max_minutes", diet.maxMinutes ?: JSONObject.NULL).put("max_cost", diet.maxCost ?: JSONObject.NULL)
+    .apply {
+        if (diet.tagSeverities.isNotEmpty()) {
+            val map = JSONObject()
+            diet.tagSeverities.toSortedMap().forEach { (k, v) -> map.put(k, v.value) }
+            put("tag_severities", map)
+        }
+        if (diet.customRequirements.isNotEmpty()) {
+            put("custom_requirements", JSONArray().apply {
+                diet.customRequirements.forEach { req ->
+                    put(JSONObject()
+                        .put("id", req.id)
+                        .put("raw_text", req.rawText)
+                        .put("severity", req.severity.value)
+                        .put("scope", req.scope.value)
+                        .put("meal_key", req.mealKey ?: JSONObject.NULL))
+                }
+            })
+        }
+    }
 
-/** Defensive parse: unknown tags, allergens and ingredients are dropped, limits clamped. */
-internal fun dietFrom(json: JSONObject, engine: PlannerEngine): DietProfile {
+/** Defensive parse: unknown tags, allergens and ingredients are dropped, limits clamped; backward compatible with older schemas. */
+internal fun dietFrom(json: JSONObject, engine: PlannerEngine, today: LocalDate? = null): DietProfile {
     val known = engine.recipes.values.flatMap { it.ingredients }.map { it.name }.toSet()
+    val severities = json.optJSONObject("tag_severities")?.let { obj ->
+        obj.keys().asSequence().filter { it in Recipe.TAGS }.associateWith { key ->
+            RequirementSeverity.from(obj.optString(key))
+        }
+    }.orEmpty()
+    val custom = json.optJSONArray("custom_requirements")?.objects()?.mapNotNull { item ->
+        val raw = item.optString("raw_text").trim().take(80)
+        if (raw.isEmpty()) return@mapNotNull null
+        val scope = RequirementScope.from(item.optString("scope"))
+        val mealKey = if (item.isNull("meal_key")) null else item.optString("meal_key").takeIf { it.isNotBlank() }
+        if (scope == RequirementScope.MEAL_ONLY && today != null && mealKey != null) {
+            val day = runCatching { LocalDate.parse(mealKey.substringBefore('|')) }.getOrNull()
+            if (day != null && day < today) return@mapNotNull null
+        }
+        CustomRequirement(
+            id = item.optString("id").takeIf { it.isNotBlank() } ?: raw.hashCode().toString(),
+            rawText = raw,
+            severity = RequirementSeverity.from(item.optString("severity")),
+            scope = scope,
+            mealKey = if (scope == RequirementScope.MEAL_ONLY) mealKey else null,
+        )
+    }.orEmpty().distinctBy { "${it.scope}:${it.mealKey}:${MealPlanning.normalize(it.rawText)}" }.take(20)
     return DietProfile(
         tags = json.optJSONArray("tags")?.strings()?.filter { it in Recipe.TAGS }?.toSet().orEmpty(),
         allergens = json.optJSONArray("allergens")?.strings()?.filter { it in Recipe.ALLERGENS }?.toSet().orEmpty(),
         avoid = json.optJSONArray("avoid")?.strings()?.filter { it in known }?.toSet().orEmpty(),
         maxMinutes = if (json.isNull("max_minutes")) null else json.optInt("max_minutes").takeIf { it in 10..240 },
         maxCost = if (json.isNull("max_cost")) null else json.optLong("max_cost").takeIf { it in 1_000..10_000_000 },
+        tagSeverities = severities,
+        customRequirements = custom,
     )
 }
 

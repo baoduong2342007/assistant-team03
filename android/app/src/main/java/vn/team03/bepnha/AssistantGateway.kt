@@ -208,13 +208,19 @@ object AssistantGateway {
         AssistantActionType.add_to_calendar to emptySet(),
         AssistantActionType.request_permission to setOf("option"),
         AssistantActionType.set_family_name to setOf("name"),
-        AssistantActionType.set_diet_tag to setOf("key", "enabled"),
+        AssistantActionType.set_diet_tag to setOf("key", "enabled", "option"),
         AssistantActionType.set_avoid to setOf("key", "enabled"),
         AssistantActionType.set_meal_limits to setOf("minutes", "cost"),
+        AssistantActionType.set_custom_requirement to setOf("label", "enabled", "option"),
         AssistantActionType.start_cook_along to emptySet(),
     )
-    private val OPTIONAL_FIELDS = mapOf(AssistantActionType.open_sheet to setOf("index"), AssistantActionType.share_shopping_list to setOf("option"),
-        AssistantActionType.set_meal_limits to setOf("minutes", "cost"))
+    private val OPTIONAL_FIELDS = mapOf(
+        AssistantActionType.open_sheet to setOf("index"),
+        AssistantActionType.share_shopping_list to setOf("option"),
+        AssistantActionType.set_meal_limits to setOf("minutes", "cost"),
+        AssistantActionType.set_diet_tag to setOf("option"),
+        AssistantActionType.set_custom_requirement to setOf("option"),
+    )
 
     /**
      * Parse one action. Global actions and actions without an explicit target use the

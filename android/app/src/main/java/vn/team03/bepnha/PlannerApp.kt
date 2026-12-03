@@ -142,6 +142,12 @@ import kotlinx.coroutines.isActive
                     is PlannerSheet.RecipeDetail -> RecipeSheet(vm, sheet.id, actions)
                     is PlannerSheet.Swap -> SwapSheet(vm, sheet.index)
                     PlannerSheet.Reminder -> ReminderSheet(vm, actions)
+                    PlannerSheet.ConflictReview -> WeekConflictReviewSheet(
+                        conflicts = vm.weekConflicts(),
+                        today = vm.today,
+                        onSwapDish = { date, meal, index -> vm.openMealSwap(date, meal, index) },
+                        onDismiss = vm::dismissSheet,
+                    )
                 }
             }
         }
@@ -363,6 +369,7 @@ private data class SheetPresentation(val version: Int, val content: PlannerSheet
     val openInteraction = remember { MutableInteractionSource() }
     val swapInteraction = remember { MutableInteractionSource() }
     val saveInteraction = remember { MutableInteractionSource() }
+    val assessment = vm.assessRecipe(recipe)
     KitchenCard(Modifier.testTag("recipe-${recipe.id}").pressCompression(openInteraction, swapInteraction, saveInteraction)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             RecipePortrait(recipe, 76.dp)
@@ -388,6 +395,9 @@ private data class SheetPresentation(val version: Int, val content: PlannerSheet
                         if (selected) "Bỏ lưu ${recipe.name}" else "Lưu ${recipe.name}", modifier = Modifier.size(20.dp))
                 }
             }
+        }
+        if (assessment.hasAnyNotice) {
+            DishAssessmentBadges(assessment, compact = true)
         }
         HorizontalDivider(color = KitchenLine)
         val openRecipe: @Composable (Modifier) -> Unit = { modifier ->
@@ -474,19 +484,32 @@ private data class SheetPresentation(val version: Int, val content: PlannerSheet
                 HorizontalDivider(color = KitchenLine)
                 KitchenContentTransition(menu, "weekly dishes", Modifier.fillMaxWidth()) { dishes ->
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        dishes.forEach { recipe ->
-                            Row(
-                                Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small)
-                                    .clickable(role = Role.Button) { vm.openRecipe(recipe.id) }.heightIn(min = 52.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            ) {
-                                RecipePortrait(recipe, 46.dp)
-                                Column(Modifier.weight(1f)) {
-                                    Text(recipe.name, style = MaterialTheme.typography.labelLarge)
-                                    Text(recipe.kind.label, style = MaterialTheme.typography.bodySmall, color = KitchenMuted)
+                        dishes.forEachIndexed { index, recipe ->
+                            val assessment = vm.assessRecipe(recipe, day, vm.state.meal)
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(
+                                    Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small)
+                                        .clickable(role = Role.Button) { vm.openRecipe(recipe.id) }.heightIn(min = 52.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    RecipePortrait(recipe, 46.dp)
+                                    Column(Modifier.weight(1f)) {
+                                        Text(recipe.name, style = MaterialTheme.typography.labelLarge)
+                                        Text(recipe.kind.label, style = MaterialTheme.typography.bodySmall, color = KitchenMuted)
+                                    }
+                                    if (assessment.blocked) {
+                                        TextButton(
+                                            onClick = { vm.openMealSwap(day, vm.state.meal, index) },
+                                            contentPadding = PaddingValues(horizontal = 8.dp),
+                                        ) { Text("Đổi món", color = DietConflictInk) }
+                                    } else {
+                                        Icon(Icons.AutoMirrored.Outlined.ArrowForward, null, Modifier.size(16.dp), tint = KitchenMuted)
+                                    }
                                 }
-                                Icon(Icons.AutoMirrored.Outlined.ArrowForward, null, Modifier.size(16.dp), tint = KitchenMuted)
+                                if (assessment.hasAnyNotice) {
+                                    DishAssessmentBadges(assessment, compact = true)
+                                }
                             }
                         }
                     }

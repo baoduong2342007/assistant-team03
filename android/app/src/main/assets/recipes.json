@@ -14,7 +14,8 @@
         "soft"
       ],
       "allergens": [
-        "egg"
+        "egg",
+        "fish"
       ],
       "sodium": "high",
       "ingredients": [
@@ -61,7 +62,12 @@
         "Cho thịt vào đảo săn, thêm nước dừa và nước vừa ngập thịt. Đun sôi rồi hạ lửa nhỏ.",
         "Cho trứng vào, kho liu riu khoảng 25 phút đến khi thịt chín mềm. Thêm nước nóng nếu cạn, nêm vừa ăn rồi tắt bếp."
       ],
-      "tip": "Để lửa nhỏ sau khi sôi, thịt sẽ mềm và nước kho trong hơn."
+      "tip": "Để lửa nhỏ sau khi sôi, thịt sẽ mềm và nước kho trong hơn.",
+      "servings": 4,
+      "cooking_methods": [
+        "braise",
+        "boil"
+      ]
     },
     {
       "id": "soup",
@@ -79,7 +85,9 @@
         "soft",
         "low_fat"
       ],
-      "allergens": [],
+      "allergens": [
+        "fish"
+      ],
       "sodium": "low",
       "ingredients": [
         {
@@ -112,7 +120,11 @@
         "Đun sôi lượng nước vừa đủ cho khẩu phần cùng với gừng. Cho thịt bằm vào, khuấy tơi và hớt bọt.",
         "Khi thịt chín, cho cải vào nấu 3–5 phút đến khi mềm vừa. Nêm nước mắm, đun sôi lại rồi tắt bếp."
       ],
-      "tip": "Cho rau vào khi nước sôi để rau giữ màu xanh đẹp."
+      "tip": "Cho rau vào khi nước sôi để rau giữ màu xanh đẹp.",
+      "servings": 4,
+      "cooking_methods": [
+        "soup"
+      ]
     },
     {
       "id": "greens",
@@ -129,7 +141,9 @@
         "low_sugar",
         "low_fat"
       ],
-      "allergens": [],
+      "allergens": [
+        "fish"
+      ],
       "sodium": "low",
       "ingredients": [
         {
@@ -162,7 +176,11 @@
         "Làm nóng dầu trên chảo, phi tỏi thơm. Cho rau vào đảo đều trên lửa lớn.",
         "Thêm ít nước nếu chảo khô. Nêm nước mắm, xào 3–5 phút đến khi rau chín, còn giòn thì tắt bếp."
       ],
-      "tip": "Xào rau sau cùng để cả nhà thưởng thức lúc còn nóng giòn."
+      "tip": "Xào rau sau cùng để cả nhà thưởng thức lúc còn nóng giòn.",
+      "servings": 4,
+      "cooking_methods": [
+        "stir_fry"
+      ]
     },
     {
       "id": "chicken",
@@ -176,7 +194,9 @@
       "tags": [
         "low_sugar"
       ],
-      "allergens": [],
+      "allergens": [
+        "fish"
+      ],
       "sodium": "high",
       "ingredients": [
         {
@@ -216,7 +236,11 @@
         "Phi hành, cho gà vào đảo săn. Thêm nước xâm xấp thịt, đậy nắp và kho lửa nhỏ 20 phút.",
         "Thêm phần gừng còn lại. Nấu đến khi gà chín hoàn toàn, nêm vừa ăn rồi tắt bếp."
       ],
-      "tip": "Thêm một nửa gừng ở cuối để món kho thơm hơn."
+      "tip": "Thêm một nửa gừng ở cuối để món kho thơm hơn.",
+      "servings": 4,
+      "cooking_methods": [
+        "braise"
+      ]
     },
     {
       "id": "fish",
@@ -272,7 +296,11 @@
         "Thắng đường đến màu cánh gián nhạt, cẩn thận thêm nước vừa đủ ngập một nửa cá rồi xếp cá vào.",
         "Kho lửa nhỏ khoảng 20 phút đến khi cá chín, thịt tách dễ dàng và nước hơi sánh. Thêm tiêu, nêm lại rồi tắt bếp."
       ],
-      "tip": "Hạn chế trở cá nhiều lần để miếng cá không bị nát."
+      "tip": "Hạn chế trở cá nhiều lần để miếng cá không bị nát.",
+      "servings": 4,
+      "cooking_methods": [
+        "braise"
+      ]
     },
     {
       "id": "tofu",
@@ -331,7 +359,12 @@
         "Thêm phần dầu còn lại, xào cà chua cùng ít nước đến khi mềm thành sốt. Nêm nước tương.",
         "Cho đậu hũ vào sốt, đun nhỏ lửa 5 phút, rắc hành lá và tắt bếp."
       ],
-      "tip": "Dùng nước tương để có bữa cơm chay với món này."
+      "tip": "Dùng nước tương để có bữa cơm chay với món này.",
+      "servings": 4,
+      "cooking_methods": [
+        "fry",
+        "braise"
+      ]
     },
     {
       "id": "shrimp",
@@ -346,7 +379,9 @@
         "low_fat"
       ],
       "allergens": [
-        "shrimp"
+        "shrimp",
+        "fish",
+        "shellfish"
       ],
       "sodium": "mid",
       "ingredients": [
@@ -386,7 +421,11 @@
         "Phi tỏi với dầu, cho tôm vào đảo đến khi chuyển màu.",
         "Thêm nước mắm, đường và một ít nước. Rim 7–10 phút đến khi tôm chín hoàn toàn và sốt bám đều."
       ],
-      "tip": "Đảo nhẹ tay để tôm thấm đều nước rim."
+      "tip": "Đảo nhẹ tay để tôm thấm đều nước rim.",
+      "servings": 4,
+      "cooking_methods": [
+        "braise"
+      ]
     },
     {
       "id": "eggs",
@@ -403,7 +442,8 @@
         "soft"
       ],
       "allergens": [
-        "egg"
+        "egg",
+        "fish"
       ],
       "sodium": "low",
       "ingredients": [
@@ -437,7 +477,11 @@
         "Làm nóng dầu trong chảo chống dính, đổ trứng vào và dàn đều.",
         "Chiên lửa vừa đến khi mặt dưới vàng, lật nhẹ hoặc đậy nắp để trứng chín hoàn toàn rồi tắt bếp."
       ],
-      "tip": "Lửa vừa giúp trứng chín đều mà không bị khô."
+      "tip": "Lửa vừa giúp trứng chín đều mà không bị khô.",
+      "servings": 4,
+      "cooking_methods": [
+        "fry"
+      ]
     },
     {
       "id": "squash",
@@ -454,7 +498,9 @@
         "soft",
         "low_fat"
       ],
-      "allergens": [],
+      "allergens": [
+        "fish"
+      ],
       "sodium": "low",
       "ingredients": [
         {
@@ -487,7 +533,11 @@
         "Đun sôi lượng nước vừa đủ cho khẩu phần, cho thịt bằm vào khuấy tơi, hớt bọt.",
         "Thêm bí đỏ, nấu 10–15 phút đến khi bí mềm và thịt chín. Nêm nước mắm, rắc hành rồi tắt bếp."
       ],
-      "tip": "Cắt bí đều nhau để các miếng chín cùng lúc."
+      "tip": "Cắt bí đều nhau để các miếng chín cùng lúc.",
+      "servings": 4,
+      "cooking_methods": [
+        "soup"
+      ]
     },
     {
       "id": "sour",
@@ -550,7 +600,11 @@
         "Đun lượng nước vừa đủ cho khẩu phần, cho nước me, cà chua và thơm vào. Khi sôi, cho cá vào nấu khoảng 10 phút.",
         "Khi cá chín, cho đậu bắp vào nấu thêm 3 phút. Nêm nước mắm và điều chỉnh độ chua vừa ăn."
       ],
-      "tip": "Cho đậu bắp vào gần cuối để giữ độ giòn."
+      "tip": "Cho đậu bắp vào gần cuối để giữ độ giòn.",
+      "servings": 4,
+      "cooking_methods": [
+        "soup"
+      ]
     },
     {
       "id": "cabbage",
@@ -601,7 +655,11 @@
         "Đun sôi lượng nước vừa đủ cho khẩu phần, cho cà rốt vào nấu 5 phút.",
         "Thêm bắp cải, nấu 5 phút đến khi rau chín vừa. Nêm muối, thêm hành lá và tắt bếp."
       ],
-      "tip": "Có thể dùng nước luộc rau để nấu, nếu có sẵn."
+      "tip": "Có thể dùng nước luộc rau để nấu, nếu có sẵn.",
+      "servings": 4,
+      "cooking_methods": [
+        "soup"
+      ]
     },
     {
       "id": "broccoli",
@@ -659,7 +717,11 @@
         "Phi tỏi với dầu, cho cà rốt vào đảo 2 phút.",
         "Thêm bông cải và ít nước, đậy nắp 3 phút. Nêm nước tương và đảo đến khi rau chín vừa."
       ],
-      "tip": "Thêm từng ít nước để rau chín mà không bị nhũn."
+      "tip": "Thêm từng ít nước để rau chín mà không bị nhũn.",
+      "servings": 4,
+      "cooking_methods": [
+        "stir_fry"
+      ]
     },
     {
       "id": "boiled",
@@ -709,7 +771,11 @@
         "Đun sôi nước với ít muối, cho cà rốt vào trước 3 phút.",
         "Thêm bắp cải và đậu bắp, luộc 4–5 phút đến khi chín vừa, vớt ra để ráo."
       ],
-      "tip": "Luộc từng loại riêng nếu bạn muốn dễ canh độ chín."
+      "tip": "Luộc từng loại riêng nếu bạn muốn dễ canh độ chín.",
+      "servings": 4,
+      "cooking_methods": [
+        "boil"
+      ]
     },
     {
       "id": "cucumber",
@@ -767,7 +833,11 @@
         "Pha nước tương với đường và nước cốt chanh, nếm cho vừa khẩu vị.",
         "Trộn rau củ với nước trộn ngay trước khi ăn. Để riêng trong ngăn mát nếu chưa dùng ngay."
       ],
-      "tip": "Chỉ trộn sát giờ ăn để dưa leo giữ được độ giòn."
+      "tip": "Chỉ trộn sát giờ ăn để dưa leo giữ được độ giòn.",
+      "servings": 4,
+      "cooking_methods": [
+        "salad"
+      ]
     },
     {
       "id": "steamed_egg",
@@ -785,7 +855,8 @@
         "low_fat"
       ],
       "allergens": [
-        "egg"
+        "egg",
+        "fish"
       ],
       "sodium": "low",
       "ingredients": [
@@ -826,7 +897,11 @@
         "Đổ hỗn hợp vào đĩa sâu lòng, hấp cách thủy lửa vừa khoảng 20 phút.",
         "Xiên tăm vào giữa, thấy không còn chảy nước hồng là thịt đã chín. Tắt bếp."
       ],
-      "tip": "Hấp lửa vừa và đậy hé nắp để mặt trứng mịn, không bị rỗ."
+      "tip": "Hấp lửa vừa và đậy hé nắp để mặt trứng mịn, không bị rỗ.",
+      "servings": 4,
+      "cooking_methods": [
+        "steam"
+      ]
     },
     {
       "id": "lean_pork",
@@ -841,7 +916,9 @@
         "low_sugar",
         "low_fat"
       ],
-      "allergens": [],
+      "allergens": [
+        "fish"
+      ],
       "sodium": "mid",
       "ingredients": [
         {
@@ -887,7 +964,11 @@
         "Phi thơm phần hành còn lại với dầu, cho thịt vào đảo săn. Thêm nước xâm xấp mặt thịt.",
         "Kho lửa nhỏ khoảng 20 phút đến khi thịt chín mềm, nước hơi sánh. Rắc tiêu, nêm lại rồi tắt bếp."
       ],
-      "tip": "Thái thịt mỏng và ngang thớ để thịt nạc không bị khô, dai."
+      "tip": "Thái thịt mỏng và ngang thớ để thịt nạc không bị khô, dai.",
+      "servings": 4,
+      "cooking_methods": [
+        "braise"
+      ]
     },
     {
       "id": "ribs",
@@ -899,7 +980,9 @@
       "cost": 95000,
       "note": "Sườn mềm, sốt chua ngọt đưa cơm",
       "tags": [],
-      "allergens": [],
+      "allergens": [
+        "fish"
+      ],
       "sodium": "mid",
       "ingredients": [
         {
@@ -945,7 +1028,11 @@
         "Thêm cà chua, nước mắm, đường và nước xâm xấp sườn. Đậy nắp rim lửa nhỏ khoảng 25 phút.",
         "Khi sườn chín mềm, sốt sánh lại thì nêm vừa ăn và tắt bếp."
       ],
-      "tip": "Chần sườn trước giúp nước sốt trong và bớt mùi."
+      "tip": "Chần sườn trước giúp nước sốt trong và bớt mùi.",
+      "servings": 4,
+      "cooking_methods": [
+        "braise"
+      ]
     },
     {
       "id": "beef_tomato",
@@ -960,7 +1047,9 @@
         "low_sugar",
         "low_fat"
       ],
-      "allergens": [],
+      "allergens": [
+        "fish"
+      ],
       "sodium": "mid",
       "ingredients": [
         {
@@ -1012,7 +1101,11 @@
         "Phi tỏi với dầu, xào cà chua với ít nước đến khi mềm, nêm nước mắm và đường.",
         "Cho thịt bò vào đảo nhanh trên lửa lớn đến khi chín hết phần đỏ, thêm hành lá rồi tắt bếp."
       ],
-      "tip": "Thái bò ngang thớ và xào nhanh tay để thịt mềm, không dai."
+      "tip": "Thái bò ngang thớ và xào nhanh tay để thịt mềm, không dai.",
+      "servings": 4,
+      "cooking_methods": [
+        "stir_fry"
+      ]
     },
     {
       "id": "boiled_chicken",
@@ -1074,7 +1167,11 @@
         "Hạ lửa nhỏ, luộc khoảng 25 phút. Xiên vào chỗ dày nhất, nước chảy ra trong là gà đã chín.",
         "Vớt gà, để nguội bớt rồi chặt miếng. Pha phần muối còn lại với tiêu và chanh để chấm."
       ],
-      "tip": "Bỏ bớt da gà khi ăn để món nhẹ béo hơn; giữ nước luộc để nấu canh."
+      "tip": "Bỏ bớt da gà khi ăn để món nhẹ béo hơn; giữ nước luộc để nấu canh.",
+      "servings": 4,
+      "cooking_methods": [
+        "boil"
+      ]
     },
     {
       "id": "chicken_mushroom",
@@ -1132,7 +1229,11 @@
         "Phi hành với dầu, cho gà vào xào đến khi săn và chín đều.",
         "Thêm nấm và phần nước tương còn lại, xào 5 phút đến khi nấm chín mềm thì tắt bếp."
       ],
-      "tip": "Không ngâm nấm rơm quá lâu để nấm không bị úng nước."
+      "tip": "Không ngâm nấm rơm quá lâu để nấm không bị úng nước.",
+      "servings": 4,
+      "cooking_methods": [
+        "stir_fry"
+      ]
     },
     {
       "id": "mackerel",
@@ -1195,7 +1296,12 @@
         "Phi hành với phần dầu còn lại, cho cà chua vào xào nhừ, thêm ít nước, nước mắm và đường.",
         "Xếp cá vào sốt, đun nhỏ lửa 10 phút, rưới sốt lên mặt cá đến khi cá chín đều rồi tắt bếp."
       ],
-      "tip": "Thấm khô cá trước khi chiên để dầu không bắn."
+      "tip": "Thấm khô cá trước khi chiên để dầu không bắn.",
+      "servings": 4,
+      "cooking_methods": [
+        "fry",
+        "braise"
+      ]
     },
     {
       "id": "snakehead",
@@ -1258,7 +1364,11 @@
         "Phi một ít hành với dầu trong nồi đất hoặc nồi dày, xếp cá vào, thêm nước xâm xấp.",
         "Kho lửa nhỏ khoảng 25 phút đến khi cá chín và nước kho sánh lại. Rắc tiêu rồi tắt bếp."
       ],
-      "tip": "Gỡ xương cá cho ông bà trước khi dọn."
+      "tip": "Gỡ xương cá cho ông bà trước khi dọn.",
+      "servings": 4,
+      "cooking_methods": [
+        "braise"
+      ]
     },
     {
       "id": "steamed_fish",
@@ -1312,7 +1422,11 @@
         "Hấp cách thủy khoảng 15–20 phút đến khi thịt cá trắng đục và tách dễ dàng.",
         "Rắc phần gừng và hành lá còn lại, rưới nước tương rồi hấp thêm 1 phút."
       ],
-      "tip": "Gỡ xương kỹ cho người lớn tuổi; phần bụng cá mềm, ít xương."
+      "tip": "Gỡ xương kỹ cho người lớn tuổi; phần bụng cá mềm, ít xương.",
+      "servings": 4,
+      "cooking_methods": [
+        "steam"
+      ]
     },
     {
       "id": "steamed_shrimp",
@@ -1329,7 +1443,8 @@
         "low_fat"
       ],
       "allergens": [
-        "shrimp"
+        "shrimp",
+        "shellfish"
       ],
       "sodium": "low",
       "ingredients": [
@@ -1370,7 +1485,11 @@
         "Hấp khoảng 7–10 phút đến khi tôm đỏ đều và thịt trắng đục.",
         "Pha muối với tiêu và chanh làm nước chấm."
       ],
-      "tip": "Bóc vỏ sẵn cho ông bà để dễ ăn hơn."
+      "tip": "Bóc vỏ sẵn cho ông bà để dễ ăn hơn.",
+      "servings": 4,
+      "cooking_methods": [
+        "steam"
+      ]
     },
     {
       "id": "stuffed_tofu",
@@ -1386,7 +1505,8 @@
         "soft"
       ],
       "allergens": [
-        "soy"
+        "soy",
+        "fish"
       ],
       "sodium": "mid",
       "ingredients": [
@@ -1433,7 +1553,12 @@
         "Áp chảo đậu với dầu, mặt có thịt xuống trước, đến khi vàng nhẹ.",
         "Thêm cà chua thái nhỏ, ít nước và phần nước mắm còn lại. Đậy nắp om 15 phút đến khi thịt chín hẳn."
       ],
-      "tip": "Nhồi thịt mỏng vừa phải để phần thịt chín cùng lúc với đậu."
+      "tip": "Nhồi thịt mỏng vừa phải để phần thịt chín cùng lúc với đậu.",
+      "servings": 4,
+      "cooking_methods": [
+        "fry",
+        "braise"
+      ]
     },
     {
       "id": "tofu_mushroom",
@@ -1498,7 +1623,12 @@
         "Thêm nấm, nước tương, đường và ít nước. Kho lửa nhỏ khoảng 15 phút cho thấm.",
         "Rắc tiêu, nêm lại vừa ăn rồi tắt bếp."
       ],
-      "tip": "Dùng nước tương thay nước mắm để giữ món chay."
+      "tip": "Dùng nước tương thay nước mắm để giữ món chay.",
+      "servings": 4,
+      "cooking_methods": [
+        "fry",
+        "braise"
+      ]
     },
     {
       "id": "egg_tomato",
@@ -1515,7 +1645,8 @@
         "soft"
       ],
       "allergens": [
-        "egg"
+        "egg",
+        "fish"
       ],
       "sodium": "low",
       "ingredients": [
@@ -1556,7 +1687,11 @@
         "Đổ trứng vào, đảo nhẹ đến khi trứng chín hoàn toàn, không còn lỏng.",
         "Rắc hành lá và tắt bếp."
       ],
-      "tip": "Đảo nhẹ tay để trứng thành từng mảng mềm quyện với cà chua."
+      "tip": "Đảo nhẹ tay để trứng thành từng mảng mềm quyện với cà chua.",
+      "servings": 4,
+      "cooking_methods": [
+        "stir_fry"
+      ]
     },
     {
       "id": "boiled_pork",
@@ -1571,7 +1706,9 @@
         "low_sugar",
         "low_fat"
       ],
-      "allergens": [],
+      "allergens": [
+        "fish"
+      ],
       "sodium": "mid",
       "ingredients": [
         {
@@ -1605,7 +1742,11 @@
         "Luộc khoảng 20 phút đến khi xiên vào thịt không còn nước hồng.",
         "Vớt thịt, để nguội bớt rồi thái mỏng. Chấm với nước mắm pha loãng."
       ],
-      "tip": "Thái thịt thật mỏng để người lớn tuổi dễ nhai."
+      "tip": "Thái thịt thật mỏng để người lớn tuổi dễ nhai.",
+      "servings": 4,
+      "cooking_methods": [
+        "boil"
+      ]
     },
     {
       "id": "beef_onion",
@@ -1663,7 +1804,11 @@
         "Xào hành tây với dầu 2 phút đến khi hơi trong, gạt sang một bên.",
         "Cho bò vào xào nhanh trên lửa lớn đến khi chín hết phần đỏ, nêm phần nước tương còn lại, đảo đều rồi tắt bếp."
       ],
-      "tip": "Không xào bò quá lâu để thịt giữ được độ mềm."
+      "tip": "Không xào bò quá lâu để thịt giữ được độ mềm.",
+      "servings": 4,
+      "cooking_methods": [
+        "stir_fry"
+      ]
     },
     {
       "id": "mushroom_braise",
@@ -1722,7 +1867,11 @@
         "Thêm nước tương, đường và một ít nước. Kho lửa nhỏ khoảng 10 phút đến khi nấm thấm.",
         "Rắc tiêu, nêm lại vừa ăn rồi tắt bếp."
       ],
-      "tip": "Kho lửa nhỏ để nấm thấm vị mà không bị teo."
+      "tip": "Kho lửa nhỏ để nấm thấm vị mà không bị teo.",
+      "servings": 4,
+      "cooking_methods": [
+        "braise"
+      ]
     },
     {
       "id": "beef_stew",
@@ -1738,7 +1887,9 @@
         "soft",
         "low_fat"
       ],
-      "allergens": [],
+      "allergens": [
+        "fish"
+      ],
       "sodium": "mid",
       "ingredients": [
         {
@@ -1784,7 +1935,11 @@
         "Đun sôi, hớt bọt rồi hầm lửa nhỏ khoảng 40 phút đến khi bò mềm.",
         "Thêm cà rốt và khoai tây, hầm tiếp 15 phút đến khi rau củ mềm. Nêm nước mắm rồi tắt bếp."
       ],
-      "tip": "Hầm lửa thật nhỏ, đậy nắp để thịt mềm nhừ, dễ nhai."
+      "tip": "Hầm lửa thật nhỏ, đậy nắp để thịt mềm nhừ, dễ nhai.",
+      "servings": 4,
+      "cooking_methods": [
+        "simmer"
+      ]
     },
     {
       "id": "eggplant_tofu",
@@ -1849,7 +2004,12 @@
         "Xào cà chua cho mềm, cho cà tím vào đảo đều, thêm ít nước và nước tương.",
         "Cho đậu hũ vào, om lửa nhỏ khoảng 15 phút đến khi cà tím mềm. Rắc hành lá rồi tắt bếp."
       ],
-      "tip": "Om đến khi cà tím mềm nhừ để món dễ ăn hơn."
+      "tip": "Om đến khi cà tím mềm nhừ để món dễ ăn hơn.",
+      "servings": 4,
+      "cooking_methods": [
+        "fry",
+        "braise"
+      ]
     },
     {
       "id": "winter_melon",
@@ -1867,7 +2027,9 @@
         "low_fat"
       ],
       "allergens": [
-        "shrimp"
+        "shrimp",
+        "fish",
+        "shellfish"
       ],
       "sodium": "low",
       "ingredients": [
@@ -1901,7 +2063,11 @@
         "Đun sôi lượng nước vừa đủ cho khẩu phần, cho tôm vào khuấy tơi.",
         "Thêm bí xanh, nấu khoảng 10 phút đến khi bí mềm trong. Nêm nước mắm, rắc hành rồi tắt bếp."
       ],
-      "tip": "Nấu bí vừa mềm trong để canh ngọt mà bí không bị nát."
+      "tip": "Nấu bí vừa mềm trong để canh ngọt mà bí không bị nát.",
+      "servings": 4,
+      "cooking_methods": [
+        "soup"
+      ]
     },
     {
       "id": "malabar",
@@ -1918,7 +2084,9 @@
         "soft",
         "low_fat"
       ],
-      "allergens": [],
+      "allergens": [
+        "fish"
+      ],
       "sodium": "low",
       "ingredients": [
         {
@@ -1945,7 +2113,11 @@
         "Đun sôi lượng nước vừa đủ, cho thịt bằm vào khuấy tơi và hớt bọt.",
         "Khi thịt chín, cho mồng tơi vào nấu 2–3 phút. Nêm nước mắm rồi tắt bếp."
       ],
-      "tip": "Mồng tơi chín rất nhanh, cho vào sau cùng để rau không bị nhớt quá."
+      "tip": "Mồng tơi chín rất nhanh, cho vào sau cùng để rau không bị nhớt quá.",
+      "servings": 4,
+      "cooking_methods": [
+        "soup"
+      ]
     },
     {
       "id": "luffa",
@@ -1963,7 +2135,9 @@
         "low_fat"
       ],
       "allergens": [
-        "shrimp"
+        "shrimp",
+        "fish",
+        "shellfish"
       ],
       "sodium": "low",
       "ingredients": [
@@ -1997,7 +2171,11 @@
         "Đun sôi lượng nước vừa đủ, cho tôm vào khuấy tơi.",
         "Thêm mướp, nấu 3–5 phút đến khi mướp mềm. Nêm nước mắm, rắc hành rồi tắt bếp."
       ],
-      "tip": "Gọt mướp sát giờ nấu để mướp không bị thâm."
+      "tip": "Gọt mướp sát giờ nấu để mướp không bị thâm.",
+      "servings": 4,
+      "cooking_methods": [
+        "soup"
+      ]
     },
     {
       "id": "katuk",
@@ -2014,7 +2192,9 @@
         "soft",
         "low_fat"
       ],
-      "allergens": [],
+      "allergens": [
+        "fish"
+      ],
       "sodium": "low",
       "ingredients": [
         {
@@ -2041,7 +2221,11 @@
         "Đun sôi lượng nước vừa đủ, cho thịt bằm vào khuấy tơi và hớt bọt.",
         "Khi thịt chín, cho rau ngót vào nấu 3–4 phút. Nêm nước mắm rồi tắt bếp."
       ],
-      "tip": "Vò nhẹ rau ngót trước khi nấu để rau mềm, ngọt nước hơn."
+      "tip": "Vò nhẹ rau ngót trước khi nấu để rau mềm, ngọt nước hơn.",
+      "servings": 4,
+      "cooking_methods": [
+        "soup"
+      ]
     },
     {
       "id": "amaranth",
@@ -2059,7 +2243,9 @@
         "low_fat"
       ],
       "allergens": [
-        "shrimp"
+        "shrimp",
+        "fish",
+        "shellfish"
       ],
       "sodium": "low",
       "ingredients": [
@@ -2093,7 +2279,11 @@
         "Phi thơm tỏi trong nồi khô, thêm lượng nước vừa đủ và đun sôi. Cho tôm vào khuấy tơi.",
         "Cho rau dền vào nấu 3–4 phút đến khi mềm. Nêm nước mắm rồi tắt bếp."
       ],
-      "tip": "Không đậy nắp khi nấu rau dền để rau giữ màu đẹp."
+      "tip": "Không đậy nắp khi nấu rau dền để rau giữ màu đẹp.",
+      "servings": 4,
+      "cooking_methods": [
+        "soup"
+      ]
     },
     {
       "id": "gourd",
@@ -2110,7 +2300,9 @@
         "soft",
         "low_fat"
       ],
-      "allergens": [],
+      "allergens": [
+        "fish"
+      ],
       "sodium": "low",
       "ingredients": [
         {
@@ -2143,7 +2335,11 @@
         "Đun sôi lượng nước vừa đủ, cho thịt bằm vào khuấy tơi và hớt bọt.",
         "Thêm bầu, nấu 5 phút đến khi bầu mềm. Nêm nước mắm, rắc hành rồi tắt bếp."
       ],
-      "tip": "Chọn bầu non vỏ xanh nhạt để canh ngọt và mềm."
+      "tip": "Chọn bầu non vỏ xanh nhạt để canh ngọt và mềm.",
+      "servings": 4,
+      "cooking_methods": [
+        "soup"
+      ]
     },
     {
       "id": "bitter_melon",
@@ -2160,7 +2356,9 @@
         "soft",
         "low_fat"
       ],
-      "allergens": [],
+      "allergens": [
+        "fish"
+      ],
       "sodium": "low",
       "ingredients": [
         {
@@ -2200,7 +2398,11 @@
         "Đun sôi lượng nước vừa đủ, thả khổ qua vào, hạ lửa nhỏ nấu khoảng 25 phút đến khi khổ qua mềm và thịt chín hẳn.",
         "Nêm phần nước mắm còn lại rồi tắt bếp."
       ],
-      "tip": "Nấu lửa nhỏ, lâu một chút để khổ qua mềm và bớt đắng."
+      "tip": "Nấu lửa nhỏ, lâu một chút để khổ qua mềm và bớt đắng.",
+      "servings": 4,
+      "cooking_methods": [
+        "soup"
+      ]
     },
     {
       "id": "napa_tofu",
@@ -2259,7 +2461,11 @@
         "Đun sôi lượng nước vừa đủ, cho cà rốt vào nấu 5 phút.",
         "Thêm cải thảo và đậu hũ, nấu 5 phút đến khi rau mềm. Nêm muối, rắc hành rồi tắt bếp."
       ],
-      "tip": "Cho đậu hũ vào nhẹ tay để miếng đậu không bị vỡ."
+      "tip": "Cho đậu hũ vào nhẹ tay để miếng đậu không bị vỡ.",
+      "servings": 4,
+      "cooking_methods": [
+        "soup"
+      ]
     },
     {
       "id": "rib_potato",
@@ -2273,7 +2479,9 @@
       "tags": [
         "low_sugar"
       ],
-      "allergens": [],
+      "allergens": [
+        "fish"
+      ],
       "sodium": "mid",
       "ingredients": [
         {
@@ -2319,7 +2527,12 @@
         "Thêm khoai tây và cà rốt, nấu 15 phút đến khi rau củ mềm và sườn chín.",
         "Nêm muối và nước mắm, rắc hành rồi tắt bếp."
       ],
-      "tip": "Hớt bọt kỹ để nước canh trong và thanh."
+      "tip": "Hớt bọt kỹ để nước canh trong và thanh.",
+      "servings": 4,
+      "cooking_methods": [
+        "soup",
+        "simmer"
+      ]
     },
     {
       "id": "chayote_soup",
@@ -2370,7 +2583,11 @@
         "Đun sôi lượng nước vừa đủ, cho cà rốt vào nấu 3 phút.",
         "Thêm su su, nấu 5–7 phút đến khi mềm. Nêm muối, rắc hành rồi tắt bếp."
       ],
-      "tip": "Thái su su mỏng đều để chín nhanh và mềm."
+      "tip": "Thái su su mỏng đều để chín nhanh và mềm.",
+      "servings": 4,
+      "cooking_methods": [
+        "soup"
+      ]
     },
     {
       "id": "mushroom_soup",
@@ -2429,7 +2646,11 @@
         "Đun sôi lượng nước vừa đủ, cho cà chua và nấm vào nấu 5 phút.",
         "Thêm đậu hũ, nấu 3 phút. Nêm nước tương, rắc hành rồi tắt bếp."
       ],
-      "tip": "Cà chua giúp nước canh chay có vị ngọt tự nhiên."
+      "tip": "Cà chua giúp nước canh chay có vị ngọt tự nhiên.",
+      "servings": 4,
+      "cooking_methods": [
+        "soup"
+      ]
     },
     {
       "id": "egg_soup",
@@ -2447,7 +2668,8 @@
         "low_fat"
       ],
       "allergens": [
-        "egg"
+        "egg",
+        "fish"
       ],
       "sodium": "low",
       "ingredients": [
@@ -2481,7 +2703,11 @@
         "Đun sôi lượng nước vừa đủ, cho cà chua vào nấu 3–5 phút đến khi mềm.",
         "Rót trứng thành dòng nhỏ vào nồi, khuấy nhẹ đến khi trứng chín. Nêm nước mắm, rắc hành rồi tắt bếp."
       ],
-      "tip": "Rót trứng từ từ khi nước đang sôi để trứng nở thành sợi mềm."
+      "tip": "Rót trứng từ từ khi nước đang sôi để trứng nở thành sợi mềm.",
+      "servings": 4,
+      "cooking_methods": [
+        "soup"
+      ]
     },
     {
       "id": "fish_tomato_soup",
@@ -2539,7 +2765,11 @@
         "Thả cá vào, nấu lửa vừa khoảng 10 phút đến khi cá chín, thịt trắng đục.",
         "Nêm nước mắm, thêm hành lá rồi tắt bếp."
       ],
-      "tip": "Gừng giúp khử mùi tanh; gỡ xương cá trước khi múc cho ông bà."
+      "tip": "Gừng giúp khử mùi tanh; gỡ xương cá trước khi múc cho ông bà.",
+      "servings": 4,
+      "cooking_methods": [
+        "soup"
+      ]
     },
     {
       "id": "radish_soup",
@@ -2556,7 +2786,9 @@
         "soft",
         "low_fat"
       ],
-      "allergens": [],
+      "allergens": [
+        "fish"
+      ],
       "sodium": "low",
       "ingredients": [
         {
@@ -2589,7 +2821,11 @@
         "Đun sôi lượng nước vừa đủ, cho thịt bằm vào khuấy tơi và hớt bọt.",
         "Thêm củ cải, nấu lửa nhỏ khoảng 15 phút đến khi củ cải mềm trong. Nêm nước mắm, rắc hành rồi tắt bếp."
       ],
-      "tip": "Nấu củ cải đến khi trong và mềm để dễ nhai."
+      "tip": "Nấu củ cải đến khi trong và mềm để dễ nhai.",
+      "servings": 4,
+      "cooking_methods": [
+        "soup"
+      ]
     },
     {
       "id": "choy_sum",
@@ -2605,7 +2841,9 @@
         "low_sugar",
         "low_fat"
       ],
-      "allergens": [],
+      "allergens": [
+        "fish"
+      ],
       "sodium": "low",
       "ingredients": [
         {
@@ -2638,7 +2876,11 @@
         "Phi tỏi với dầu, cho phần cọng vào xào trước 1 phút rồi thêm phần lá.",
         "Nêm nước mắm, xào 3–4 phút đến khi rau chín vừa thì tắt bếp."
       ],
-      "tip": "Xào cọng trước, lá sau để rau chín đều."
+      "tip": "Xào cọng trước, lá sau để rau chín đều.",
+      "servings": 4,
+      "cooking_methods": [
+        "stir_fry"
+      ]
     },
     {
       "id": "bok_choy",
@@ -2696,7 +2938,11 @@
         "Phi tỏi với dầu, cho nấm vào xào 2 phút.",
         "Thêm cải thìa và ít nước, đảo 3–4 phút đến khi rau chín. Nêm nước tương rồi tắt bếp."
       ],
-      "tip": "Có thể đậy nắp 1 phút để cọng cải mềm hơn cho người lớn tuổi."
+      "tip": "Có thể đậy nắp 1 phút để cọng cải mềm hơn cho người lớn tuổi.",
+      "servings": 4,
+      "cooking_methods": [
+        "stir_fry"
+      ]
     },
     {
       "id": "pumpkin_stirfry",
@@ -2747,7 +2993,11 @@
         "Phi tỏi với dầu, cho bí vào đảo đều.",
         "Thêm vài muỗng nước, đậy nắp 5 phút đến khi bí mềm. Nêm muối, đảo nhẹ rồi tắt bếp."
       ],
-      "tip": "Thái bí mỏng đều để chín mềm cùng lúc."
+      "tip": "Thái bí mỏng đều để chín mềm cùng lúc.",
+      "servings": 4,
+      "cooking_methods": [
+        "stir_fry"
+      ]
     },
     {
       "id": "chayote",
@@ -2803,7 +3053,11 @@
         "Phi tỏi với dầu, cho cà rốt vào xào 2 phút.",
         "Thêm su su và ít nước, xào 4–5 phút đến khi chín vừa. Nêm muối rồi tắt bếp."
       ],
-      "tip": "Xào lâu hơn một chút nếu muốn su su mềm hơn."
+      "tip": "Xào lâu hơn một chút nếu muốn su su mềm hơn.",
+      "servings": 4,
+      "cooking_methods": [
+        "stir_fry"
+      ]
     },
     {
       "id": "bean_sprout",
@@ -2861,7 +3115,12 @@
         "Áp chảo đậu hũ với dầu đến khi vàng nhẹ.",
         "Cho giá vào đảo nhanh 2–3 phút đến khi giá chín tới, nêm nước tương, thêm hành lá rồi tắt bếp."
       ],
-      "tip": "Xào giá nhanh trên lửa lớn để giá không ra nhiều nước."
+      "tip": "Xào giá nhanh trên lửa lớn để giá không ra nhiều nước.",
+      "servings": 4,
+      "cooking_methods": [
+        "stir_fry",
+        "fry"
+      ]
     },
     {
       "id": "green_beans",
@@ -2877,7 +3136,9 @@
         "low_sugar",
         "low_fat"
       ],
-      "allergens": [],
+      "allergens": [
+        "fish"
+      ],
       "sodium": "low",
       "ingredients": [
         {
@@ -2910,7 +3171,12 @@
         "Luộc sơ đậu que 2 phút cho mềm bớt, vớt ra để ráo.",
         "Phi tỏi với dầu, cho đậu que vào xào 3–4 phút, nêm nước mắm rồi tắt bếp."
       ],
-      "tip": "Luộc sơ trước giúp đậu que chín đều và mềm hơn."
+      "tip": "Luộc sơ trước giúp đậu que chín đều và mềm hơn.",
+      "servings": 4,
+      "cooking_methods": [
+        "stir_fry",
+        "boil"
+      ]
     },
     {
       "id": "cabbage_tomato",
@@ -2967,7 +3233,11 @@
         "Phi tỏi với dầu, xào cà chua đến khi mềm.",
         "Thêm bắp cải và ít nước, đậy nắp 4–5 phút đến khi bắp cải mềm. Nêm muối rồi tắt bếp."
       ],
-      "tip": "Đậy nắp một lúc để bắp cải mềm hơn, dễ nhai."
+      "tip": "Đậy nắp một lúc để bắp cải mềm hơn, dễ nhai.",
+      "servings": 4,
+      "cooking_methods": [
+        "stir_fry"
+      ]
     },
     {
       "id": "sweet_potato_leaves",
@@ -3006,7 +3276,11 @@
         "Đun sôi nồi nước với ít muối.",
         "Cho rau vào luộc 3–4 phút đến khi mềm, vớt ra để ráo."
       ],
-      "tip": "Có thể chấm rau với nước kho của món mặn cho đậm vị."
+      "tip": "Có thể chấm rau với nước kho của món mặn cho đậm vị.",
+      "servings": 4,
+      "cooking_methods": [
+        "boil"
+      ]
     },
     {
       "id": "gourd_egg",
@@ -3023,7 +3297,8 @@
         "soft"
       ],
       "allergens": [
-        "egg"
+        "egg",
+        "fish"
       ],
       "sodium": "low",
       "ingredients": [
@@ -3063,7 +3338,11 @@
         "Xào bầu với dầu và ít nước khoảng 4 phút đến khi mềm.",
         "Đổ trứng vào, đảo đều đến khi trứng chín hoàn toàn. Nêm nước mắm, rắc hành rồi tắt bếp."
       ],
-      "tip": "Xào bầu mềm trước rồi mới cho trứng để trứng không bị khô."
+      "tip": "Xào bầu mềm trước rồi mới cho trứng để trứng không bị khô.",
+      "servings": 4,
+      "cooking_methods": [
+        "stir_fry"
+      ]
     },
     {
       "id": "luffa_stirfry",
@@ -3114,7 +3393,11 @@
         "Phi tỏi với dầu, cho mướp vào đảo đều.",
         "Xào 3–4 phút đến khi mướp mềm, nêm muối rồi tắt bếp."
       ],
-      "tip": "Mướp ra nhiều nước, không cần thêm nước khi xào."
+      "tip": "Mướp ra nhiều nước, không cần thêm nước khi xào.",
+      "servings": 4,
+      "cooking_methods": [
+        "stir_fry"
+      ]
     },
     {
       "id": "kohlrabi",
@@ -3172,7 +3455,11 @@
         "Phi tỏi với dầu, cho cà rốt và su hào vào đảo đều.",
         "Thêm ít nước, xào 5 phút đến khi chín vừa. Nêm nước tương rồi tắt bếp."
       ],
-      "tip": "Thái sợi mỏng để món mềm và dễ ăn hơn."
+      "tip": "Thái sợi mỏng để món mềm và dễ ăn hơn.",
+      "servings": 4,
+      "cooking_methods": [
+        "stir_fry"
+      ]
     },
     {
       "id": "steamed_broccoli",
@@ -3219,7 +3506,11 @@
         "Hấp bông cải khoảng 8–10 phút đến khi mềm.",
         "Bày ra đĩa, chấm hoặc rưới nước tương khi ăn."
       ],
-      "tip": "Hấp lâu thêm 2–3 phút nếu cần bông cải mềm hơn."
+      "tip": "Hấp lâu thêm 2–3 phút nếu cần bông cải mềm hơn.",
+      "servings": 4,
+      "cooking_methods": [
+        "steam"
+      ]
     },
     {
       "id": "bitter_melon_egg",
@@ -3235,7 +3526,8 @@
         "low_sugar"
       ],
       "allergens": [
-        "egg"
+        "egg",
+        "fish"
       ],
       "sodium": "low",
       "ingredients": [
@@ -3269,7 +3561,11 @@
         "Xào khổ qua với dầu khoảng 4 phút đến khi chín.",
         "Đổ trứng vào, đảo đều đến khi trứng chín hoàn toàn. Nêm nước mắm rồi tắt bếp."
       ],
-      "tip": "Thái khổ qua thật mỏng để món bớt đắng và dễ nhai."
+      "tip": "Thái khổ qua thật mỏng để món bớt đắng và dễ nhai.",
+      "servings": 4,
+      "cooking_methods": [
+        "stir_fry"
+      ]
     },
     {
       "id": "boiled_spinach",
@@ -3313,7 +3609,11 @@
         "Đun sôi nồi nước với ít muối, cho rau vào luộc 3–4 phút đến khi chín.",
         "Vớt rau ra đĩa, vắt chanh vào nước luộc để làm canh nếu thích."
       ],
-      "tip": "Luộc khi nước sôi mạnh để rau xanh và chín đều."
+      "tip": "Luộc khi nước sôi mạnh để rau xanh và chín đều.",
+      "servings": 4,
+      "cooking_methods": [
+        "boil"
+      ]
     },
     {
       "id": "bread",
@@ -3362,13 +3662,19 @@
       "tip": "Đậy nắp chảo khoảng 1 phút nếu muốn lòng đỏ chín hơn.",
       "kind": "breakfast",
       "label": "Món sáng",
-      "tags": [],
+      "tags": [
+        "low_sugar"
+      ],
       "allergens": [
         "egg",
         "soy",
         "wheat"
       ],
-      "sodium": ""
+      "sodium": "mid",
+      "servings": 4,
+      "cooking_methods": [
+        "fry"
+      ]
     },
     {
       "id": "porridge",
@@ -3424,11 +3730,19 @@
       "tip": "Ngâm gạo từ tối hôm trước giúp cháo nhừ nhanh hơn vào buổi sáng.",
       "kind": "breakfast",
       "label": "Món sáng",
-      "tags": [],
+      "tags": [
+        "low_sugar",
+        "soft",
+        "low_fat"
+      ],
       "allergens": [
         "fish"
       ],
-      "sodium": ""
+      "sodium": "mid",
+      "servings": 4,
+      "cooking_methods": [
+        "simmer"
+      ]
     },
     {
       "id": "noodles",
@@ -3477,13 +3791,21 @@
       "tip": "Không khuấy mạnh sau khi cho trứng để trứng giữ nguyên quả.",
       "kind": "breakfast",
       "label": "Món sáng",
-      "tags": [],
+      "tags": [
+        "low_sugar",
+        "low_fat"
+      ],
       "allergens": [
         "egg",
         "fish",
         "wheat"
       ],
-      "sodium": ""
+      "sodium": "mid",
+      "servings": 4,
+      "cooking_methods": [
+        "boil",
+        "soup"
+      ]
     },
     {
       "id": "phoga",
@@ -3539,11 +3861,20 @@
       "tip": "Ninh nước dùng từ tối hôm trước, sáng chỉ cần đun nóng và trụng phở.",
       "kind": "breakfast",
       "label": "Món sáng",
-      "tags": [],
+      "tags": [
+        "low_sugar",
+        "soft",
+        "low_fat"
+      ],
       "allergens": [
         "fish"
       ],
-      "sodium": ""
+      "sodium": "mid",
+      "servings": 4,
+      "cooking_methods": [
+        "soup",
+        "simmer"
+      ]
     },
     {
       "id": "xoi",
@@ -3593,10 +3924,17 @@
       "kind": "breakfast",
       "label": "Món sáng",
       "tags": [
+        "low_salt",
+        "low_sugar",
+        "low_fat",
         "vegetarian"
       ],
       "allergens": [],
-      "sodium": ""
+      "sodium": "low",
+      "servings": 4,
+      "cooking_methods": [
+        "steam"
+      ]
     },
     {
       "id": "friedrice",
@@ -3652,12 +3990,19 @@
       "tip": "Cơm nguội để tủ lạnh qua đêm sẽ khô hạt, chiên tơi và không bết.",
       "kind": "breakfast",
       "label": "Món sáng",
-      "tags": [],
+      "tags": [
+        "low_sugar"
+      ],
       "allergens": [
         "fish",
         "egg"
       ],
-      "sodium": ""
+      "sodium": "mid",
+      "servings": 4,
+      "cooking_methods": [
+        "fry",
+        "stir_fry"
+      ]
     }
   ],
   "combinations": [
@@ -3802,5 +4147,12 @@
       "pumpkin_stirfry"
     ]
   ],
-  "breakfasts": ["bread", "porridge", "noodles", "phoga", "xoi", "friedrice"]
+  "breakfasts": [
+    "bread",
+    "porridge",
+    "noodles",
+    "phoga",
+    "xoi",
+    "friedrice"
+  ]
 }

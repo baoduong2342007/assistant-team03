@@ -1,0 +1,1845 @@
+{
+  "schema_version": 1,
+  "dataset_version": "2026.12.1",
+  "updated_at": "2026-12-03",
+  "sugar_criteria": {
+    "app_low_added_sugar_g_per_serving": 2.0,
+    "app_low_free_sugar_g_per_serving": 5.0,
+    "who_note": "Khuyến nghị của WHO (<10% tổng năng lượng cả ngày từ đường tự do, lý tưởng <5%) áp dụng cho tổng khẩu phần cả ngày, không phải ngưỡng đơn lẻ của từng món. Mức 2g đường bổ sung / 5g đường tự do mỗi khẩu phần là tiêu chí tham khảo nội bộ của Bếp Nhà và không thay thế tư vấn bác sĩ."
+  },
+  "sources": {
+    "vn_fct_2017": {
+      "name": "Bảng thành phần thực phẩm Việt Nam 2017 (Viện Dinh dưỡng / FAO)",
+      "url": "https://www.fao.org/food-composition/tables-and-databases/detail/%28viet-nam--2017%29-vietnamese-food-composition-table/en",
+      "priority": 1
+    },
+    "product_label": {
+      "name": "Nhãn sản phẩm đóng gói/gia vị phổ biến tại Việt Nam",
+      "url": "",
+      "priority": 2
+    },
+    "usda_fdc": {
+      "name": "USDA FoodData Central",
+      "url": "https://fdc.nal.usda.gov/",
+      "priority": 3
+    }
+  },
+  "items": [
+    {
+      "id": "banh_mi",
+      "name": "Bánh mì",
+      "aliases": [
+        "bánh mì ổ",
+        "bánh mì trắng"
+      ],
+      "cooking_state": "baked",
+      "unit_grams": {
+        "ổ": 80.0,
+        "g": 1.0
+      },
+      "allergens": [
+        "wheat"
+      ],
+      "allergen_verified": true,
+      "per_100g": {
+        "energy_kcal": 249.0,
+        "protein_g": 7.9,
+        "fat_g": 0.8,
+        "carbs_g": 52.6,
+        "fiber_g": 2.7,
+        "sodium_mg": 490.0,
+        "total_sugar_g": null,
+        "added_sugar_g": null,
+        "free_sugar_g": null
+      },
+      "source_id": "vn_fct_2017",
+      "source_ref": "VN-FCT-2017:01001",
+      "missing_fields": [
+        "total_sugar_g",
+        "added_sugar_g",
+        "free_sugar_g"
+      ],
+      "note": "Lượng đường phụ thuộc công thức từng lò bánh mì"
+    },
+    {
+      "id": "banh_pho",
+      "name": "Bánh phở",
+      "aliases": [
+        "phở tươi"
+      ],
+      "cooking_state": "cooked",
+      "unit_grams": {
+        "g": 1.0
+      },
+      "allergens": [],
+      "allergen_verified": true,
+      "per_100g": {
+        "energy_kcal": 143.0,
+        "protein_g": 3.2,
+        "fat_g": 0.3,
+        "carbs_g": 32.0,
+        "fiber_g": 0.5,
+        "sodium_mg": 18.0,
+        "total_sugar_g": 0.2,
+        "added_sugar_g": 0.0,
+        "free_sugar_g": 0.0
+      },
+      "source_id": "vn_fct_2017",
+      "source_ref": "VN-FCT-2017:01012",
+      "missing_fields": [],
+      "note": null
+    },
+    {
+      "id": "bi_xanh",
+      "name": "Bí xanh",
+      "aliases": [
+        "bí đao"
+      ],
+      "cooking_state": "raw",
+      "unit_grams": {
+        "g": 1.0
+      },
+      "allergens": [],
+      "allergen_verified": true,
+      "per_100g": {
+        "energy_kcal": 12.0,
+        "protein_g": 0.6,
+        "fat_g": 0.0,
+        "carbs_g": 2.4,
+        "fiber_g": 1.0,
+        "sodium_mg": 6.0,
+        "total_sugar_g": 1.5,
+        "added_sugar_g": 0.0,
+        "free_sugar_g": 0.0
+      },
+      "source_id": "vn_fct_2017",
+      "source_ref": "VN-FCT-2017:04005",
+      "missing_fields": [],
+      "note": null
+    },
+    {
+      "id": "bi_do",
+      "name": "Bí đỏ",
+      "aliases": [
+        "bí ngô"
+      ],
+      "cooking_state": "raw",
+      "unit_grams": {
+        "g": 1.0
+      },
+      "allergens": [],
+      "allergen_verified": true,
+      "per_100g": {
+        "energy_kcal": 27.0,
+        "protein_g": 0.3,
+        "fat_g": 0.1,
+        "carbs_g": 6.2,
+        "fiber_g": 0.7,
+        "sodium_mg": 2.0,
+        "total_sugar_g": 2.8,
+        "added_sugar_g": 0.0,
+        "free_sugar_g": 0.0
+      },
+      "source_id": "vn_fct_2017",
+      "source_ref": "VN-FCT-2017:04004",
+      "missing_fields": [],
+      "note": null
+    },
+    {
+      "id": "bong_cai_trang",
+      "name": "Bông cải trắng",
+      "aliases": [
+        "súp lơ trắng"
+      ],
+      "cooking_state": "raw",
+      "unit_grams": {
+        "g": 1.0
+      },
+      "allergens": [],
+      "allergen_verified": true,
+      "per_100g": {
+        "energy_kcal": 30.0,
+        "protein_g": 2.5,
+        "fat_g": 0.1,
+        "carbs_g": 4.9,
+        "fiber_g": 2.0,
+        "sodium_mg": 30.0,
+        "total_sugar_g": 1.9,
+        "added_sugar_g": 0.0,
+        "free_sugar_g": 0.0
+      },
+      "source_id": "vn_fct_2017",
+      "source_ref": "VN-FCT-2017:04073",
+      "missing_fields": [],
+      "note": null
+    },
+    {
+      "id": "bong_cai_xanh",
+      "name": "Bông cải xanh",
+      "aliases": [
+        "súp lơ xanh"
+      ],
+      "cooking_state": "raw",
+      "unit_grams": {
+        "g": 1.0
+      },
+      "allergens": [],
+      "allergen_verified": true,
+      "per_100g": {
+        "energy_kcal": 34.0,
+        "protein_g": 2.8,
+        "fat_g": 0.4,
+        "carbs_g": 6.6,
+        "fiber_g": 2.6,
+        "sodium_mg": 33.0,
+        "total_sugar_g": 1.7,
+        "added_sugar_g": 0.0,
+        "free_sugar_g": 0.0
+      },
+      "source_id": "usda_fdc",
+      "source_ref": "USDA-FDC:170379",
+      "missing_fields": [],
+      "note": null
+    },
+    {
+      "id": "bau",
+      "name": "Bầu",
+      "aliases": [
+        "quả bầu"
+      ],
+      "cooking_state": "raw",
+      "unit_grams": {
+        "g": 1.0
+      },
+      "allergens": [],
+      "allergen_verified": true,
+      "per_100g": {
+        "energy_kcal": 14.0,
+        "protein_g": 0.6,
+        "fat_g": 0.0,
+        "carbs_g": 2.9,
+        "fiber_g": 1.0,
+        "sodium_mg": 2.0,
+        "total_sugar_g": 1.8,
+        "added_sugar_g": 0.0,
+        "free_sugar_g": 0.0
+      },
+      "source_id": "vn_fct_2017",
+      "source_ref": "VN-FCT-2017:04003",
+      "missing_fields": [],
+      "note": null
+    },
+    {
+      "id": "bap_cai",
+      "name": "Bắp cải",
+      "aliases": [
+        "cải bắp"
+      ],
+      "cooking_state": "raw",
+      "unit_grams": {
+        "g": 1.0
+      },
+      "allergens": [],
+      "allergen_verified": true,
+      "per_100g": {
+        "energy_kcal": 29.0,
+        "protein_g": 1.8,
+        "fat_g": 0.1,
+        "carbs_g": 5.4,
+        "fiber_g": 1.6,
+        "sodium_mg": 18.0,
+        "total_sugar_g": 3.2,
+        "added_sugar_g": 0.0,
+        "free_sugar_g": 0.0
+      },
+      "source_id": "vn_fct_2017",
+      "source_ref": "VN-FCT-2017:04002",
+      "missing_fields": [],
+      "note": null
+    },
+    {
+      "id": "chanh",
+      "name": "Chanh",
+      "aliases": [
+        "chanh tươi"
+      ],
+      "cooking_state": "raw",
+      "unit_grams": {
+        "quả": 40.0,
+        "g": 1.0
+      },
+      "allergens": [],
+      "allergen_verified": true,
+      "per_100g": {
+        "energy_kcal": 24.0,
+        "protein_g": 0.9,
+        "fat_g": 0.3,
+        "carbs_g": 4.4,
+        "fiber_g": 2.8,
+        "sodium_mg": 2.0,
+        "total_sugar_g": 1.7,
+        "added_sugar_g": 0.0,
+        "free_sugar_g": 0.0
+      },
+      "source_id": "vn_fct_2017",
+      "source_ref": "VN-FCT-2017:05012",
+      "missing_fields": [],
+      "note": null
+    },
+    {
+      "id": "ca_chua",
+      "name": "Cà chua",
+      "aliases": [],
+      "cooking_state": "raw",
+      "unit_grams": {
+        "quả": 100.0,
+        "g": 1.0
+      },
+      "allergens": [],
+      "allergen_verified": true,
+      "per_100g": {
+        "energy_kcal": 20.0,
+        "protein_g": 0.6,
+        "fat_g": 0.2,
+        "carbs_g": 4.2,
+        "fiber_g": 1.2,
+        "sodium_mg": 5.0,
+        "total_sugar_g": 2.6,
+        "added_sugar_g": 0.0,
+        "free_sugar_g": 0.0
+      },
+      "source_id": "vn_fct_2017",
+      "source_ref": "VN-FCT-2017:04007",
+      "missing_fields": [],
+      "note": null
+    },
+    {
+      "id": "ca_rot",
+      "name": "Cà rốt",
+      "aliases": [],
+      "cooking_state": "raw",
+      "unit_grams": {
+        "củ": 90.0,
+        "g": 1.0
+      },
+      "allergens": [],
+      "allergen_verified": true,
+      "per_100g": {
+        "energy_kcal": 39.0,
+        "protein_g": 1.5,
+        "fat_g": 0.2,
+        "carbs_g": 8.0,
+        "fiber_g": 2.8,
+        "sodium_mg": 69.0,
+        "total_sugar_g": 4.7,
+        "added_sugar_g": 0.0,
+        "free_sugar_g": 0.0
+      },
+      "source_id": "vn_fct_2017",
+      "source_ref": "VN-FCT-2017:04010",
+      "missing_fields": [],
+      "note": null
+    },
+    {
+      "id": "ca_tim",
+      "name": "Cà tím",
+      "aliases": [],
+      "cooking_state": "raw",
+      "unit_grams": {
+        "g": 1.0
+      },
+      "allergens": [],
+      "allergen_verified": true,
+      "per_100g": {
+        "energy_kcal": 22.0,
+        "protein_g": 1.0,
+        "fat_g": 0.1,
+        "carbs_g": 4.5,
+        "fiber_g": 2.5,
+        "sodium_mg": 2.0,
+        "total_sugar_g": 2.4,
+        "added_sugar_g": 0.0,
+        "free_sugar_g": 0.0
+      },
+      "source_id": "vn_fct_2017",
+      "source_ref": "VN-FCT-2017:04011",
+      "missing_fields": [],
+      "note": null
+    },
+    {
+      "id": "ca_basa",
+      "name": "Cá basa",
+      "aliases": [
+        "cá ba sa",
+        "cá phi lê"
+      ],
+      "cooking_state": "raw",
+      "unit_grams": {
+        "g": 1.0
+      },
+      "allergens": [
+        "fish"
+      ],
+      "allergen_verified": true,
+      "per_100g": {
+        "energy_kcal": 124.0,
+        "protein_g": 15.5,
+        "fat_g": 6.8,
+        "carbs_g": 0.0,
+        "fiber_g": 0.0,
+        "sodium_mg": 58.0,
+        "total_sugar_g": 0.0,
+        "added_sugar_g": 0.0,
+        "free_sugar_g": 0.0
+      },
+      "source_id": "vn_fct_2017",
+      "source_ref": "VN-FCT-2017:08005",
+      "missing_fields": [],
+      "note": null
+    },
+    {
+      "id": "ca_dieu_hong",
+      "name": "Cá diêu hồng",
+      "aliases": [
+        "cá điêu hồng"
+      ],
+      "cooking_state": "raw",
+      "unit_grams": {
+        "g": 1.0
+      },
+      "allergens": [
+        "fish"
+      ],
+      "allergen_verified": true,
+      "per_100g": {
+        "energy_kcal": 100.0,
+        "protein_g": 19.7,
+        "fat_g": 2.3,
+        "carbs_g": 0.0,
+        "fiber_g": 0.0,
+        "sodium_mg": 52.0,
+        "total_sugar_g": 0.0,
+        "added_sugar_g": 0.0,
+        "free_sugar_g": 0.0
+      },
+      "source_id": "vn_fct_2017",
+      "source_ref": "VN-FCT-2017:08025",
+      "missing_fields": [],
+      "note": null
+    },
+    {
+      "id": "ca_loc",
+      "name": "Cá lóc",
+      "aliases": [
+        "cá quả"
+      ],
+      "cooking_state": "raw",
+      "unit_grams": {
+        "g": 1.0
+      },
+      "allergens": [
+        "fish"
+      ],
+      "allergen_verified": true,
+      "per_100g": {
+        "energy_kcal": 97.0,
+        "protein_g": 18.2,
+        "fat_g": 2.7,
+        "carbs_g": 0.0,
+        "fiber_g": 0.0,
+        "sodium_mg": 55.0,
+        "total_sugar_g": 0.0,
+        "added_sugar_g": 0.0,
+        "free_sugar_g": 0.0
+      },
+      "source_id": "vn_fct_2017",
+      "source_ref": "VN-FCT-2017:08023",
+      "missing_fields": [],
+      "note": null
+    },
+    {
+      "id": "ca_thu",
+      "name": "Cá thu",
+      "aliases": [],
+      "cooking_state": "raw",
+      "unit_grams": {
+        "g": 1.0
+      },
+      "allergens": [
+        "fish"
+      ],
+      "allergen_verified": true,
+      "per_100g": {
+        "energy_kcal": 166.0,
+        "protein_g": 18.2,
+        "fat_g": 10.3,
+        "carbs_g": 0.0,
+        "fiber_g": 0.0,
+        "sodium_mg": 90.0,
+        "total_sugar_g": 0.0,
+        "added_sugar_g": 0.0,
+        "free_sugar_g": 0.0
+      },
+      "source_id": "vn_fct_2017",
+      "source_ref": "VN-FCT-2017:08031",
+      "missing_fields": [],
+      "note": null
+    },
+    {
+      "id": "cai_ngot",
+      "name": "Cải ngọt",
+      "aliases": [],
+      "cooking_state": "raw",
+      "unit_grams": {
+        "g": 1.0
+      },
+      "allergens": [],
+      "allergen_verified": true,
+      "per_100g": {
+        "energy_kcal": 16.0,
+        "protein_g": 1.7,
+        "fat_g": 0.2,
+        "carbs_g": 2.1,
+        "fiber_g": 1.8,
+        "sodium_mg": 50.0,
+        "total_sugar_g": 1.0,
+        "added_sugar_g": 0.0,
+        "free_sugar_g": 0.0
+      },
+      "source_id": "vn_fct_2017",
+      "source_ref": "VN-FCT-2017:04016",
+      "missing_fields": [],
+      "note": null
+    },
+    {
+      "id": "cai_thia",
+      "name": "Cải thìa",
+      "aliases": [
+        "cải chíp"
+      ],
+      "cooking_state": "raw",
+      "unit_grams": {
+        "g": 1.0
+      },
+      "allergens": [],
+      "allergen_verified": true,
+      "per_100g": {
+        "energy_kcal": 13.0,
+        "protein_g": 1.5,
+        "fat_g": 0.2,
+        "carbs_g": 2.2,
+        "fiber_g": 1.0,
+        "sodium_mg": 65.0,
+        "total_sugar_g": 1.2,
+        "added_sugar_g": 0.0,
+        "free_sugar_g": 0.0
+      },
+      "source_id": "usda_fdc",
+      "source_ref": "USDA-FDC:170390",
+      "missing_fields": [],
+      "note": null
+    },
+    {
+      "id": "cai_thao",
+      "name": "Cải thảo",
+      "aliases": [],
+      "cooking_state": "raw",
+      "unit_grams": {
+        "g": 1.0
+      },
+      "allergens": [],
+      "allergen_verified": true,
+      "per_100g": {
+        "energy_kcal": 16.0,
+        "protein_g": 1.2,
+        "fat_g": 0.2,
+        "carbs_g": 3.2,
+        "fiber_g": 1.2,
+        "sodium_mg": 11.0,
+        "total_sugar_g": 1.4,
+        "added_sugar_g": 0.0,
+        "free_sugar_g": 0.0
+      },
+      "source_id": "vn_fct_2017",
+      "source_ref": "VN-FCT-2017:04017",
+      "missing_fields": [],
+      "note": null
+    },
+    {
+      "id": "cai_xanh",
+      "name": "Cải xanh",
+      "aliases": [
+        "cải bẹ xanh"
+      ],
+      "cooking_state": "raw",
+      "unit_grams": {
+        "g": 1.0
+      },
+      "allergens": [],
+      "allergen_verified": true,
+      "per_100g": {
+        "energy_kcal": 16.0,
+        "protein_g": 1.7,
+        "fat_g": 0.2,
+        "carbs_g": 2.1,
+        "fiber_g": 1.8,
+        "sodium_mg": 25.0,
+        "total_sugar_g": 1.3,
+        "added_sugar_g": 0.0,
+        "free_sugar_g": 0.0
+      },
+      "source_id": "vn_fct_2017",
+      "source_ref": "VN-FCT-2017:04018",
+      "missing_fields": [],
+      "note": null
+    },
+    {
+      "id": "cu_cai_trang",
+      "name": "Củ cải trắng",
+      "aliases": [
+        "củ cải"
+      ],
+      "cooking_state": "raw",
+      "unit_grams": {
+        "g": 1.0
+      },
+      "allergens": [],
+      "allergen_verified": true,
+      "per_100g": {
+        "energy_kcal": 21.0,
+        "protein_g": 1.5,
+        "fat_g": 0.1,
+        "carbs_g": 3.7,
+        "fiber_g": 1.6,
+        "sodium_mg": 21.0,
+        "total_sugar_g": 2.5,
+        "added_sugar_g": 0.0,
+        "free_sugar_g": 0.0
+      },
+      "source_id": "vn_fct_2017",
+      "source_ref": "VN-FCT-2017:04021",
+      "missing_fields": [],
+      "note": null
+    },
+    {
+      "id": "dua_leo",
+      "name": "Dưa leo",
+      "aliases": [
+        "dưa chuột"
+      ],
+      "cooking_state": "raw",
+      "unit_grams": {
+        "quả": 120.0,
+        "g": 1.0
+      },
+      "allergens": [],
+      "allergen_verified": true,
+      "per_100g": {
+        "energy_kcal": 16.0,
+        "protein_g": 0.8,
+        "fat_g": 0.1,
+        "carbs_g": 3.0,
+        "fiber_g": 0.7,
+        "sodium_mg": 2.0,
+        "total_sugar_g": 1.7,
+        "added_sugar_g": 0.0,
+        "free_sugar_g": 0.0
+      },
+      "source_id": "vn_fct_2017",
+      "source_ref": "VN-FCT-2017:04025",
+      "missing_fields": [],
+      "note": null
+    },
+    {
+      "id": "dau_an",
+      "name": "Dầu ăn",
+      "aliases": [
+        "dầu thực vật"
+      ],
+      "cooking_state": "condiment",
+      "unit_grams": {
+        "muỗng canh": 14.0,
+        "muỗng cà phê": 4.5,
+        "ml": 0.92,
+        "g": 1.0
+      },
+      "allergens": [],
+      "allergen_verified": true,
+      "per_100g": {
+        "energy_kcal": 884.0,
+        "protein_g": 0.0,
+        "fat_g": 100.0,
+        "carbs_g": 0.0,
+        "fiber_g": 0.0,
+        "sodium_mg": 0.0,
+        "total_sugar_g": 0.0,
+        "added_sugar_g": 0.0,
+        "free_sugar_g": 0.0
+      },
+      "source_id": "product_label",
+      "source_ref": "LABEL:dau_thuc_vat_tinh_luyen",
+      "missing_fields": [],
+      "note": null
+    },
+    {
+      "id": "gia_do",
+      "name": "Giá đỗ",
+      "aliases": [
+        "giá đậu"
+      ],
+      "cooking_state": "raw",
+      "unit_grams": {
+        "g": 1.0
+      },
+      "allergens": [],
+      "allergen_verified": true,
+      "per_100g": {
+        "energy_kcal": 44.0,
+        "protein_g": 5.5,
+        "fat_g": 0.1,
+        "carbs_g": 5.3,
+        "fiber_g": 2.0,
+        "sodium_mg": 6.0,
+        "total_sugar_g": 4.1,
+        "added_sugar_g": 0.0,
+        "free_sugar_g": 0.0
+      },
+      "source_id": "vn_fct_2017",
+      "source_ref": "VN-FCT-2017:04031",
+      "missing_fields": [],
+      "note": null
+    },
+    {
+      "id": "gao",
+      "name": "Gạo",
+      "aliases": [
+        "gạo tẻ",
+        "cơm"
+      ],
+      "cooking_state": "raw",
+      "unit_grams": {
+        "g": 1.0
+      },
+      "allergens": [],
+      "allergen_verified": true,
+      "per_100g": {
+        "energy_kcal": 344.0,
+        "protein_g": 7.9,
+        "fat_g": 1.0,
+        "carbs_g": 76.2,
+        "fiber_g": 0.4,
+        "sodium_mg": 5.0,
+        "total_sugar_g": 0.1,
+        "added_sugar_g": 0.0,
+        "free_sugar_g": 0.0
+      },
+      "source_id": "vn_fct_2017",
+      "source_ref": "VN-FCT-2017:01016",
+      "missing_fields": [],
+      "note": null
+    },
+    {
+      "id": "gao_nep",
+      "name": "Gạo nếp",
+      "aliases": [
+        "nếp"
+      ],
+      "cooking_state": "raw",
+      "unit_grams": {
+        "g": 1.0
+      },
+      "allergens": [],
+      "allergen_verified": true,
+      "per_100g": {
+        "energy_kcal": 346.0,
+        "protein_g": 8.2,
+        "fat_g": 1.5,
+        "carbs_g": 74.9,
+        "fiber_g": 0.6,
+        "sodium_mg": 7.0,
+        "total_sugar_g": 0.1,
+        "added_sugar_g": 0.0,
+        "free_sugar_g": 0.0
+      },
+      "source_id": "vn_fct_2017",
+      "source_ref": "VN-FCT-2017:01015",
+      "missing_fields": [],
+      "note": null
+    },
+    {
+      "id": "gung",
+      "name": "Gừng",
+      "aliases": [
+        "gừng tươi"
+      ],
+      "cooking_state": "raw",
+      "unit_grams": {
+        "g": 1.0
+      },
+      "allergens": [],
+      "allergen_verified": true,
+      "per_100g": {
+        "energy_kcal": 25.0,
+        "protein_g": 0.4,
+        "fat_g": 0.6,
+        "carbs_g": 4.5,
+        "fiber_g": 2.0,
+        "sodium_mg": 13.0,
+        "total_sugar_g": 1.7,
+        "added_sugar_g": 0.0,
+        "free_sugar_g": 0.0
+      },
+      "source_id": "vn_fct_2017",
+      "source_ref": "VN-FCT-2017:04032",
+      "missing_fields": [],
+      "note": null
+    },
+    {
+      "id": "hanh_la",
+      "name": "Hành lá",
+      "aliases": [
+        "hành hoa"
+      ],
+      "cooking_state": "raw",
+      "unit_grams": {
+        "nhánh": 10.0,
+        "g": 1.0
+      },
+      "allergens": [],
+      "allergen_verified": true,
+      "per_100g": {
+        "energy_kcal": 22.0,
+        "protein_g": 1.3,
+        "fat_g": 0.0,
+        "carbs_g": 4.3,
+        "fiber_g": 1.8,
+        "sodium_mg": 16.0,
+        "total_sugar_g": 2.3,
+        "added_sugar_g": 0.0,
+        "free_sugar_g": 0.0
+      },
+      "source_id": "vn_fct_2017",
+      "source_ref": "VN-FCT-2017:04034",
+      "missing_fields": [],
+      "note": null
+    },
+    {
+      "id": "hanh_tay",
+      "name": "Hành tây",
+      "aliases": [],
+      "cooking_state": "raw",
+      "unit_grams": {
+        "củ": 120.0,
+        "g": 1.0
+      },
+      "allergens": [],
+      "allergen_verified": true,
+      "per_100g": {
+        "energy_kcal": 41.0,
+        "protein_g": 1.8,
+        "fat_g": 0.1,
+        "carbs_g": 8.3,
+        "fiber_g": 1.7,
+        "sodium_mg": 4.0,
+        "total_sugar_g": 4.2,
+        "added_sugar_g": 0.0,
+        "free_sugar_g": 0.0
+      },
+      "source_id": "vn_fct_2017",
+      "source_ref": "VN-FCT-2017:04035",
+      "missing_fields": [],
+      "note": null
+    },
+    {
+      "id": "hanh_tim",
+      "name": "Hành tím",
+      "aliases": [
+        "hành củ"
+      ],
+      "cooking_state": "raw",
+      "unit_grams": {
+        "củ": 15.0,
+        "g": 1.0
+      },
+      "allergens": [],
+      "allergen_verified": true,
+      "per_100g": {
+        "energy_kcal": 72.0,
+        "protein_g": 2.5,
+        "fat_g": 0.1,
+        "carbs_g": 16.8,
+        "fiber_g": 3.2,
+        "sodium_mg": 12.0,
+        "total_sugar_g": 7.9,
+        "added_sugar_g": 0.0,
+        "free_sugar_g": 0.0
+      },
+      "source_id": "usda_fdc",
+      "source_ref": "USDA-FDC:170499",
+      "missing_fields": [],
+      "note": null
+    },
+    {
+      "id": "khoai_tay",
+      "name": "Khoai tây",
+      "aliases": [],
+      "cooking_state": "raw",
+      "unit_grams": {
+        "g": 1.0
+      },
+      "allergens": [],
+      "allergen_verified": true,
+      "per_100g": {
+        "energy_kcal": 92.0,
+        "protein_g": 2.0,
+        "fat_g": 0.0,
+        "carbs_g": 21.0,
+        "fiber_g": 1.8,
+        "sodium_mg": 6.0,
+        "total_sugar_g": 0.8,
+        "added_sugar_g": 0.0,
+        "free_sugar_g": 0.0
+      },
+      "source_id": "vn_fct_2017",
+      "source_ref": "VN-FCT-2017:02006",
+      "missing_fields": [],
+      "note": null
+    },
+    {
+      "id": "kho_qua",
+      "name": "Khổ qua",
+      "aliases": [
+        "mướp đắng"
+      ],
+      "cooking_state": "raw",
+      "unit_grams": {
+        "g": 1.0
+      },
+      "allergens": [],
+      "allergen_verified": true,
+      "per_100g": {
+        "energy_kcal": 16.0,
+        "protein_g": 0.9,
+        "fat_g": 0.1,
+        "carbs_g": 3.0,
+        "fiber_g": 2.6,
+        "sodium_mg": 5.0,
+        "total_sugar_g": 1.9,
+        "added_sugar_g": 0.0,
+        "free_sugar_g": 0.0
+      },
+      "source_id": "vn_fct_2017",
+      "source_ref": "VN-FCT-2017:04044",
+      "missing_fields": [],
+      "note": null
+    },
+    {
+      "id": "me_chua",
+      "name": "Me chua",
+      "aliases": [
+        "me vắt"
+      ],
+      "cooking_state": "raw",
+      "unit_grams": {
+        "g": 1.0
+      },
+      "allergens": [],
+      "allergen_verified": true,
+      "per_100g": {
+        "energy_kcal": 239.0,
+        "protein_g": 2.8,
+        "fat_g": 0.6,
+        "carbs_g": 62.5,
+        "fiber_g": 5.1,
+        "sodium_mg": 28.0,
+        "total_sugar_g": 38.8,
+        "added_sugar_g": 0.0,
+        "free_sugar_g": 0.0
+      },
+      "source_id": "usda_fdc",
+      "source_ref": "USDA-FDC:169135",
+      "missing_fields": [],
+      "note": null
+    },
+    {
+      "id": "muoi",
+      "name": "Muối",
+      "aliases": [
+        "muối ăn",
+        "muối tinh"
+      ],
+      "cooking_state": "condiment",
+      "unit_grams": {
+        "muỗng cà phê": 5.0,
+        "muỗng canh": 15.0,
+        "g": 1.0
+      },
+      "allergens": [],
+      "allergen_verified": true,
+      "per_100g": {
+        "energy_kcal": 0.0,
+        "protein_g": 0.0,
+        "fat_g": 0.0,
+        "carbs_g": 0.0,
+        "fiber_g": 0.0,
+        "sodium_mg": 38758.0,
+        "total_sugar_g": 0.0,
+        "added_sugar_g": 0.0,
+        "free_sugar_g": 0.0
+      },
+      "source_id": "vn_fct_2017",
+      "source_ref": "VN-FCT-2017:13008",
+      "missing_fields": [],
+      "note": null
+    },
+    {
+      "id": "mi_trung",
+      "name": "Mì trứng",
+      "aliases": [
+        "mì sợi trứng"
+      ],
+      "cooking_state": "dry",
+      "unit_grams": {
+        "vắt": 50.0,
+        "g": 1.0
+      },
+      "allergens": [
+        "wheat",
+        "egg"
+      ],
+      "allergen_verified": true,
+      "per_100g": {
+        "energy_kcal": 356.0,
+        "protein_g": 11.5,
+        "fat_g": 1.8,
+        "carbs_g": 73.5,
+        "fiber_g": 2.5,
+        "sodium_mg": 180.0,
+        "total_sugar_g": null,
+        "added_sugar_g": null,
+        "free_sugar_g": null
+      },
+      "source_id": "product_label",
+      "source_ref": "LABEL:mi_trung_kho_vn",
+      "missing_fields": [
+        "total_sugar_g",
+        "added_sugar_g",
+        "free_sugar_g"
+      ],
+      "note": "Hàm lượng đường thay đổi theo nhãn hàng mì trứng"
+    },
+    {
+      "id": "muop",
+      "name": "Mướp",
+      "aliases": [
+        "mướp hương"
+      ],
+      "cooking_state": "raw",
+      "unit_grams": {
+        "g": 1.0
+      },
+      "allergens": [],
+      "allergen_verified": true,
+      "per_100g": {
+        "energy_kcal": 17.0,
+        "protein_g": 0.9,
+        "fat_g": 0.1,
+        "carbs_g": 3.0,
+        "fiber_g": 0.5,
+        "sodium_mg": 3.0,
+        "total_sugar_g": 1.8,
+        "added_sugar_g": 0.0,
+        "free_sugar_g": 0.0
+      },
+      "source_id": "vn_fct_2017",
+      "source_ref": "VN-FCT-2017:04043",
+      "missing_fields": [],
+      "note": null
+    },
+    {
+      "id": "nuoc_dua",
+      "name": "Nước dừa",
+      "aliases": [
+        "nước dừa tươi"
+      ],
+      "cooking_state": "liquid",
+      "unit_grams": {
+        "ml": 1.0,
+        "g": 1.0
+      },
+      "allergens": [],
+      "allergen_verified": true,
+      "per_100g": {
+        "energy_kcal": 21.0,
+        "protein_g": 0.4,
+        "fat_g": 0.2,
+        "carbs_g": 4.8,
+        "fiber_g": 0.0,
+        "sodium_mg": 105.0,
+        "total_sugar_g": 2.6,
+        "added_sugar_g": 0.0,
+        "free_sugar_g": 0.0
+      },
+      "source_id": "vn_fct_2017",
+      "source_ref": "VN-FCT-2017:14003",
+      "missing_fields": [],
+      "note": null
+    },
+    {
+      "id": "nuoc_mam",
+      "name": "Nước mắm",
+      "aliases": [
+        "nước mắm cá cơm"
+      ],
+      "cooking_state": "condiment",
+      "unit_grams": {
+        "muỗng canh": 18.0,
+        "muỗng cà phê": 6.0,
+        "ml": 1.2,
+        "g": 1.0
+      },
+      "allergens": [
+        "fish"
+      ],
+      "allergen_verified": true,
+      "per_100g": {
+        "energy_kcal": 35.0,
+        "protein_g": 5.1,
+        "fat_g": 0.0,
+        "carbs_g": 3.6,
+        "fiber_g": 0.0,
+        "sodium_mg": 7850.0,
+        "total_sugar_g": null,
+        "added_sugar_g": null,
+        "free_sugar_g": null
+      },
+      "source_id": "product_label",
+      "source_ref": "LABEL:nuoc_mam_vn",
+      "missing_fields": [
+        "total_sugar_g",
+        "added_sugar_g",
+        "free_sugar_g"
+      ],
+      "note": "Lượng đường phụ thuộc thương hiệu nước mắm (truyền thống thường ~0g, nước mắm pha có thể thêm đường)"
+    },
+    {
+      "id": "nuoc_tuong",
+      "name": "Nước tương",
+      "aliases": [
+        "xì dầu"
+      ],
+      "cooking_state": "condiment",
+      "unit_grams": {
+        "muỗng canh": 16.0,
+        "muỗng cà phê": 5.3,
+        "ml": 1.08,
+        "g": 1.0
+      },
+      "allergens": [
+        "soy"
+      ],
+      "allergen_verified": true,
+      "per_100g": {
+        "energy_kcal": 53.0,
+        "protein_g": 8.1,
+        "fat_g": 0.6,
+        "carbs_g": 4.9,
+        "fiber_g": 0.8,
+        "sodium_mg": 5493.0,
+        "total_sugar_g": null,
+        "added_sugar_g": null,
+        "free_sugar_g": null
+      },
+      "source_id": "product_label",
+      "source_ref": "LABEL:nuoc_tuong_vn",
+      "missing_fields": [
+        "total_sugar_g",
+        "added_sugar_g",
+        "free_sugar_g"
+      ],
+      "note": "Lượng đường phụ thuộc thương hiệu nước tương"
+    },
+    {
+      "id": "nam_rom",
+      "name": "Nấm rơm",
+      "aliases": [],
+      "cooking_state": "raw",
+      "unit_grams": {
+        "g": 1.0
+      },
+      "allergens": [],
+      "allergen_verified": true,
+      "per_100g": {
+        "energy_kcal": 31.0,
+        "protein_g": 3.6,
+        "fat_g": 0.3,
+        "carbs_g": 3.4,
+        "fiber_g": 2.5,
+        "sodium_mg": 10.0,
+        "total_sugar_g": 1.5,
+        "added_sugar_g": 0.0,
+        "free_sugar_g": 0.0
+      },
+      "source_id": "vn_fct_2017",
+      "source_ref": "VN-FCT-2017:04048",
+      "missing_fields": [],
+      "note": null
+    },
+    {
+      "id": "rau_den",
+      "name": "Rau dền",
+      "aliases": [
+        "rau dền đỏ",
+        "rau dền cơm"
+      ],
+      "cooking_state": "raw",
+      "unit_grams": {
+        "g": 1.0
+      },
+      "allergens": [],
+      "allergen_verified": true,
+      "per_100g": {
+        "energy_kcal": 23.0,
+        "protein_g": 2.5,
+        "fat_g": 0.3,
+        "carbs_g": 4.0,
+        "fiber_g": 2.1,
+        "sodium_mg": 20.0,
+        "total_sugar_g": 0.4,
+        "added_sugar_g": 0.0,
+        "free_sugar_g": 0.0
+      },
+      "source_id": "vn_fct_2017",
+      "source_ref": "VN-FCT-2017:04056",
+      "missing_fields": [],
+      "note": null
+    },
+    {
+      "id": "rau_lang",
+      "name": "Rau lang",
+      "aliases": [
+        "rau khoai lang"
+      ],
+      "cooking_state": "raw",
+      "unit_grams": {
+        "g": 1.0
+      },
+      "allergens": [],
+      "allergen_verified": true,
+      "per_100g": {
+        "energy_kcal": 22.0,
+        "protein_g": 2.6,
+        "fat_g": 0.3,
+        "carbs_g": 2.8,
+        "fiber_g": 2.0,
+        "sodium_mg": 6.0,
+        "total_sugar_g": 0.5,
+        "added_sugar_g": 0.0,
+        "free_sugar_g": 0.0
+      },
+      "source_id": "vn_fct_2017",
+      "source_ref": "VN-FCT-2017:04058",
+      "missing_fields": [],
+      "note": null
+    },
+    {
+      "id": "rau_muong",
+      "name": "Rau muống",
+      "aliases": [],
+      "cooking_state": "raw",
+      "unit_grams": {
+        "g": 1.0
+      },
+      "allergens": [],
+      "allergen_verified": true,
+      "per_100g": {
+        "energy_kcal": 25.0,
+        "protein_g": 3.2,
+        "fat_g": 0.2,
+        "carbs_g": 2.5,
+        "fiber_g": 2.1,
+        "sodium_mg": 113.0,
+        "total_sugar_g": 0.4,
+        "added_sugar_g": 0.0,
+        "free_sugar_g": 0.0
+      },
+      "source_id": "vn_fct_2017",
+      "source_ref": "VN-FCT-2017:04060",
+      "missing_fields": [],
+      "note": null
+    },
+    {
+      "id": "rau_mong_toi",
+      "name": "Rau mồng tơi",
+      "aliases": [
+        "mồng tơi",
+        "mùng tơi"
+      ],
+      "cooking_state": "raw",
+      "unit_grams": {
+        "g": 1.0
+      },
+      "allergens": [],
+      "allergen_verified": true,
+      "per_100g": {
+        "energy_kcal": 14.0,
+        "protein_g": 2.0,
+        "fat_g": 0.2,
+        "carbs_g": 1.4,
+        "fiber_g": 2.5,
+        "sodium_mg": 24.0,
+        "total_sugar_g": 0.3,
+        "added_sugar_g": 0.0,
+        "free_sugar_g": 0.0
+      },
+      "source_id": "vn_fct_2017",
+      "source_ref": "VN-FCT-2017:04059",
+      "missing_fields": [],
+      "note": null
+    },
+    {
+      "id": "rau_ngot",
+      "name": "Rau ngót",
+      "aliases": [],
+      "cooking_state": "raw",
+      "unit_grams": {
+        "g": 1.0
+      },
+      "allergens": [],
+      "allergen_verified": true,
+      "per_100g": {
+        "energy_kcal": 35.0,
+        "protein_g": 5.3,
+        "fat_g": 0.0,
+        "carbs_g": 3.4,
+        "fiber_g": 2.5,
+        "sodium_mg": 25.0,
+        "total_sugar_g": 0.4,
+        "added_sugar_g": 0.0,
+        "free_sugar_g": 0.0
+      },
+      "source_id": "vn_fct_2017",
+      "source_ref": "VN-FCT-2017:04061",
+      "missing_fields": [],
+      "note": null
+    },
+    {
+      "id": "su_hao",
+      "name": "Su hào",
+      "aliases": [],
+      "cooking_state": "raw",
+      "unit_grams": {
+        "g": 1.0
+      },
+      "allergens": [],
+      "allergen_verified": true,
+      "per_100g": {
+        "energy_kcal": 36.0,
+        "protein_g": 2.8,
+        "fat_g": 0.1,
+        "carbs_g": 6.2,
+        "fiber_g": 3.6,
+        "sodium_mg": 20.0,
+        "total_sugar_g": 2.6,
+        "added_sugar_g": 0.0,
+        "free_sugar_g": 0.0
+      },
+      "source_id": "vn_fct_2017",
+      "source_ref": "VN-FCT-2017:04069",
+      "missing_fields": [],
+      "note": null
+    },
+    {
+      "id": "su_su",
+      "name": "Su su",
+      "aliases": [],
+      "cooking_state": "raw",
+      "unit_grams": {
+        "g": 1.0
+      },
+      "allergens": [],
+      "allergen_verified": true,
+      "per_100g": {
+        "energy_kcal": 19.0,
+        "protein_g": 0.8,
+        "fat_g": 0.1,
+        "carbs_g": 3.7,
+        "fiber_g": 1.7,
+        "sodium_mg": 2.0,
+        "total_sugar_g": 1.8,
+        "added_sugar_g": 0.0,
+        "free_sugar_g": 0.0
+      },
+      "source_id": "vn_fct_2017",
+      "source_ref": "VN-FCT-2017:04070",
+      "missing_fields": [],
+      "note": null
+    },
+    {
+      "id": "suon_non",
+      "name": "Sườn non",
+      "aliases": [
+        "sườn heo"
+      ],
+      "cooking_state": "raw",
+      "unit_grams": {
+        "g": 1.0
+      },
+      "allergens": [],
+      "allergen_verified": true,
+      "per_100g": {
+        "energy_kcal": 187.0,
+        "protein_g": 17.9,
+        "fat_g": 12.8,
+        "carbs_g": 0.0,
+        "fiber_g": 0.0,
+        "sodium_mg": 65.0,
+        "total_sugar_g": 0.0,
+        "added_sugar_g": 0.0,
+        "free_sugar_g": 0.0
+      },
+      "source_id": "vn_fct_2017",
+      "source_ref": "VN-FCT-2017:07024",
+      "missing_fields": [],
+      "note": null
+    },
+    {
+      "id": "thom",
+      "name": "Thơm",
+      "aliases": [
+        "dứa",
+        "khóm"
+      ],
+      "cooking_state": "raw",
+      "unit_grams": {
+        "g": 1.0
+      },
+      "allergens": [],
+      "allergen_verified": true,
+      "per_100g": {
+        "energy_kcal": 29.0,
+        "protein_g": 0.8,
+        "fat_g": 0.1,
+        "carbs_g": 6.5,
+        "fiber_g": 1.4,
+        "sodium_mg": 1.0,
+        "total_sugar_g": 9.8,
+        "added_sugar_g": 0.0,
+        "free_sugar_g": 0.0
+      },
+      "source_id": "vn_fct_2017",
+      "source_ref": "VN-FCT-2017:05018",
+      "missing_fields": [],
+      "note": null
+    },
+    {
+      "id": "thit_ba_chi",
+      "name": "Thịt ba chỉ",
+      "aliases": [
+        "ba rọi",
+        "thịt heo"
+      ],
+      "cooking_state": "raw",
+      "unit_grams": {
+        "g": 1.0
+      },
+      "allergens": [],
+      "allergen_verified": true,
+      "per_100g": {
+        "energy_kcal": 260.0,
+        "protein_g": 16.5,
+        "fat_g": 21.5,
+        "carbs_g": 0.0,
+        "fiber_g": 0.0,
+        "sodium_mg": 55.0,
+        "total_sugar_g": 0.0,
+        "added_sugar_g": 0.0,
+        "free_sugar_g": 0.0
+      },
+      "source_id": "vn_fct_2017",
+      "source_ref": "VN-FCT-2017:07022",
+      "missing_fields": [],
+      "note": null
+    },
+    {
+      "id": "thit_bo",
+      "name": "Thịt bò",
+      "aliases": [
+        "thịt bò nạc"
+      ],
+      "cooking_state": "raw",
+      "unit_grams": {
+        "g": 1.0
+      },
+      "allergens": [],
+      "allergen_verified": true,
+      "per_100g": {
+        "energy_kcal": 118.0,
+        "protein_g": 21.0,
+        "fat_g": 3.8,
+        "carbs_g": 0.0,
+        "fiber_g": 0.0,
+        "sodium_mg": 60.0,
+        "total_sugar_g": 0.0,
+        "added_sugar_g": 0.0,
+        "free_sugar_g": 0.0
+      },
+      "source_id": "vn_fct_2017",
+      "source_ref": "VN-FCT-2017:07002",
+      "missing_fields": [],
+      "note": null
+    },
+    {
+      "id": "thit_ga",
+      "name": "Thịt gà",
+      "aliases": [
+        "gà ta"
+      ],
+      "cooking_state": "raw",
+      "unit_grams": {
+        "g": 1.0
+      },
+      "allergens": [],
+      "allergen_verified": true,
+      "per_100g": {
+        "energy_kcal": 199.0,
+        "protein_g": 20.3,
+        "fat_g": 13.1,
+        "carbs_g": 0.0,
+        "fiber_g": 0.0,
+        "sodium_mg": 70.0,
+        "total_sugar_g": 0.0,
+        "added_sugar_g": 0.0,
+        "free_sugar_g": 0.0
+      },
+      "source_id": "vn_fct_2017",
+      "source_ref": "VN-FCT-2017:07011",
+      "missing_fields": [],
+      "note": null
+    },
+    {
+      "id": "thit_heo_bam",
+      "name": "Thịt heo bằm",
+      "aliases": [
+        "thịt bằm",
+        "thịt lợn xay"
+      ],
+      "cooking_state": "raw",
+      "unit_grams": {
+        "g": 1.0
+      },
+      "allergens": [],
+      "allergen_verified": true,
+      "per_100g": {
+        "energy_kcal": 215.0,
+        "protein_g": 17.5,
+        "fat_g": 16.0,
+        "carbs_g": 0.0,
+        "fiber_g": 0.0,
+        "sodium_mg": 58.0,
+        "total_sugar_g": 0.0,
+        "added_sugar_g": 0.0,
+        "free_sugar_g": 0.0
+      },
+      "source_id": "vn_fct_2017",
+      "source_ref": "VN-FCT-2017:07021",
+      "missing_fields": [],
+      "note": null
+    },
+    {
+      "id": "thit_nac",
+      "name": "Thịt nạc",
+      "aliases": [
+        "thịt heo nạc",
+        "nạc vai"
+      ],
+      "cooking_state": "raw",
+      "unit_grams": {
+        "g": 1.0
+      },
+      "allergens": [],
+      "allergen_verified": true,
+      "per_100g": {
+        "energy_kcal": 139.0,
+        "protein_g": 19.0,
+        "fat_g": 7.0,
+        "carbs_g": 0.0,
+        "fiber_g": 0.0,
+        "sodium_mg": 54.0,
+        "total_sugar_g": 0.0,
+        "added_sugar_g": 0.0,
+        "free_sugar_g": 0.0
+      },
+      "source_id": "vn_fct_2017",
+      "source_ref": "VN-FCT-2017:07020",
+      "missing_fields": [],
+      "note": null
+    },
+    {
+      "id": "tieu",
+      "name": "Tiêu",
+      "aliases": [
+        "tiêu đen",
+        "tiêu xay"
+      ],
+      "cooking_state": "condiment",
+      "unit_grams": {
+        "muỗng cà phê": 2.3,
+        "g": 1.0
+      },
+      "allergens": [],
+      "allergen_verified": true,
+      "per_100g": {
+        "energy_kcal": 251.0,
+        "protein_g": 10.4,
+        "fat_g": 3.3,
+        "carbs_g": 64.0,
+        "fiber_g": 25.3,
+        "sodium_mg": 20.0,
+        "total_sugar_g": 0.6,
+        "added_sugar_g": 0.0,
+        "free_sugar_g": 0.0
+      },
+      "source_id": "usda_fdc",
+      "source_ref": "USDA-FDC:170931",
+      "missing_fields": [],
+      "note": null
+    },
+    {
+      "id": "trung_ga",
+      "name": "Trứng gà",
+      "aliases": [
+        "trứng"
+      ],
+      "cooking_state": "raw",
+      "unit_grams": {
+        "quả": 50.0,
+        "g": 1.0
+      },
+      "allergens": [
+        "egg"
+      ],
+      "allergen_verified": true,
+      "per_100g": {
+        "energy_kcal": 166.0,
+        "protein_g": 14.8,
+        "fat_g": 11.6,
+        "carbs_g": 0.5,
+        "fiber_g": 0.0,
+        "sodium_mg": 140.0,
+        "total_sugar_g": 0.4,
+        "added_sugar_g": 0.0,
+        "free_sugar_g": 0.0
+      },
+      "source_id": "vn_fct_2017",
+      "source_ref": "VN-FCT-2017:09001",
+      "missing_fields": [],
+      "note": null
+    },
+    {
+      "id": "tom",
+      "name": "Tôm",
+      "aliases": [
+        "tôm tươi"
+      ],
+      "cooking_state": "raw",
+      "unit_grams": {
+        "g": 1.0
+      },
+      "allergens": [
+        "shrimp",
+        "shellfish"
+      ],
+      "allergen_verified": true,
+      "per_100g": {
+        "energy_kcal": 82.0,
+        "protein_g": 17.9,
+        "fat_g": 0.9,
+        "carbs_g": 0.9,
+        "fiber_g": 0.0,
+        "sodium_mg": 119.0,
+        "total_sugar_g": 0.0,
+        "added_sugar_g": 0.0,
+        "free_sugar_g": 0.0
+      },
+      "source_id": "vn_fct_2017",
+      "source_ref": "VN-FCT-2017:08051",
+      "missing_fields": [],
+      "note": null
+    },
+    {
+      "id": "toi",
+      "name": "Tỏi",
+      "aliases": [
+        "tỏi tươi"
+      ],
+      "cooking_state": "raw",
+      "unit_grams": {
+        "tép": 4.0,
+        "g": 1.0
+      },
+      "allergens": [],
+      "allergen_verified": true,
+      "per_100g": {
+        "energy_kcal": 121.0,
+        "protein_g": 6.0,
+        "fat_g": 0.1,
+        "carbs_g": 24.0,
+        "fiber_g": 2.1,
+        "sodium_mg": 17.0,
+        "total_sugar_g": 1.0,
+        "added_sugar_g": 0.0,
+        "free_sugar_g": 0.0
+      },
+      "source_id": "vn_fct_2017",
+      "source_ref": "VN-FCT-2017:04075",
+      "missing_fields": [],
+      "note": null
+    },
+    {
+      "id": "duong",
+      "name": "Đường",
+      "aliases": [
+        "đường cát",
+        "đường trắng"
+      ],
+      "cooking_state": "condiment",
+      "unit_grams": {
+        "muỗng canh": 12.0,
+        "muỗng cà phê": 4.0,
+        "g": 1.0
+      },
+      "allergens": [],
+      "allergen_verified": true,
+      "per_100g": {
+        "energy_kcal": 397.0,
+        "protein_g": 0.0,
+        "fat_g": 0.0,
+        "carbs_g": 99.3,
+        "fiber_g": 0.0,
+        "sodium_mg": 1.0,
+        "total_sugar_g": 99.8,
+        "added_sugar_g": 99.8,
+        "free_sugar_g": 99.8
+      },
+      "source_id": "vn_fct_2017",
+      "source_ref": "VN-FCT-2017:12002",
+      "missing_fields": [],
+      "note": null
+    },
+    {
+      "id": "dau_bap",
+      "name": "Đậu bắp",
+      "aliases": [],
+      "cooking_state": "raw",
+      "unit_grams": {
+        "g": 1.0
+      },
+      "allergens": [],
+      "allergen_verified": true,
+      "per_100g": {
+        "energy_kcal": 33.0,
+        "protein_g": 1.9,
+        "fat_g": 0.2,
+        "carbs_g": 7.5,
+        "fiber_g": 3.2,
+        "sodium_mg": 7.0,
+        "total_sugar_g": 1.5,
+        "added_sugar_g": 0.0,
+        "free_sugar_g": 0.0
+      },
+      "source_id": "usda_fdc",
+      "source_ref": "USDA-FDC:169260",
+      "missing_fields": [],
+      "note": null
+    },
+    {
+      "id": "dau_hu",
+      "name": "Đậu hũ",
+      "aliases": [
+        "đậu phụ",
+        "tàu hũ"
+      ],
+      "cooking_state": "fresh",
+      "unit_grams": {
+        "miếng": 100.0,
+        "g": 1.0
+      },
+      "allergens": [
+        "soy"
+      ],
+      "allergen_verified": true,
+      "per_100g": {
+        "energy_kcal": 95.0,
+        "protein_g": 10.9,
+        "fat_g": 5.4,
+        "carbs_g": 0.7,
+        "fiber_g": 0.4,
+        "sodium_mg": 7.0,
+        "total_sugar_g": 0.6,
+        "added_sugar_g": 0.0,
+        "free_sugar_g": 0.0
+      },
+      "source_id": "vn_fct_2017",
+      "source_ref": "VN-FCT-2017:03009",
+      "missing_fields": [],
+      "note": null
+    },
+    {
+      "id": "dau_que",
+      "name": "Đậu que",
+      "aliases": [
+        "đậu cô ve"
+      ],
+      "cooking_state": "raw",
+      "unit_grams": {
+        "g": 1.0
+      },
+      "allergens": [],
+      "allergen_verified": true,
+      "per_100g": {
+        "energy_kcal": 73.0,
+        "protein_g": 5.0,
+        "fat_g": 0.1,
+        "carbs_g": 13.3,
+        "fiber_g": 2.7,
+        "sodium_mg": 6.0,
+        "total_sugar_g": 3.3,
+        "added_sugar_g": 0.0,
+        "free_sugar_g": 0.0
+      },
+      "source_id": "vn_fct_2017",
+      "source_ref": "VN-FCT-2017:04023",
+      "missing_fields": [],
+      "note": null
+    },
+    {
+      "id": "dau_xanh",
+      "name": "Đậu xanh",
+      "aliases": [
+        "đậu xanh cà vỏ"
+      ],
+      "cooking_state": "dry",
+      "unit_grams": {
+        "g": 1.0
+      },
+      "allergens": [],
+      "allergen_verified": true,
+      "per_100g": {
+        "energy_kcal": 328.0,
+        "protein_g": 23.4,
+        "fat_g": 2.4,
+        "carbs_g": 53.1,
+        "fiber_g": 4.7,
+        "sodium_mg": 6.0,
+        "total_sugar_g": 2.0,
+        "added_sugar_g": 0.0,
+        "free_sugar_g": 0.0
+      },
+      "source_id": "vn_fct_2017",
+      "source_ref": "VN-FCT-2017:03005",
+      "missing_fields": [],
+      "note": null
+    }
+  ]
+}

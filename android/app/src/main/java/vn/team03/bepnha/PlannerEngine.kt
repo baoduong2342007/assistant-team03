@@ -14,6 +14,7 @@ class PlannerEngine(
     val recipes: Map<String, Recipe>,
     val combinations: List<List<String>>,
     val breakfasts: List<String> = emptyList(),
+    val nutrition: NutritionRepository = NutritionRepository.bundled(),
 ) {
     companion object {
         val zone: ZoneId = ZoneId.of("Asia/Ho_Chi_Minh")
@@ -69,7 +70,20 @@ class PlannerEngine(
     }
 
     private val pantry = setOf(PANTRY)
-    private val knownNames: Set<String> = recipes.values.flatMap { recipe -> recipe.ingredients.map { words(it.name) } + words(recipe.name) }.toSet()
+    val evaluator: DietEvaluator = DietEvaluator(nutrition, recipes.values)
+    private val combinationsSet: Set<List<String>> = combinations.toSet()
+    private val recipeNameWords: Map<String, String> = recipes.mapValues { (_, r) -> words(r.name) }
+    private val recipeIngredientWords: Map<String, List<String>> = recipes.mapValues { (_, r) -> r.ingredients.map { words(it.name) } }
+    private val recipeSearchBlob: Map<String, String> = recipes.mapValues { (id, _) ->
+        recipeNameWords.getValue(id) + " " + recipeIngredientWords.getValue(id).joinToString(" ")
+    }
+    private val knownNames: Set<String> = (recipeNameWords.values + recipeIngredientWords.values.flatten()).toSet()
+
+    fun matchesSearch(recipeId: String, queryWords: List<String>): Boolean {
+        if (queryWords.isEmpty()) return true
+        val blob = recipeSearchBlob[recipeId] ?: return false
+        return queryWords.all { it in blob }
+    }
 
     val meals: List<Meal> = if (breakfasts.isEmpty()) listOf(Meal.LUNCH, Meal.DINNER) else Meal.entries
 
@@ -254,8 +268,10 @@ class PlannerEngine(
         return found.ifEmpty { listOf(parts.joinToString(" ")).filter { it.isNotBlank() } }.distinct()
     }
 
-    private fun uses(recipe: Recipe, tokens: List<String>) = tokens.any { token ->
-        hasWord(words(recipe.name), token) || recipe.ingredients.any { hasWord(words(it.name), token) }
+    private fun uses(recipe: Recipe, tokens: List<String>): Boolean {
+        val nameW = recipeNameWords[recipe.id] ?: words(recipe.name)
+        val ingW = recipeIngredientWords[recipe.id] ?: recipe.ingredients.map { words(it.name) }
+        return tokens.any { token -> hasWord(nameW, token) || ingW.any { hasWord(it, token) } }
     }
 
     /** Fridge items (as the user wrote them) that this dish uses. */
@@ -263,48 +279,177 @@ class PlannerEngine(
 
     /**
      * Builds up to [limit] complete meals that use as many fridge items as possible. A rice tray is
-     * always mặn + canh + rau; the best trays put the fridge item in the main dish, need the fewest
-     * extra purchases and prefer pairings already used in the weekly menu.
+     * always mặn + canh + rau; the best trays put the fridge item in the main dish, respect diet
+     * preferences, need the fewest extra purchases and prefer pairings already used in the weekly menu.
      */
-    fun suggestTrays(items: Collection<String>, meal: Meal, limit: Int = 3, diet: DietProfile = DietProfile(), people: Int = 4): List<TraySuggestion> {
-        val wanted = items.map { it.trim() }.filter { it.length >= 2 }.distinctBy(::words)
-        if (wanted.isEmpty()) return emptyList()
-        val wantedTokens = wanted.flatMap(::tokens)
-        val byKind = recipes.values.filter(diet::allows).groupBy { it.kind }
-        val coverage = byKind.values.flatten().associate { it.id to covered(it, wanted) }
-        val candidates: List<List<Recipe>> = if (!meal.tray) byKind[RecipeKind.BREAKFAST].orEmpty().map { listOf(it) }
-        else byKind[RecipeKind.MAIN].orEmpty().flatMap { main -> byKind[RecipeKind.SOUP].orEmpty().flatMap { soup ->
-            byKind[RecipeKind.VEG].orEmpty().map { veg -> listOf(main, soup, veg) } } }
+    fun suggestTrays(
+        items: Collection<String>,
+        meal: Meal,
+        limit: Int = 3,
+        diet: DietProfile = DietProfile(),
+        people: Int = 4,
+        mealKey: String? = null,
+    ): List<TraySuggestion> = suggestTraysDetailed(items, meal, limit, diet, people, mealKey).trays
 
-        val missingByRecipe = byKind.values.flatten().associate { recipe ->
-            recipe.id to recipe.ingredients
-                .filter { it.group !in pantry && wantedTokens.none { token -> hasWord(words(it.name), token) } }
-                .map { it.name }
+    fun suggestTraysDetailed(
+        items: Collection<String>,
+        meal: Meal,
+        limit: Int = 3,
+        diet: DietProfile = DietProfile(),
+        people: Int = 4,
+        mealKey: String? = null,
+    ): FridgeSuggestionResult {
+        val wanted = items.map { it.trim() }.filter { it.length >= 2 }.distinctBy(::words).take(16)
+        if (wanted.isEmpty()) return FridgeSuggestionResult(emptyList())
+        val wantedTokenSets = wanted.map(::tokens)
+        val allTokens = wantedTokenSets.flatten().distinct()
+
+        // Evaluate diet once per recipe (66 recipes total -> sub-millisecond).
+        val assessments = recipes.values.associate { it.id to evaluator.assessRecipe(it, diet, mealKey) }
+
+        // Compute coverage bitmask once per recipe using precomputed normalized words.
+        val masks = mutableMapOf<String, Int>()
+        val hiddenReasons = linkedSetOf<String>()
+        var hiddenMatchingDishes = 0
+        val allowedByKind = HashMap<RecipeKind, MutableList<Recipe>>(4)
+
+        recipes.values.forEach { recipe ->
+            var mask = 0
+            wantedTokenSets.forEachIndexed { idx, toks ->
+                if (uses(recipe, toks)) mask = mask or (1 shl idx)
+            }
+            masks[recipe.id] = mask
+            val assessment = assessments.getValue(recipe.id)
+            if (assessment.blocked) {
+                val relevantKind = if (meal.tray) recipe.kind in RecipeKind.trayKinds else recipe.kind == RecipeKind.BREAKFAST
+                if (mask != 0 && relevantKind) {
+                    hiddenMatchingDishes++
+                    assessment.hardConflicts.forEach { hiddenReasons += it.message }
+                }
+            } else {
+                allowedByKind.getOrPut(recipe.kind) { mutableListOf() }.add(recipe)
+            }
         }
 
-        class Scored(val dishes: List<Recipe>, val cover: List<String>, val mainCover: Int, val missing: List<String>) {
+        val missingByRecipe = allowedByKind.values.flatten().associate { recipe ->
+            val ingWords = recipeIngredientWords[recipe.id] ?: recipe.ingredients.map { words(it.name) }
+            recipe.id to recipe.ingredients.indices
+                .filter { idx ->
+                    val ing = recipe.ingredients[idx]
+                    ing.group !in pantry && allTokens.none { token -> hasWord(ingWords[idx], token) }
+                }
+                .map { recipe.ingredients[it].name }
+        }
+
+        class Scored(
+            val dishes: List<Recipe>,
+            val coverMask: Int,
+            val coverCount: Int,
+            val mainCover: Int,
+            val penalty: Int,
+            val missing: List<String>,
+            val minutes: Int,
+            val inCatalogCombo: Boolean,
+        ) {
             val ids = dishes.map { it.id }
+            val key = ids.joinToString("|")
         }
-        val scored = candidates.asSequence()
-            .filter { diet.maxMinutes == null || minutes(it) <= diet.maxMinutes }
-            .filter { diet.maxCost == null || cost(it, people) <= diet.maxCost }
-            .map { dishes ->
-                val cover = dishes.flatMap { coverage.getValue(it.id) }.toSet()
-                Scored(dishes, wanted.filter { it in cover }, coverage.getValue(dishes[0].id).size,
-                    dishes.flatMap { missingByRecipe.getValue(it.id) }.distinct())
-            }.filter { it.cover.isNotEmpty() }.sortedWith(
-            compareByDescending<Scored> { it.cover.size }
+
+        val maxMinutes = diet.maxMinutes
+        val maxCost = diet.maxCost
+        val scored = mutableListOf<Scored>()
+
+        if (!meal.tray) {
+            allowedByKind[RecipeKind.BREAKFAST].orEmpty().forEach { dish ->
+                val mask = masks.getValue(dish.id)
+                if (mask == 0) return@forEach
+                val list = listOf(dish)
+                val mins = minutes(list)
+                if (maxMinutes != null && mins > maxMinutes) {
+                    hiddenMatchingDishes++
+                    hiddenReasons += "Nấu khoảng $mins phút — vượt giới hạn $maxMinutes phút"
+                    return@forEach
+                }
+                val c = cost(list, people)
+                if (maxCost != null && c > maxCost) {
+                    hiddenMatchingDishes++
+                    hiddenReasons += "Ước tính ${money(c)} — vượt giới hạn ${money(maxCost)}"
+                    return@forEach
+                }
+                val penalty = assessments.getValue(dish.id).preferencePenalty
+                scored += Scored(list, mask, Integer.bitCount(mask), Integer.bitCount(mask), penalty, missingByRecipe.getValue(dish.id), mins, false)
+            }
+        } else {
+            val mains = allowedByKind[RecipeKind.MAIN].orEmpty()
+            val soups = allowedByKind[RecipeKind.SOUP].orEmpty()
+            val vegs = allowedByKind[RecipeKind.VEG].orEmpty()
+            val vegsWithCover = vegs.filter { masks.getValue(it.id) != 0 }
+            val costLimitRaw = maxCost?.let { (it * 4.0 / people) + 0.5 }
+            val minSoupVegCost = if (soups.isEmpty() || vegs.isEmpty()) 0L else soups.minOf { it.cost } + vegs.minOf { it.cost }
+            val minVegCost = if (vegs.isEmpty()) 0L else vegs.minOf { it.cost }
+
+            for (main in mains) {
+                if (maxMinutes != null && main.minutes + 15 > maxMinutes) continue
+                if (costLimitRaw != null && main.cost + minSoupVegCost > costLimitRaw) continue
+                val mMask = masks.getValue(main.id)
+                val mPen = assessments.getValue(main.id).preferencePenalty
+                val mCover = Integer.bitCount(mMask)
+
+                for (soup in soups) {
+                    if (maxMinutes != null && soup.minutes + 15 > maxMinutes) continue
+                    if (costLimitRaw != null && main.cost + soup.cost + minVegCost > costLimitRaw) continue
+                    val msMask = mMask or masks.getValue(soup.id)
+                    val msPen = mPen + assessments.getValue(soup.id).preferencePenalty
+                    // Prune zero-coverage branches: if neither main nor soup covers any item, only check vegs that do.
+                    val vegLoop = if (msMask == 0) vegsWithCover else vegs
+
+                    for (veg in vegLoop) {
+                        val coverMask = msMask or masks.getValue(veg.id)
+                        if (coverMask == 0) continue
+                        val mins = maxOf(main.minutes, soup.minutes + veg.minutes) + 15
+                        if (maxMinutes != null && mins > maxMinutes) continue
+                        val totalCost = ((main.cost + soup.cost + veg.cost) * people / 4.0).roundToLong()
+                        if (maxCost != null && totalCost > maxCost) continue
+                        val dishes = listOf(main, soup, veg)
+                        val missing = (missingByRecipe.getValue(main.id) + missingByRecipe.getValue(soup.id) + missingByRecipe.getValue(veg.id)).distinct()
+                        val ids = listOf(main.id, soup.id, veg.id)
+                        scored += Scored(
+                            dishes = dishes,
+                            coverMask = coverMask,
+                            coverCount = Integer.bitCount(coverMask),
+                            mainCover = mCover,
+                            penalty = msPen + assessments.getValue(veg.id).preferencePenalty,
+                            missing = missing,
+                            minutes = mins,
+                            inCatalogCombo = ids in combinationsSet,
+                        )
+                    }
+                }
+            }
+        }
+
+        scored.sortWith(
+            compareByDescending<Scored> { it.coverCount }
+                .thenBy { it.penalty }
                 .thenByDescending { it.mainCover }
                 .thenBy { it.missing.size }
-                .thenByDescending { it.ids in combinations }
-                .thenBy { minutes(it.dishes) }
-                .thenBy { it.ids.joinToString() }).toList()
+                .thenByDescending { it.inCatalogCombo }
+                .thenBy { it.minutes }
+                .thenBy { it.key },
+        )
 
         val picked = mutableListOf<Scored>()
         // Different main dishes first so the three ideas really differ, then fill with the next best.
         scored.forEach { if (picked.size < limit && picked.none { p -> p.ids[0] == it.ids[0] }) picked += it }
         scored.forEach { if (picked.size < limit && it !in picked) picked += it }
-        return picked.map { TraySuggestion(it.ids, it.cover, it.missing) }
+
+        val trays = picked.map { item ->
+            val matched = wanted.filterIndexed { idx, _ -> (item.coverMask and (1 shl idx)) != 0 }
+            val notices = item.dishes.flatMap { d -> assessments.getValue(d.id).issues }
+                .distinctBy { "${it.severity}:${it.message}" }
+            TraySuggestion(item.ids, matched, item.missing, notices)
+        }
+        return FridgeSuggestionResult(trays, hiddenMatchingDishes, hiddenReasons.take(4))
     }
 
     // ---- Chat ---------------------------------------------------------------------------------

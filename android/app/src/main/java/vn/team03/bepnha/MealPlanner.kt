@@ -30,36 +30,41 @@ class MealPlanner(private val engine: PlannerEngine) {
         val maxMinutes = listOfNotNull(constraints.maxMinutes, diet.maxMinutes).minOrNull()
         val maxCost = listOfNotNull(constraints.maxCost, diet.maxCost).minOrNull()
         val byKind = RecipeKind.trayKinds.map { kind -> engine.recipes.values.filter { it.kind == kind }.sortedBy { it.id } }
-        val allowed = byKind.map { group -> group.filter { recipe -> diet.allows(recipe) && recipe.ingredients.none { it.name in constraints.avoid } } }
+        fun allowedFor(mealKey: String?): List<List<Recipe>> = byKind.map { group ->
+            group.filter { recipe -> !engine.evaluator.assessRecipe(recipe, diet, mealKey).blocked && recipe.ingredients.none { it.name in constraints.avoid } }
+        }
+        val familyAllowed = allowedFor(null)
         if (targets.any { it.second.tray }) RecipeKind.trayKinds.forEachIndexed { index, kind ->
-            if (allowed[index].isEmpty()) throw NoMealFits(buildString {
+            if (familyAllowed[index].isEmpty()) throw NoMealFits(buildString {
                 append("Không còn ${kind.label.lowercase()} nào phù hợp")
                 if (!diet.isEmpty) append(" hồ sơ ăn uống (${diet.describe()})")
                 if (constraints.avoid.isNotEmpty()) append(" khi tránh ${constraints.avoid.joinToString { it.lowercase(PlannerEngine.locale) }}")
                 append(".")
             })
         }
-        val trays = buildList {
-            for (main in allowed[0]) for (soup in allowed[1]) for (veg in allowed[2]) {
+        fun buildTrays(groups: List<List<Recipe>>): List<List<Recipe>> = buildList {
+            for (main in groups[0]) for (soup in groups[1]) for (veg in groups[2]) {
                 val menu = listOf(main, soup, veg)
                 if (maxMinutes != null && engine.minutes(menu) > maxMinutes) continue
                 if (maxCost != null && engine.cost(menu, people) > maxCost) continue
                 add(menu)
             }
         }
-        if (targets.any { it.second.tray } && trays.isEmpty()) throw NoMealFits(buildString {
+        val familyTrays = buildTrays(familyAllowed)
+        if (targets.any { it.second.tray } && familyTrays.isEmpty()) throw NoMealFits(buildString {
             append("Không có mâm nào thỏa")
             maxMinutes?.let { append(" thời gian nấu tối đa $it phút") }
             maxCost?.let { append(" ngân sách ${PlannerEngine.money(it)} mỗi bữa") }
             if (!diet.isEmpty) append(" cùng hồ sơ ăn uống (${diet.describe()})")
             append(".")
         })
-        val breakfasts = engine.breakfasts.map(engine.recipes::getValue)
-            .filter { diet.allows(it) && it.ingredients.none { ingredient -> ingredient.name in constraints.avoid } }
+        fun buildBreakfasts(mealKey: String?): List<List<Recipe>> = engine.breakfasts.map(engine.recipes::getValue)
+            .filter { !engine.evaluator.assessRecipe(it, diet, mealKey).blocked && it.ingredients.none { ingredient -> ingredient.name in constraints.avoid } }
             .map(::listOf)
             .filter { (maxMinutes == null || engine.minutes(it) <= maxMinutes) &&
                 (maxCost == null || engine.cost(it, people) <= maxCost) }
-        if (targets.any { !it.second.tray } && breakfasts.isEmpty()) {
+        val familyBreakfasts = buildBreakfasts(null)
+        if (targets.any { !it.second.tray } && familyBreakfasts.isEmpty()) {
             throw NoMealFits("Không có món sáng nào đáp ứng các điều kiện của gia đình.")
         }
         // Already-planned meals outside the targets still count for variety.
@@ -67,10 +72,22 @@ class MealPlanner(private val engine: PlannerEngine) {
             .mapNotNull { (key, ids) -> runCatching { LocalDate.parse(key.substringBefore('|')) to ids }.getOrNull() }
             .toMutableList()
         val ordered = targets.distinct().sortedWith(compareBy({ it.first }, { it.second.ordinal }))
+        val hasMealScoped = diet.customRequirements.any { it.scope == RequirementScope.MEAL_ONLY }
         return ordered.mapIndexed { position, (date, meal) ->
+            val mealKey = PlannerEngine.key(date, meal)
             fun usedNear(id: String, days: Long) = chosen.any { (day, ids) -> id in ids && kotlin.math.abs(day.toEpochDay() - date.toEpochDay()) <= days }
-            val candidates = if (meal.tray) trays else breakfasts
+            val candidates = if (meal.tray) {
+                if (hasMealScoped) buildTrays(allowedFor(mealKey)).also {
+                    if (it.isEmpty()) throw NoMealFits("Không có mâm nào thỏa yêu cầu của ${meal.title.lowercase(PlannerEngine.locale)} ngày $date.")
+                } else familyTrays
+            } else {
+                if (hasMealScoped) buildBreakfasts(mealKey).also {
+                    if (it.isEmpty()) throw NoMealFits("Không có món sáng nào thỏa yêu cầu ngày $date.")
+                } else familyBreakfasts
+            }
             val best = candidates.minWith(compareBy<List<Recipe>>(
+                // Respect soft preferences (e.g. ưu tiên ít đường) before variety ties.
+                { menu -> menu.sumOf { engine.evaluator.assessRecipe(it, diet, mealKey).preferencePenalty } },
                 // Same main within three days, or same soup/veg on the same or next day, feels repetitive.
                 { menu -> (if (usedNear(menu[0].id, 2)) 4 else 0) + menu.drop(1).count { usedNear(it.id, 1) } },
                 { menu -> -menu.flatMap { it.ingredients }.map { it.name }.distinct().count { it in constraints.prefer } },

@@ -58,9 +58,7 @@ import androidx.compose.ui.unit.dp
     val results = remember(catalog, query, category) {
         val words = PlannerEngine.words(query).split(' ').filter(String::isNotBlank)
         catalog.filter { recipe ->
-            (category == null || recipe.kind.name == category) && words.all {
-                it in PlannerEngine.words(recipe.name + " " + recipe.ingredients.joinToString { ingredient -> ingredient.name })
-            }
+            (category == null || recipe.kind.name == category) && vm.engine.matchesSearch(recipe.id, words)
         }
     }
     val keyboard = LocalSoftwareKeyboardController.current
@@ -189,14 +187,21 @@ private val SearchFilter = Color(0xFF689F38)
         LazyRow(state = scroll, contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             items(vm.days, key = { it.toString() }) { day ->
                 val active = vm.state.date == day
+                val conflicts = vm.dayConflictCount(day, vm.state.meal)
                 Surface(onClick = { vm.selectDate(day) }, shape = RoundedCornerShape(12.dp),
                     color = if (active) KitchenGreen else Color(0xFFD7EAB7),
                     contentColor = if (active) Color.White else KitchenGreen,
                     modifier = Modifier.width(width).heightIn(min = 64.dp).testTag("date-$day").semantics { selected = active }) {
                     Column(Modifier.padding(horizontal = 4.dp, vertical = 10.dp), horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(PlannerEngine.weekdayShort(day), style = MaterialTheme.typography.labelSmall)
                         Text(day.dayOfMonth.toString(), style = MaterialTheme.typography.titleSmall)
+                        if (conflicts > 0) {
+                            Box(
+                                Modifier.size(6.dp).clip(CircleShape)
+                                    .background(if (active) KitchenGold else DietConflictInk),
+                            )
+                        }
                     }
                 }
             }
@@ -206,26 +211,44 @@ private val SearchFilter = Color(0xFF689F38)
 
 @Composable private fun TodayMealRow(vm: PlannerViewModel, recipe: Recipe, index: Int) {
     val saved = recipe.id in vm.state.favorites
+    val assessment = vm.assessRecipe(recipe)
     Column(Modifier.testTag("recipe-${recipe.id}")) {
         Surface(onClick = { vm.openRecipe(recipe.id) }, color = Color.White, shape = KitchenCardShape,
-            border = BorderStroke(1.dp, KitchenCardBorder),
+            border = BorderStroke(1.dp, if (assessment.blocked) DietConflictInk.copy(alpha = 0.55f) else KitchenCardBorder),
             modifier = Modifier.fillMaxWidth().testTag("open-${recipe.id}")) {
-            Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                RecipePhoto(recipe, Modifier.size(72.dp).clip(RoundedCornerShape(14.dp)))
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(recipe.name, style = MaterialTheme.typography.titleSmall, color = KitchenInk)
-                    Surface(color = Color(0xFFEBF4DC), shape = RoundedCornerShape(5.dp)) {
-                        Text(recipe.kind.label, Modifier.padding(horizontal = 8.dp, vertical = 3.dp), style = MaterialTheme.typography.labelMedium, color = KitchenGreen)
+            Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    RecipePhoto(recipe, Modifier.size(72.dp).clip(RoundedCornerShape(14.dp)))
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(recipe.name, style = MaterialTheme.typography.titleSmall, color = KitchenInk)
+                        Surface(color = Color(0xFFEBF4DC), shape = RoundedCornerShape(5.dp)) {
+                            Text(recipe.kind.label, Modifier.padding(horizontal = 8.dp, vertical = 3.dp), style = MaterialTheme.typography.labelMedium, color = KitchenGreen)
+                        }
+                        Text("${recipe.minutes} phút · ${vm.state.profile.people} người", style = MaterialTheme.typography.bodySmall, color = KitchenMuted)
                     }
-                    Text("${recipe.minutes} phút · ${vm.state.profile.people} người", style = MaterialTheme.typography.bodySmall, color = KitchenMuted)
+                    Column {
+                        IconButton(onClick = { vm.toggleFavorite(recipe.id) }) {
+                            Icon(if (saved) Icons.Outlined.Favorite else Icons.Outlined.FavoriteBorder,
+                                if (saved) "Bỏ lưu ${recipe.name}" else "Lưu ${recipe.name}", Modifier.size(20.dp), tint = if (saved) KitchenTerracotta else KitchenMuted)
+                        }
+                        IconButton(onClick = { vm.openSwap(index) }, modifier = Modifier.testTag("swap-${recipe.id}")) {
+                            Icon(Icons.Outlined.Refresh, "Đổi món ${recipe.name}", Modifier.size(20.dp),
+                                tint = if (assessment.blocked) DietConflictInk else KitchenGreen)
+                        }
+                    }
                 }
-                Column {
-                    IconButton(onClick = { vm.toggleFavorite(recipe.id) }) {
-                        Icon(if (saved) Icons.Outlined.Favorite else Icons.Outlined.FavoriteBorder,
-                            if (saved) "Bỏ lưu ${recipe.name}" else "Lưu ${recipe.name}", Modifier.size(20.dp), tint = if (saved) KitchenTerracotta else KitchenMuted)
-                    }
-                    IconButton(onClick = { vm.openSwap(index) }, modifier = Modifier.testTag("swap-${recipe.id}")) {
-                        Icon(Icons.Outlined.Refresh, "Đổi món ${recipe.name}", Modifier.size(20.dp), tint = KitchenGreen)
+                if (assessment.hasAnyNotice) {
+                    DishAssessmentBadges(assessment, compact = true)
+                    if (assessment.blocked) {
+                        OutlinedButton(
+                            onClick = { vm.openSwap(index) },
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp).testTag("conflict-swap-${recipe.id}"),
+                            border = BorderStroke(1.dp, DietConflictInk.copy(alpha = 0.5f)),
+                        ) {
+                            Icon(Icons.Outlined.Refresh, null, Modifier.size(16.dp), tint = DietConflictInk)
+                            Spacer(Modifier.width(6.dp))
+                            Text("Đổi sang món phù hợp", color = DietConflictInk)
+                        }
                     }
                 }
             }

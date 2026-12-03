@@ -26,6 +26,8 @@ import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 import org.json.JSONObject
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -186,15 +188,49 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
 
     fun saveDiet(diet: DietProfile) {
         val known = engine.recipes.values.flatMap { it.ingredients }.map { it.name }.toSet()
-        update(state.copy(diet = diet.copy(tags = diet.tags intersect Recipe.TAGS, allergens = diet.allergens intersect Recipe.ALLERGENS,
-            avoid = diet.avoid intersect known)))
-        message = "Đã lưu hồ sơ ăn uống. Gợi ý và thực đơn mới sẽ theo hồ sơ này."
+        val cleaned = diet.copy(
+            tags = diet.tags intersect Recipe.TAGS,
+            allergens = diet.allergens intersect Recipe.ALLERGENS,
+            avoid = diet.avoid intersect known,
+            tagSeverities = diet.tagSeverities.filterKeys { it in Recipe.TAGS },
+            customRequirements = diet.customRequirements.mapNotNull { req ->
+                val raw = req.rawText.trim().take(80)
+                if (raw.isEmpty()) null else req.copy(rawText = raw)
+            }.distinctBy { "${it.scope}:${it.mealKey}:${MealPlanning.normalize(it.rawText)}" }.take(20),
+        )
+        update(state.copy(diet = cleaned))
+        val conflicts = weekConflicts(cleaned)
+        val hardCount = conflicts.count { it.hasHardConflict }
+        message = when {
+            hardCount > 0 -> "Đã lưu hồ sơ ăn uống. Có $hardCount bữa trong tuần bị xung đột cần xem và đổi món."
+            conflicts.isNotEmpty() -> "Đã lưu hồ sơ ăn uống. Có ${conflicts.size} bữa có lưu ý cần kiểm tra."
+            else -> "Đã lưu hồ sơ ăn uống. Tất cả các bữa trong tuần đều phù hợp."
+        }
     }
     /** A typed term as an allergen code ("tôm" → shrimp) or canonical ingredient names; null when unknown. */
     fun resolveDietTerm(term: String): Pair<String?, Set<String>>? = runCatching { commands.resolveAvoid(term.trim()) }.getOrNull()
-    /** How many planned meals this week contain a dish that does not fit [diet]. */
-    fun mealsOutsideDiet(diet: DietProfile = state.diet): Int = days.sumOf { day ->
-        Meal.entries.count { meal -> engine.menu(state, day, meal).any { !diet.allows(it) } }
+    /** Evaluates one dish against the family's diet profile (and meal-scoped custom rules). */
+    fun assessRecipe(
+        recipe: Recipe,
+        date: LocalDate = state.date,
+        meal: Meal = state.meal,
+        diet: DietProfile = state.diet,
+    ): RecipeAssessment = engine.evaluator.assessRecipe(recipe, diet, PlannerEngine.key(date, meal))
+    fun recipeNutrition(recipe: Recipe): RecipeNutrition = engine.evaluator.recipeNutrition(recipe)
+    /** Detailed conflict audit across the 7-day plan for [diet]. */
+    fun weekConflicts(diet: DietProfile = state.diet): List<MealConflictSummary> =
+        engine.evaluator.auditWeek(state, days, engine, diet)
+    /** How many planned meals this week contain a dish that conflicts with [diet]. */
+    fun mealsOutsideDiet(diet: DietProfile = state.diet): Int = weekConflicts(diet).count { it.hasHardConflict }
+    fun dayConflictCount(date: LocalDate, meal: Meal = state.meal): Int {
+        val key = PlannerEngine.key(date, meal)
+        if (!engine.validPlan(state.plans[key].orEmpty(), meal)) return 0
+        return engine.menu(state, date, meal).count { engine.evaluator.assessRecipe(it, state.diet, key).blocked }
+    }
+    fun openConflictReview() { presentSheet(PlannerSheet.ConflictReview) }
+    fun openMealSwap(date: LocalDate, meal: Meal, index: Int) {
+        if (date in days) update(state.copy(date = date, meal = meal))
+        presentSheet(PlannerSheet.Swap(index))
     }
 
     fun saveVoiceSettings(addressAs: String, readAloud: Boolean, rate: Float, liveVoice: String = state.voice.liveVoice) {
@@ -219,6 +255,18 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
         super.onCleared()
     }
 
+    private data class FridgeQuery(
+        val items: List<String>,
+        val meal: Meal,
+        val date: LocalDate,
+        val diet: DietProfile,
+        val people: Int,
+    )
+    var fridgeTrays by mutableStateOf<List<TraySuggestion>>(emptyList()); private set
+    var fridgeHiddenCount by mutableIntStateOf(0); private set
+    var fridgeHiddenReasons by mutableStateOf<List<String>>(emptyList()); private set
+    var fridgeLoading by mutableStateOf(false); private set
+
     init {
         viewModelScope.launch(Dispatchers.IO) {
             for ((snapshot, outcome) in updates) {
@@ -237,6 +285,34 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
         updates.trySend(state to null)
         viewModelScope.launch(Dispatchers.IO) {
             for (messages in chatSaves) runCatching { chatStore.save(messages) }
+        }
+        // Compute fridge tray suggestions off the Main thread; only recompute when relevant inputs change.
+        viewModelScope.launch {
+            snapshotFlow { FridgeQuery(fridgeItems, fridgeMeal, state.date, state.diet, state.profile.people) }
+                .distinctUntilChanged()
+                .collectLatest { query ->
+                    if (query.items.isEmpty()) {
+                        fridgeTrays = emptyList()
+                        fridgeHiddenCount = 0
+                        fridgeHiddenReasons = emptyList()
+                        fridgeLoading = false
+                    } else {
+                        fridgeLoading = true
+                        val started = System.nanoTime()
+                        val mealKey = PlannerEngine.key(query.date, query.meal)
+                        val result = withContext(Dispatchers.Default) {
+                            engine.suggestTraysDetailed(query.items, query.meal, diet = query.diet, people = query.people, mealKey = mealKey)
+                        }
+                        if (BuildConfig.DEBUG) runCatching {
+                            val elapsedMs = (System.nanoTime() - started) / 1_000_000.0
+                            android.util.Log.d("BepNhaPerf", "fridge_suggest items=${query.items.size} meal=${query.meal.value} trays=${result.trays.size} elapsed_ms=${"%.2f".format(elapsedMs)}")
+                        }
+                        fridgeTrays = result.trays
+                        fridgeHiddenCount = result.hiddenCount
+                        fridgeHiddenReasons = result.hiddenReasons
+                        fridgeLoading = false
+                    }
+                }
         }
     }
 
@@ -260,7 +336,6 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
     val tasks by derivedStateOf { engine.timeline(state) }
     val days by derivedStateOf { (0L..6L).map(today::plusDays) }
     val shoppingMenu by derivedStateOf { engine.shoppingMenu(state) }
-    val fridgeTrays by derivedStateOf { engine.suggestTrays(fridgeItems, fridgeMeal, diet = state.diet, people = state.profile.people) }
     val reminderEnabled get() = state.key in state.reminders
 
     private fun update(next: PlannerState, outcome: String? = null) {
@@ -865,9 +940,19 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
     fun clearMessage(shown: String) { if (message == shown) message = null }
     fun showMessage(text: String) { message = text }
 
-    fun swap(index: Int, id: String) {
+    fun swap(index: Int, id: String, allowConflictOverride: Boolean = false) {
+        val recipe = engine.recipes[id] ?: return
+        val assessment = assessRecipe(recipe)
+        if (assessment.blocked && !allowConflictOverride) {
+            message = "Không thể lưu ngay: ${assessment.hardConflicts.first().message}."
+            return
+        }
         update(engine.swap(state, index, id)); sheet = null
-        message = "Đã đổi món. Nguyên liệu và lịch nấu đã cập nhật."
+        message = when {
+            assessment.blocked -> "Đã đổi sang ${recipe.name} (lưu ý: ${assessment.hardConflicts.first().message})."
+            assessment.hasAnyNotice -> "Đã đổi món. Lưu ý: ${assessment.issues.first().message}."
+            else -> "Đã đổi món. Nguyên liệu và lịch nấu đã cập nhật."
+        }
     }
     fun toggleFavorite(id: String) {
         val favorites = if (id in state.favorites) state.favorites - id else state.favorites + id
@@ -1018,8 +1103,16 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
         if (fridgeItems.none { it.equals(item, ignoreCase = true) }) fridgeItems = fridgeItems + item
         openAsk(AskTab.FRIDGE)
     }
-    fun applyTray(date: LocalDate, meal: Meal, ids: List<String>) {
+    fun applyTray(date: LocalDate, meal: Meal, ids: List<String>, allowConflictOverride: Boolean = false) {
         if (date !in days) return
+        val dishes = ids.mapNotNull(engine.recipes::get)
+        val mealAssessment = engine.evaluator.assessMeal(dishes, state.diet, state.profile.people, engine, PlannerEngine.key(date, meal))
+        if (mealAssessment.blocked && !allowConflictOverride) {
+            val reason = (mealAssessment.dishAssessments.flatMap { it.hardConflicts } + mealAssessment.mealIssues)
+                .firstOrNull()?.message ?: "Mâm này đang xung đột với hồ sơ ăn uống"
+            message = "Không thể áp dụng mâm: $reason."
+            return
+        }
         update(engine.setPlan(state, date, meal, ids).copy(date = date, meal = meal))
         message = "Đã chọn ${engine.recipes.getValue(ids[0]).name.lowercase(PlannerEngine.locale)} cho ${meal.title.lowercase(PlannerEngine.locale)} " +
             "${PlannerEngine.dayLabel(date, today)}. Danh sách đi chợ đã cập nhật."
