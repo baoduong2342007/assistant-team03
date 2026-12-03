@@ -43,7 +43,9 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
     var today by mutableStateOf(PlannerEngine.today()); private set
     var state by mutableStateOf(storage.load(today)); private set
     var showWelcome by mutableStateOf(!storage.welcomeSeen()); private set
-    var screen by mutableStateOf(Screen.TODAY); private set
+    private var nav by mutableStateOf(NavigationState())
+    val screen: Screen get() = nav.current
+    internal val navReturning: Boolean get() = nav.returning
     var sheet by mutableStateOf<PlannerSheet?>(null); private set
     internal var sheetVersion by mutableIntStateOf(0); private set
     internal var notificationVersion by mutableIntStateOf(0); private set
@@ -51,6 +53,20 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
     var message by mutableStateOf<String?>(null); private set
     var notifications by mutableStateOf(ReminderStore.canNotify(application)); private set
     var exactAlarms by mutableStateOf(ReminderStore.canScheduleExact(application)); private set
+
+    private var todayQueryState by mutableStateOf(savedState.get<String>("today-query").orEmpty())
+    var todayQuery: String
+        get() = todayQueryState
+        private set(value) { todayQueryState = value.take(100); savedState["today-query"] = todayQueryState }
+    private var todayCategoryState by mutableStateOf(savedState.get<String?>("today-category"))
+    val todayCategory: String? get() = todayCategoryState
+    private var todayShowAllState by mutableStateOf(savedState.get<Boolean>("today-show-all") ?: false)
+    val todayShowAll: Boolean get() = todayShowAllState
+    val todayBrowsing: Boolean get() = todayShowAllState || todayQueryState.isNotBlank() || todayCategoryState != null
+    val todayBrowseTitle: String
+        get() = RecipeKind.entries.firstOrNull { it.name == todayCategoryState }?.label
+            ?: if (todayShowAllState) "Tất cả công thức" else "Tìm công thức"
+    var planWeekMode by mutableStateOf(savedState.get<Boolean>("plan-week-mode") ?: false); private set
 
     // "Hỏi Bếp Nhà" keeps its drafts and conversation while the user moves between tabs.
     var askTab by mutableStateOf(AskTab.FRIDGE); private set
@@ -286,9 +302,47 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
         state = next
         updates.trySend(next to outcome)
     }
+    fun selectTab(next: Screen) {
+        if (assistantVisible) finishAssistant(restoreRecipe = false)
+        sheet = null
+        if (next == Screen.TODAY) exitTodayBrowse()
+        nav = nav.selectTab(next)
+    }
     fun navigate(next: Screen) {
         if (assistantVisible) finishAssistant(restoreRecipe = false)
-        screen = next
+        sheet = null
+        if (next == Screen.TODAY) exitTodayBrowse()
+        nav = nav.navigate(next)
+    }
+    fun updateTodayQuery(value: String) { todayQuery = value }
+    fun selectTodayCategory(kind: String?) {
+        if (kind == null) {
+            browseAllRecipes()
+        } else {
+            todayCategoryState = kind
+            savedState["today-category"] = kind
+        }
+    }
+    fun browseAllRecipes() {
+        todayShowAllState = true
+        savedState["today-show-all"] = true
+        todayCategoryState = null
+        savedState["today-category"] = null
+    }
+    fun exitTodayBrowse() {
+        todayQuery = ""
+        todayCategoryState = null
+        savedState["today-category"] = null
+        todayShowAllState = false
+        savedState["today-show-all"] = false
+    }
+    fun setPlanWeek(week: Boolean) {
+        planWeekMode = week
+        savedState["plan-week-mode"] = week
+    }
+    fun openWeekPlan() {
+        setPlanWeek(true)
+        navigate(Screen.PLAN)
     }
     fun selectDate(date: LocalDate) { if (date in days) update(state.copy(date = date)) }
     fun selectMeal(meal: Meal) { update(state.copy(meal = meal)) }
@@ -299,7 +353,7 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
         sheetVersion++
         sheet = content
     }
-    fun openAsk(tab: AskTab) { askTab = tab; screen = Screen.ASK }
+    fun openAsk(tab: AskTab) { askTab = tab; navigate(Screen.ASK) }
     fun selectAskTab(tab: AskTab) { if (tab == AskTab.CHAT) openAssistant() else askTab = tab }
     fun openAssistant() {
         if (assistantVisible) {
@@ -1094,21 +1148,25 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
         if (date in days) update(state.copy(date = date, meal = meal))
         if (assistantVisible) finishAssistant(restoreRecipe = false)
         exitCookAlong()
-        sheet = null; screen = if (intent.getStringExtra("screen") == "shopping") Screen.SHOPPING else Screen.COOK
+        exitTodayBrowse()
+        sheet = null
+        nav = nav.openFromNotification(if (intent.getStringExtra("screen") == "shopping") Screen.SHOPPING else Screen.COOK)
     }
     internal fun backDestination(): PlannerPage? = when {
         sheet != null -> null
         cookAlong != null && assistantVisible -> PlannerPage.Chat
         cookAlong != null || assistantVisible -> PlannerPage.ScreenPage(screen)
-        screen != Screen.TODAY -> PlannerPage.ScreenPage(Screen.TODAY)
-        else -> null
+        screen == Screen.TODAY && todayBrowsing -> null
+        else -> nav.backTarget()?.let(PlannerPage::ScreenPage)
     }
     fun back(): Boolean {
         if (sheet != null) { sheet = null; return true }
         if (cookAlong != null) { exitCookAlong(); return true }
         if (assistantVisible) { closeAssistant(); return true }
-        if (screen != Screen.TODAY) { screen = Screen.TODAY; return true }
-        return false
+        if (screen == Screen.TODAY && todayBrowsing) { exitTodayBrowse(); return true }
+        val popped = nav.pop() ?: return false
+        nav = popped
+        return true
     }
     fun shoppingText(date: LocalDate = state.date, meals: Set<Meal> = state.shoppingMeals): String {
         val title = if (meals.size == Meal.entries.size) "Cả ngày" else meals.joinToString(" + ") { it.title }

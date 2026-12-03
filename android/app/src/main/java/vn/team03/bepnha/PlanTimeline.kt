@@ -46,9 +46,9 @@ private val SectionStart = 32.dp
 private val HeaderCenter = 28.dp
 
 @Composable fun WeekScreen(vm: PlannerViewModel) {
-    var week by rememberSaveable { mutableStateOf(false) }
+    val week = vm.planWeekMode
     Column(Modifier.fillMaxSize()) {
-        PlanModeTabs(week, { week = it }, Modifier.padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 4.dp))
+        PlanModeTabs(week, vm::setPlanWeek, Modifier.padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 4.dp))
         if (week) WeekOverview(vm, Modifier.weight(1f)) else DayTimeline(vm, Modifier.weight(1f))
     }
 }
