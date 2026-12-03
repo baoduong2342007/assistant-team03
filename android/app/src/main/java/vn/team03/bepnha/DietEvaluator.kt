@@ -12,6 +12,7 @@ data class DietIssue(
     /** Specific Vietnamese message shown directly on dish cards, swap sheet, and chat. */
     val message: String,
     val detail: String? = null,
+    val seasoningLabelOnly: Boolean = false,
 )
 
 data class RecipeAssessment(
@@ -21,10 +22,13 @@ data class RecipeAssessment(
     val hardConflicts: List<DietIssue> get() = issues.filter { it.severity == IssueSeverity.BLOCK }
     val warnings: List<DietIssue> get() = issues.filter { it.severity == IssueSeverity.WARN }
     val unverified: List<DietIssue> get() = issues.filter { it.severity == IssueSeverity.UNVERIFIED }
+    val nonSeasoningUnverified: List<DietIssue> get() = unverified.filterNot { it.seasoningLabelOnly }
+    val hasOnlySeasoningNotices: Boolean get() =
+        issues.isNotEmpty() && issues.all { it.severity == IssueSeverity.UNVERIFIED && it.seasoningLabelOnly }
     val blocked: Boolean get() = hardConflicts.isNotEmpty()
     val hasAnyNotice: Boolean get() = issues.isNotEmpty()
     /** Lower is better: used to rank preferred dishes ahead of soft mismatches / unverified dishes. */
-    val preferencePenalty: Int get() = warnings.size * 10 + unverified.size * 3
+    val preferencePenalty: Int get() = warnings.size * 10 + nonSeasoningUnverified.size * 3 + (unverified.size - nonSeasoningUnverified.size)
 
     fun summaryMessages(): List<String> = issues.map { it.message }
 }
@@ -54,6 +58,9 @@ data class MealConflictSummary(
     val mealIssues: List<DietIssue>,
 ) {
     val hasHardConflict: Boolean get() = dishes.any { it.assessment.blocked } || mealIssues.any { it.severity == IssueSeverity.BLOCK }
+    val hasWarnings: Boolean get() = dishes.any { it.assessment.warnings.isNotEmpty() } || mealIssues.any { it.severity == IssueSeverity.WARN }
+    val isOnlySeasoningNotices: Boolean get() =
+        !hasHardConflict && !hasWarnings && mealIssues.isEmpty() && dishes.isNotEmpty() && dishes.all { it.assessment.hasOnlySeasoningNotices }
 }
 
 /**
@@ -65,6 +72,15 @@ class DietEvaluator(
     private val catalog: Collection<Recipe> = emptyList(),
 ) {
     private val nutritionCache = mutableMapOf<String, RecipeNutrition>()
+    private val rules: MealPlanning by lazy { MealPlanning(catalog.associateBy { it.id }) }
+    private val parsedCache = LinkedHashMap<String, ParsedRequirement>(64, 0.75f, true)
+
+    private fun parsedRequirement(rawText: String): ParsedRequirement = synchronized(parsedCache) {
+        parsedCache[rawText] ?: CustomRequirementParser.parse(rawText, catalog, rules).also {
+            if (parsedCache.size >= 256) parsedCache.remove(parsedCache.keys.first())
+            parsedCache[rawText] = it
+        }
+    }
 
     fun recipeNutrition(recipe: Recipe): RecipeNutrition = synchronized(nutritionCache) {
         nutritionCache.getOrPut(recipe.id) { nutrition.computeRecipe(recipe) }
@@ -106,7 +122,7 @@ class DietEvaluator(
 
         // 4. Custom free-form requirements (family-wide or scoped to this meal).
         activeCustom.forEach { req ->
-            val parsed = CustomRequirementParser.parse(req.rawText, catalog)
+            val parsed = parsedRequirement(req.rawText)
             val failSeverity = if (req.severity == RequirementSeverity.REQUIRED) IssueSeverity.BLOCK else IssueSeverity.WARN
             when (parsed) {
                 is ParsedRequirement.ExcludeCookingMethods -> {
@@ -303,37 +319,48 @@ class DietEvaluator(
         if (tag == "low_sugar") {
             val calc = recipeNutrition(recipe)
             val criteria = nutrition.sugarCriteria
-            return when {
-                calc.exceedsLowSugarThreshold(criteria) -> listOf(
-                    DietIssue(
+            val addedExceeded = calc.addedSugarG != null && calc.addedSugarG > criteria.appLowAddedSugarGPerServing
+            val freeExceeded = calc.freeSugarG != null && calc.freeSugarG > criteria.appLowFreeSugarGPerServing
+            val issues = mutableListOf<DietIssue>()
+            when {
+                addedExceeded || freeExceeded -> {
+                    val exceedMessage = if (addedExceeded) {
+                        "Ước tính ${calc.addedSugarG}g đường bổ sung/khẩu phần — vượt mức ít đường (≤ ${criteria.appLowAddedSugarGPerServing}g)"
+                    } else {
+                        "Ước tính ${calc.freeSugarG}g đường tự do/khẩu phần — vượt mức ít đường (≤ ${criteria.appLowFreeSugarGPerServing}g)"
+                    }
+                    issues += DietIssue(
                         severity = failSeverity,
                         category = IssueCategory.NUTRITION,
                         code = "tag:low_sugar:exceed",
-                        message = "Ước tính ${calc.addedSugarG ?: calc.freeSugarG}g đường bổ sung/khẩu phần — vượt mức ít đường (≤ ${criteria.appLowAddedSugarGPerServing}g)",
+                        message = exceedMessage,
                         detail = "Tiêu chí tham khảo của Bếp Nhà; không thay thế khuyến nghị bác sĩ.",
-                    ),
-                )
-                calc.sugarCoverage != NutritionCoverage.COMPLETE -> listOf(
-                    DietIssue(
-                        severity = IssueSeverity.UNVERIFIED,
-                        category = IssueCategory.NUTRITION,
-                        code = "tag:low_sugar:missing",
-                        message = "Chưa có đủ số liệu đường theo khẩu phần",
-                        detail = if (calc.missingSugarIngredients.isNotEmpty()) {
-                            "Phụ thuộc nhãn hàng/công thức: ${calc.missingSugarIngredients.joinToString { it.lowercase(PlannerEngine.locale) }}."
-                        } else null,
-                    ),
-                )
-                "low_sugar" !in recipe.tags -> listOf(
-                    DietIssue(
+                    )
+                }
+                "low_sugar" !in recipe.tags -> {
+                    issues += DietIssue(
                         severity = failSeverity,
                         category = IssueCategory.DIET_TAG,
                         code = "tag:low_sugar",
-                        message = "Chưa phải món ít đường",
-                    ),
-                )
-                else -> emptyList()
+                        message = if (severity == RequirementSeverity.REQUIRED) "Chưa phải món ít đường" else "Chưa khớp ưu tiên ít đường",
+                    )
+                }
             }
+            if (!addedExceeded && !freeExceeded && calc.sugarCoverage != NutritionCoverage.COMPLETE) {
+                val onlySeasoningMissing = calc.missingSugarIngredients.isNotEmpty() &&
+                    calc.missingSugarIngredients.all { it in SEASONING_SUGAR_NAMES }
+                issues += DietIssue(
+                    severity = IssueSeverity.UNVERIFIED,
+                    category = IssueCategory.NUTRITION,
+                    code = "tag:low_sugar:missing",
+                    message = "Chưa có đủ số liệu đường theo khẩu phần",
+                    detail = if (calc.missingSugarIngredients.isNotEmpty()) {
+                        "Phụ thuộc nhãn hàng/công thức: ${calc.missingSugarIngredients.joinToString { it.lowercase(PlannerEngine.locale) }}."
+                    } else null,
+                    seasoningLabelOnly = onlySeasoningMissing,
+                )
+            }
+            return issues
         }
         if (tag !in recipe.tags) {
             val label = DietProfile.TAG_LABELS[tag] ?: tag
@@ -351,6 +378,8 @@ class DietEvaluator(
     }
 
     companion object {
+        private val SEASONING_SUGAR_NAMES = setOf("Nước mắm", "Nước tương")
+
         /** Defense-in-depth ingredient allergen map (mirrors nutrition.json & FDA major allergens). */
         fun impliedAllergens(ingredientName: String): Set<String> = when {
             ingredientName == "Nước mắm" -> setOf("fish")

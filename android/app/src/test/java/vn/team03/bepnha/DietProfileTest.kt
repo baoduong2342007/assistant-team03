@@ -141,4 +141,20 @@ class DietProfileTest {
         assertEquals(1, stale.customRequirements.size)
         assertEquals("không chiên", stale.customRequirements.single().rawText)
     }
+
+    @Test fun mealScopedCustomRequirementRejectsDateOutsideSevenDayWindow() {
+        val outOfWindow = AssistantAction(
+            type = AssistantActionType.set_custom_requirement,
+            date = day.plusDays(10),
+            meal = Meal.DINNER,
+            label = "không chiên",
+            enabled = true,
+            option = "required|meal",
+        )
+        assertThrows(IllegalArgumentException::class.java) { commands.apply(state(), outOfWindow, day, 0) }
+
+        val familyWide = outOfWindow.copy(option = "required|family")
+        val applied = commands.apply(state(), familyWide, day, 0)
+        assertTrue(applied.diet.customRequirements.any { it.rawText == "không chiên" && it.scope == RequirementScope.FAMILY })
+    }
 }

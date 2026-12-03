@@ -1,12 +1,21 @@
 package vn.team03.bepnha
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -47,6 +56,7 @@ private val CookAccent = Color(0xFF5E7F4F)
     val done = vm.state.done[vm.state.key].orEmpty()
     val completed = tasks.count { it.key in done }
     val meal = vm.state.meal
+    val motion = rememberMotionEnabled()
     Box(Modifier.fillMaxSize()) {
         LazyColumn(Modifier.fillMaxSize().testTag("cook-list"),
             contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 104.dp),
@@ -87,7 +97,7 @@ private val CookAccent = Color(0xFF5E7F4F)
                 }
             }
             item("steps-heading") {
-                val progress = animateFloatAsState(completed.toFloat() / tasks.size, tween(ComponentMotionMillis), label = "cooking task progress")
+                val progress = animateFloatAsState(completed.toFloat() / tasks.size, if (motion) progressSpring else snap(), label = "cooking task progress")
                 Column(Modifier.padding(top = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("Các bước nấu", style = MaterialTheme.typography.titleLarge, color = KitchenInk,
@@ -108,8 +118,9 @@ private val CookAccent = Color(0xFF5E7F4F)
             }
         }
         // Floating like the reference's "Start Cooking" pill; it stays reachable however far the steps scroll.
-        Surface(onClick = { vm.startCookAlong() }, color = KitchenGreen, contentColor = Color.White, shape = CircleShape, shadowElevation = 6.dp,
-            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp).heightIn(min = 56.dp).testTag("start-cook-along")) {
+        val cookInteraction = remember { MutableInteractionSource() }
+        Surface(onClick = { vm.startCookAlong() }, interactionSource = cookInteraction, color = KitchenGreen, contentColor = Color.White, shape = CircleShape, shadowElevation = 6.dp,
+            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp).heightIn(min = 56.dp).pressCompression(cookInteraction).testTag("start-cook-along")) {
             Row(Modifier.padding(start = 20.dp, end = 24.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Icon(Icons.Outlined.PlayArrow, null, Modifier.size(22.dp))
@@ -153,20 +164,32 @@ private val CookAccent = Color(0xFF5E7F4F)
 }
 
 @Composable private fun CookStep(vm: PlannerViewModel, actions: NativeActions, task: CookingTask, index: Int, finished: Boolean) {
-    val fill = animateColorAsState(if (finished) KitchenGreen else Color.White, tween(ComponentMotionMillis), label = "cooking task marker")
+    val motion = rememberMotionEnabled()
+    val fill by animateColorAsState(if (finished) KitchenGreen else Color.White, tween(180, easing = KitchenFastEase), label = "cooking task marker")
+    val borderColor by animateColorAsState(if (finished) KitchenGreen else KitchenCardBorder, tween(180, easing = KitchenFastEase), label = "cooking task border")
+    val titleColor by animateColorAsState(if (finished) KitchenMuted else KitchenInk, tween(180, easing = KitchenFastEase), label = "cooking task title")
+    val timeColor by animateColorAsState(if (finished) KitchenMuted else KitchenTerracotta, tween(180, easing = KitchenFastEase), label = "cooking task time")
     Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 12.dp).testTag("task-${task.key}"),
         horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-        Box(Modifier.size(34.dp).clip(CircleShape).background(fill.value).border(1.5.dp, if (finished) KitchenGreen else KitchenCardBorder, CircleShape)
+        Box(Modifier.size(34.dp).clip(CircleShape).background(fill).border(1.5.dp, borderColor, CircleShape)
             .toggleable(finished, role = Role.Checkbox) { vm.checkTask(task.key) }
             .semantics { contentDescription = "Đã xong ${task.title}" }, contentAlignment = Alignment.Center) {
-            if (finished) Icon(Icons.Outlined.Check, null, Modifier.size(18.dp), tint = Color.White)
-            else Text("${index + 1}", style = MaterialTheme.typography.labelLarge, color = KitchenGreen)
+            if (!finished) {
+                Text("${index + 1}", style = MaterialTheme.typography.labelLarge, color = KitchenGreen)
+            }
+            androidx.compose.animation.AnimatedVisibility(
+                visible = finished,
+                enter = if (motion) scaleIn(tactileSpring) + fadeIn(tween(160, easing = KitchenFastEase)) else EnterTransition.None,
+                exit = if (motion) scaleOut(tween(120, easing = KitchenFastEase)) + fadeOut(tween(120, easing = KitchenFastEase)) else ExitTransition.None,
+            ) {
+                Icon(Icons.Outlined.Check, null, Modifier.size(18.dp), tint = Color.White)
+            }
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(task.title, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f),
-                    color = if (finished) KitchenMuted else KitchenInk, textDecoration = if (finished) TextDecoration.LineThrough else null)
-                Text(PlannerEngine.time(task.at), style = MaterialTheme.typography.labelLarge, color = if (finished) KitchenMuted else KitchenTerracotta)
+                    color = titleColor, textDecoration = if (finished) TextDecoration.LineThrough else null)
+                Text(PlannerEngine.time(task.at), style = MaterialTheme.typography.labelLarge, color = timeColor)
             }
             Text(task.detail, style = MaterialTheme.typography.bodySmall, color = KitchenMuted)
             val recipeId = task.recipeId

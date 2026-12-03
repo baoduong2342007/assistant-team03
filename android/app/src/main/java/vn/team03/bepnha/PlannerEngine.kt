@@ -384,21 +384,29 @@ class PlannerEngine(
             val soups = allowedByKind[RecipeKind.SOUP].orEmpty()
             val vegs = allowedByKind[RecipeKind.VEG].orEmpty()
             val vegsWithCover = vegs.filter { masks.getValue(it.id) != 0 }
-            val costLimitRaw = maxCost?.let { (it * 4.0 / people) + 0.5 }
+            val costLimitRaw = maxCost?.let { (it + 0.5) * 4.0 / people }
             val minSoupVegCost = if (soups.isEmpty() || vegs.isEmpty()) 0L else soups.minOf { it.cost } + vegs.minOf { it.cost }
             val minVegCost = if (vegs.isEmpty()) 0L else vegs.minOf { it.cost }
+            val minMainCost = if (mains.isEmpty()) 0L else mains.minOf { it.cost }
+            val minSoupCost = if (soups.isEmpty()) 0L else soups.minOf { it.cost }
+            val minMainMinutes = if (mains.isEmpty()) 0 else mains.minOf { it.minutes }
+            val minSoupMinutes = if (soups.isEmpty()) 0 else soups.minOf { it.minutes }
+            val minVegMinutes = if (vegs.isEmpty()) 0 else vegs.minOf { it.minutes }
+            val minSoupVegMinutes = if (soups.isEmpty() || vegs.isEmpty()) 0 else minSoupMinutes + minVegMinutes
+            var minRejectedMinutes: Int? = null
+            var minRejectedCost: Long? = null
 
             for (main in mains) {
+                val mMask = masks.getValue(main.id)
                 if (maxMinutes != null && main.minutes + 15 > maxMinutes) continue
                 if (costLimitRaw != null && main.cost + minSoupVegCost > costLimitRaw) continue
-                val mMask = masks.getValue(main.id)
                 val mPen = assessments.getValue(main.id).preferencePenalty
                 val mCover = Integer.bitCount(mMask)
 
                 for (soup in soups) {
+                    val msMask = mMask or masks.getValue(soup.id)
                     if (maxMinutes != null && soup.minutes + 15 > maxMinutes) continue
                     if (costLimitRaw != null && main.cost + soup.cost + minVegCost > costLimitRaw) continue
-                    val msMask = mMask or masks.getValue(soup.id)
                     val msPen = mPen + assessments.getValue(soup.id).preferencePenalty
                     // Prune zero-coverage branches: if neither main nor soup covers any item, only check vegs that do.
                     val vegLoop = if (msMask == 0) vegsWithCover else vegs
@@ -407,9 +415,15 @@ class PlannerEngine(
                         val coverMask = msMask or masks.getValue(veg.id)
                         if (coverMask == 0) continue
                         val mins = maxOf(main.minutes, soup.minutes + veg.minutes) + 15
-                        if (maxMinutes != null && mins > maxMinutes) continue
+                        if (maxMinutes != null && mins > maxMinutes) {
+                            minRejectedMinutes = minOf(minRejectedMinutes ?: Int.MAX_VALUE, mins)
+                            continue
+                        }
                         val totalCost = ((main.cost + soup.cost + veg.cost) * people / 4.0).roundToLong()
-                        if (maxCost != null && totalCost > maxCost) continue
+                        if (maxCost != null && totalCost > maxCost) {
+                            minRejectedCost = minOf(minRejectedCost ?: Long.MAX_VALUE, totalCost)
+                            continue
+                        }
                         val dishes = listOf(main, soup, veg)
                         val missing = (missingByRecipe.getValue(main.id) + missingByRecipe.getValue(soup.id) + missingByRecipe.getValue(veg.id)).distinct()
                         val ids = listOf(main.id, soup.id, veg.id)
@@ -423,6 +437,41 @@ class PlannerEngine(
                             minutes = mins,
                             inCatalogCombo = ids in combinationsSet,
                         )
+                    }
+                }
+            }
+
+            if (maxMinutes != null || maxCost != null) {
+                val usedInScored = scored.flatMapTo(HashSet()) { it.ids }
+                val missedMatching = (mains + soups + vegs).filter { masks.getValue(it.id) != 0 && it.id !in usedInScored }
+                if (missedMatching.isNotEmpty()) {
+                    hiddenMatchingDishes += missedMatching.size
+                    if (maxMinutes != null && mains.isNotEmpty() && soups.isNotEmpty() && vegs.isNotEmpty()) {
+                        val minSample = minRejectedMinutes ?: missedMatching.minOf { dish ->
+                            when (dish.kind) {
+                                RecipeKind.MAIN -> maxOf(dish.minutes, minSoupVegMinutes) + 15
+                                RecipeKind.SOUP -> maxOf(minMainMinutes, dish.minutes + minVegMinutes) + 15
+                                RecipeKind.VEG -> maxOf(minMainMinutes, minSoupMinutes + dish.minutes) + 15
+                                RecipeKind.BREAKFAST -> dish.minutes + 5
+                            }
+                        }
+                        if (minSample > maxMinutes) {
+                            hiddenReasons += "Nấu khoảng $minSample phút — vượt giới hạn $maxMinutes phút"
+                        }
+                    }
+                    if (maxCost != null && mains.isNotEmpty() && soups.isNotEmpty() && vegs.isNotEmpty()) {
+                        val minSampleCost = minRejectedCost ?: missedMatching.minOf { dish ->
+                            val sum = when (dish.kind) {
+                                RecipeKind.MAIN -> dish.cost + minSoupVegCost
+                                RecipeKind.SOUP -> minMainCost + dish.cost + minVegCost
+                                RecipeKind.VEG -> minMainCost + minSoupCost + dish.cost
+                                RecipeKind.BREAKFAST -> dish.cost
+                            }
+                            (sum * people / 4.0).roundToLong()
+                        }
+                        if (minSampleCost > maxCost) {
+                            hiddenReasons += "Ước tính ${money(minSampleCost)} — vượt giới hạn ${money(maxCost)}"
+                        }
                     }
                 }
             }

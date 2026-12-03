@@ -96,4 +96,67 @@ class DietEvaluatorTest {
         assertTrue(conflicts.all { it.dishes.isNotEmpty() })
         assertTrue(conflicts.any { summary -> summary.dishes.any { d -> d.assessment.hardConflicts.any { it.message.contains("nước mắm", ignoreCase = true) } } })
     }
+
+    @Test fun lowSugarReportsFreeSugarThresholdWhenOnlyFreeSugarExceeds() {
+        val juice = IngredientNutrition(
+            id = "nuoc_ep",
+            name = "Nước ép táo",
+            unitGrams = mapOf("ml" to 1.0, "g" to 1.0),
+            per100g = NutrientPer100g(energyKcal = 46.0, carbsG = 11.0, totalSugarG = 10.0, addedSugarG = 0.0, freeSugarG = 10.0),
+        )
+        val repo = NutritionRepository(NutritionDataset(1, "test", "2026-12-03", SugarCriteria(), emptyMap(), listOf(juice)))
+        val dish = Recipe(
+            id = "apple_dish", name = "Sốt táo", kind = RecipeKind.MAIN, emoji = "🍎",
+            minutes = 15, cost = 30_000, note = "test",
+            ingredients = listOf(Ingredient("Nước ép táo", 320.0, "ml", "Rau củ & trái cây")),
+            steps = listOf("Nấu"), tip = "Mẹo", servings = 4,
+        )
+        val localEvaluator = DietEvaluator(repo, listOf(dish))
+        val assessment = localEvaluator.assessRecipe(dish, DietProfile(tags = setOf("low_sugar")))
+        assertEquals(1, assessment.warnings.size)
+        val msg = assessment.warnings.single().message
+        assertTrue(msg, msg.contains("đường tự do") && msg.contains("5.0g"))
+        assertFalse(msg, msg.contains("đường bổ sung"))
+    }
+
+    @Test fun nonLowSugarDishWithMissingCondimentSugarIsStillBlockedOrWarned() {
+        val dish = Recipe(
+            id = "no_low_sugar_condiment", name = "Món mặn thử nghiệm", kind = RecipeKind.MAIN, emoji = "🍲",
+            minutes = 20, cost = 40_000, note = "test",
+            ingredients = listOf(
+                Ingredient("Đậu hũ", 200.0, "g", "Thịt, cá & trứng"),
+                Ingredient("Nước mắm", 1.0, "muỗng canh", PlannerEngine.PANTRY),
+            ),
+            steps = listOf("Nấu"), tip = "Mẹo", tags = emptySet(),
+        )
+        val strict = evaluator.assessRecipe(
+            dish,
+            DietProfile(tags = setOf("low_sugar"), tagSeverities = mapOf("low_sugar" to RequirementSeverity.REQUIRED)),
+        )
+        assertTrue(strict.blocked)
+        assertTrue(strict.hardConflicts.any { it.code == "tag:low_sugar" })
+
+        val prefer = evaluator.assessRecipe(dish, DietProfile(tags = setOf("low_sugar")))
+        assertTrue(prefer.warnings.any { it.code == "tag:low_sugar" })
+        assertTrue(prefer.unverified.any { it.seasoningLabelOnly })
+    }
+
+    @Test fun negatedDietTagPhrasesDoNotBecomePositiveRequirements() {
+        assertTrue(CustomRequirementParser.parse("không ăn chay", engine.recipes.values) is ParsedRequirement.Unparsed)
+        assertTrue(CustomRequirementParser.parse("không cần mềm", engine.recipes.values) is ParsedRequirement.Unparsed)
+        assertTrue(CustomRequirementParser.parse("không cần ít đường", engine.recipes.values) is ParsedRequirement.Unparsed)
+        assertEquals(ParsedRequirement.RequireTag("vegetarian", "ăn chay"), CustomRequirementParser.parse("ăn chay", engine.recipes.values))
+        assertEquals(ParsedRequirement.RequireTag("low_sugar", "ít đường"), CustomRequirementParser.parse("không đường", engine.recipes.values))
+    }
+
+    @Test fun seasoningOnlyLowSugarNoticeIsDistinguishedFromIncompleteMainIngredients() {
+        val lowSugar = DietProfile(tags = setOf("low_sugar"))
+        val soupAssess = evaluator.assessRecipe(engine.recipes.getValue("soup"), lowSugar)
+        assertTrue(soupAssess.hasOnlySeasoningNotices)
+        assertTrue(soupAssess.nonSeasoningUnverified.isEmpty())
+
+        val breadAssess = evaluator.assessRecipe(engine.recipes.getValue("bread"), lowSugar)
+        assertFalse(breadAssess.hasOnlySeasoningNotices)
+        assertTrue(breadAssess.nonSeasoningUnverified.isNotEmpty())
+    }
 }

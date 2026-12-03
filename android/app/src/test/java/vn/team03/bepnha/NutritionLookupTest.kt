@@ -49,4 +49,22 @@ class NutritionLookupTest {
         assertTrue("Prompt should document lookup_nutrition", prompt.contains("lookup_nutrition"))
         assertTrue("Prompt should warn against auto-mapping diseases", prompt.contains("KHÔNG tự quy đổi tên bệnh lý"))
     }
+
+    @Test fun findIngredientUsesWordBoundariesAndAvoidsFalseSubstringMatches() {
+        val nutrition = engine.nutrition
+
+        val fish = nutrition.findIngredient("cá")
+        assertNotNull(fish)
+        assertNotEquals("Bông cải trắng", fish!!.name)
+        assertNotEquals("Nước mắm", fish.name)
+        assertTrue("Expected fish allergen on ${fish.name}", "fish" in fish.allergens)
+
+        assertNull("ớt is not in bundled dataset", nutrition.findIngredient("ớt"))
+        assertNull("bơ is not in bundled dataset", nutrition.findIngredient("bơ"))
+        assertNull("cá hồi is not in bundled dataset", nutrition.findIngredient("cá hồi"))
+        assertNotEquals("dừa must not match dứa (Thơm)", "Thơm", nutrition.findIngredient("dừa")?.name)
+
+        assertEquals("Thịt gà", nutrition.findIngredient("gà")?.name)
+        assertEquals("Nước mắm", nutrition.findIngredient("nước mắm Nam Ngư")?.name)
+    }
 }

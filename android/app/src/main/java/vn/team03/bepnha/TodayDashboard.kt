@@ -2,10 +2,22 @@ package vn.team03.bepnha
 
 import kotlinx.coroutines.launch
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -34,6 +46,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -66,6 +79,8 @@ import androidx.compose.ui.unit.dp
     val scroll = androidx.compose.foundation.lazy.rememberLazyListState()
     val scope = rememberCoroutineScope()
     val columns = if (LocalDensity.current.fontScale > 1.3f) 1 else 2
+    val motion = rememberMotionEnabled()
+    val mealAssessment = remember(vm.menu, vm.state.diet, vm.state.profile.people, vm.state.key) { vm.assessMeal() }
     val selectCategory: (String?) -> Unit = { value -> category = value; keyboard?.hide(); scope.launch { scroll.scrollToItem(0) } }
     val browseAll = { showAll = true; category = null; keyboard?.hide(); scope.launch { scroll.scrollToItem(0) }; Unit }
     LazyColumn(Modifier.fillMaxSize().testTag("today-list"), state = scroll, contentPadding = PaddingValues(bottom = 28.dp),
@@ -121,7 +136,7 @@ import androidx.compose.ui.unit.dp
                 }
             }
             items(results, key = { "result-${it.id}" }) { recipe ->
-                Box(Modifier.padding(horizontal = 20.dp)) { RecipeCard(vm, recipe) }
+                Box(Modifier.padding(horizontal = 20.dp).then(kitchenItemModifier(motion))) { RecipeCard(vm, recipe) }
             }
         } else {
             item("plan-heading") {
@@ -147,8 +162,15 @@ import androidx.compose.ui.unit.dp
                 }
                 KitchenDateStrip(vm)
             }
+            if (mealAssessment.mealIssues.isNotEmpty()) {
+                item("meal-issues") {
+                    Column(Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        mealAssessment.mealIssues.forEach { issue -> DietIssueChip(issue) }
+                    }
+                }
+            }
             items(vm.menu.withIndex().toList(), key = { it.value.id }) { (index, recipe) ->
-                Box(Modifier.padding(horizontal = 20.dp)) { TodayMealRow(vm, recipe, index) }
+                TodayMealRow(vm, recipe, index, Modifier.padding(horizontal = 20.dp).then(kitchenItemModifier(motion)))
             }
             item("explore-heading") {
                 Box(Modifier.padding(horizontal = 20.dp)) { KitchenSection("Khám phá nhóm món", "Tất cả") { browseAll() } }
@@ -175,7 +197,8 @@ private val SearchHint = Color(0xFF9A9A9A)
 /** Light-green filter key; dark enough that its white glyph keeps 3:1 contrast. */
 private val SearchFilter = Color(0xFF689F38)
 
-@Composable fun KitchenDateStrip(vm: PlannerViewModel) {
+@Composable fun KitchenDateStrip(vm: PlannerViewModel, mealFilter: Meal? = vm.state.meal) {
+    val motion = rememberMotionEnabled()
     val scroll = androidx.compose.foundation.lazy.rememberLazyListState()
     LaunchedEffect(vm.state.date) {
         val index = vm.days.indexOf(vm.state.date)
@@ -187,20 +210,36 @@ private val SearchFilter = Color(0xFF689F38)
         LazyRow(state = scroll, contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             items(vm.days, key = { it.toString() }) { day ->
                 val active = vm.state.date == day
-                val conflicts = vm.dayConflictCount(day, vm.state.meal)
-                Surface(onClick = { vm.selectDate(day) }, shape = RoundedCornerShape(12.dp),
-                    color = if (active) KitchenGreen else Color(0xFFD7EAB7),
-                    contentColor = if (active) Color.White else KitchenGreen,
-                    modifier = Modifier.width(width).heightIn(min = 64.dp).testTag("date-$day").semantics { selected = active }) {
+                val conflicts = remember(day, mealFilter, vm.state.plans, vm.state.diet, vm.state.profile.people) {
+                    vm.dayConflictCount(day, mealFilter)
+                }
+                val interaction = remember { MutableInteractionSource() }
+                val bg by animateColorAsState(if (active) KitchenGreen else Color(0xFFD7EAB7), tween(200, easing = KitchenFastEase), label = "date bg")
+                val fg by animateColorAsState(if (active) Color.White else KitchenGreen, tween(200, easing = KitchenFastEase), label = "date fg")
+                val activeScale by animateFloatAsState(if (active && motion) 1.03f else 1f, selectionSpring, label = "date scale")
+                val dotColor by animateColorAsState(if (active) KitchenGold else DietConflictInk, tween(180, easing = KitchenFastEase), label = "dot color")
+                Surface(
+                    onClick = { vm.selectDate(day) },
+                    interactionSource = interaction,
+                    shape = RoundedCornerShape(12.dp),
+                    color = bg,
+                    contentColor = fg,
+                    modifier = Modifier.width(width).heightIn(min = 64.dp)
+                        .graphicsLayer { scaleX = activeScale; scaleY = activeScale }
+                        .pressCompression(interaction)
+                        .testTag("date-$day")
+                        .semantics { selected = active },
+                ) {
                     Column(Modifier.padding(horizontal = 4.dp, vertical = 10.dp), horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(PlannerEngine.weekdayShort(day), style = MaterialTheme.typography.labelSmall)
                         Text(day.dayOfMonth.toString(), style = MaterialTheme.typography.titleSmall)
-                        if (conflicts > 0) {
-                            Box(
-                                Modifier.size(6.dp).clip(CircleShape)
-                                    .background(if (active) KitchenGold else DietConflictInk),
-                            )
+                        androidx.compose.animation.AnimatedVisibility(
+                            visible = conflicts > 0,
+                            enter = if (motion) scaleIn(tactileSpring) + fadeIn(tween(180, easing = KitchenFastEase)) else EnterTransition.None,
+                            exit = if (motion) scaleOut(tween(140, easing = KitchenFastEase)) + fadeOut(tween(140, easing = KitchenFastEase)) else ExitTransition.None,
+                        ) {
+                            Box(Modifier.size(6.dp).clip(CircleShape).background(dotColor))
                         }
                     }
                 }
@@ -209,14 +248,36 @@ private val SearchFilter = Color(0xFF689F38)
     }
 }
 
-@Composable private fun TodayMealRow(vm: PlannerViewModel, recipe: Recipe, index: Int) {
+@Composable private fun TodayMealRow(vm: PlannerViewModel, recipe: Recipe, index: Int, modifier: Modifier = Modifier) {
+    val motion = rememberMotionEnabled()
     val saved = recipe.id in vm.state.favorites
-    val assessment = vm.assessRecipe(recipe)
-    Column(Modifier.testTag("recipe-${recipe.id}")) {
-        Surface(onClick = { vm.openRecipe(recipe.id) }, color = Color.White, shape = KitchenCardShape,
-            border = BorderStroke(1.dp, if (assessment.blocked) DietConflictInk.copy(alpha = 0.55f) else KitchenCardBorder),
-            modifier = Modifier.fillMaxWidth().testTag("open-${recipe.id}")) {
-            Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    val assessment = remember(recipe.id, vm.state.diet, vm.state.key) { vm.assessRecipe(recipe) }
+    val cardInteraction = remember { MutableInteractionSource() }
+    val favInteraction = remember { MutableInteractionSource() }
+    val swapInteraction = remember { MutableInteractionSource() }
+    val borderColor by animateColorAsState(
+        if (assessment.blocked) DietConflictInk.copy(alpha = 0.55f) else KitchenCardBorder,
+        tween(200, easing = KitchenFastEase),
+        label = "meal row border",
+    )
+    val favTint by animateColorAsState(
+        if (saved) KitchenTerracotta else KitchenMuted,
+        tween(180, easing = KitchenFastEase),
+        label = "meal fav tint",
+    )
+    Column(modifier.testTag("recipe-${recipe.id}")) {
+        Surface(
+            onClick = { vm.openRecipe(recipe.id) },
+            interactionSource = cardInteraction,
+            color = Color.White,
+            shape = KitchenCardShape,
+            border = BorderStroke(1.dp, borderColor),
+            modifier = Modifier.fillMaxWidth().pressCompression(cardInteraction, favInteraction, swapInteraction).testTag("open-${recipe.id}"),
+        ) {
+            Column(
+                Modifier.padding(10.dp).let { if (motion) it.animateContentSize(layoutSpring) else it },
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     RecipePhoto(recipe, Modifier.size(72.dp).clip(RoundedCornerShape(14.dp)))
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -227,11 +288,17 @@ private val SearchFilter = Color(0xFF689F38)
                         Text("${recipe.minutes} phút · ${vm.state.profile.people} người", style = MaterialTheme.typography.bodySmall, color = KitchenMuted)
                     }
                     Column {
-                        IconButton(onClick = { vm.toggleFavorite(recipe.id) }) {
-                            Icon(if (saved) Icons.Outlined.Favorite else Icons.Outlined.FavoriteBorder,
-                                if (saved) "Bỏ lưu ${recipe.name}" else "Lưu ${recipe.name}", Modifier.size(20.dp), tint = if (saved) KitchenTerracotta else KitchenMuted)
+                        IconButton(onClick = { vm.toggleFavorite(recipe.id) }, interactionSource = favInteraction) {
+                            KitchenContentTransition(saved, "today meal fav", animateSize = false) { isSaved ->
+                                Icon(
+                                    if (isSaved) Icons.Outlined.Favorite else Icons.Outlined.FavoriteBorder,
+                                    if (isSaved) "Bỏ lưu ${recipe.name}" else "Lưu ${recipe.name}",
+                                    Modifier.size(20.dp),
+                                    tint = favTint,
+                                )
+                            }
                         }
-                        IconButton(onClick = { vm.openSwap(index) }, modifier = Modifier.testTag("swap-${recipe.id}")) {
+                        IconButton(onClick = { vm.openSwap(index) }, interactionSource = swapInteraction, modifier = Modifier.testTag("swap-${recipe.id}")) {
                             Icon(Icons.Outlined.Refresh, "Đổi món ${recipe.name}", Modifier.size(20.dp),
                                 tint = if (assessment.blocked) DietConflictInk else KitchenGreen)
                         }
@@ -240,9 +307,11 @@ private val SearchFilter = Color(0xFF689F38)
                 if (assessment.hasAnyNotice) {
                     DishAssessmentBadges(assessment, compact = true)
                     if (assessment.blocked) {
+                        val quickSwapInteraction = remember { MutableInteractionSource() }
                         OutlinedButton(
                             onClick = { vm.openSwap(index) },
-                            modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp).testTag("conflict-swap-${recipe.id}"),
+                            interactionSource = quickSwapInteraction,
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp).pressCompression(quickSwapInteraction).testTag("conflict-swap-${recipe.id}"),
                             border = BorderStroke(1.dp, DietConflictInk.copy(alpha = 0.5f)),
                         ) {
                             Icon(Icons.Outlined.Refresh, null, Modifier.size(16.dp), tint = DietConflictInk)
@@ -261,9 +330,12 @@ private val SearchFilter = Color(0xFF689F38)
         val kinds = listOf<RecipeKind?>(null) + RecipeKind.entries
         items(kinds, key = { it?.name ?: "all" }) { kind ->
             val active = category == kind?.name
-            Surface(onClick = { onCategory(kind?.name) }, shape = RoundedCornerShape(14.dp),
-                color = Color.White, border = BorderStroke(if (active) 1.5.dp else 1.dp, if (active) KitchenGreen else KitchenCardBorder),
+            val interaction = remember { MutableInteractionSource() }
+            val borderColor by animateColorAsState(if (active) KitchenGreen else KitchenCardBorder, tween(180, easing = KitchenFastEase), label = "cat border")
+            Surface(onClick = { onCategory(kind?.name) }, interactionSource = interaction, shape = RoundedCornerShape(14.dp),
+                color = Color.White, border = BorderStroke(if (active) 1.5.dp else 1.dp, borderColor),
                 modifier = Modifier.width(if (LocalDensity.current.fontScale > 1.3f) 110.dp else 82.dp)
+                    .pressCompression(interaction)
                     .testTag("today-category-${kind?.name ?: "all"}").semantics { selected = active }) {
                 Column(Modifier.padding(5.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     catalog.firstOrNull { kind == null || it.kind == kind }?.let { RecipePhoto(it, Modifier.fillMaxWidth().height(74.dp).clip(RoundedCornerShape(10.dp))) }
@@ -276,15 +348,21 @@ private val SearchFilter = Color(0xFF689F38)
 
 @Composable private fun TodayDiscoveryCard(vm: PlannerViewModel, recipe: Recipe) {
     val saved = recipe.id in vm.state.favorites
-    Surface(onClick = { vm.openRecipe(recipe.id) }, color = Color.White, shape = KitchenCardShape,
-        border = BorderStroke(1.dp, KitchenCardBorder), modifier = Modifier.fillMaxWidth()) {
+    val cardInteraction = remember { MutableInteractionSource() }
+    val favInteraction = remember { MutableInteractionSource() }
+    val favTint by animateColorAsState(if (saved) KitchenTerracotta else KitchenMuted, tween(180, easing = KitchenFastEase), label = "disc fav tint")
+    Surface(onClick = { vm.openRecipe(recipe.id) }, interactionSource = cardInteraction, color = Color.White, shape = KitchenCardShape,
+        border = BorderStroke(1.dp, KitchenCardBorder), modifier = Modifier.fillMaxWidth().pressCompression(cardInteraction, favInteraction)) {
         Column(Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Box {
                 RecipePhoto(recipe, Modifier.fillMaxWidth().aspectRatio(1.05f).clip(RoundedCornerShape(12.dp)))
-                FilledIconButton(onClick = { vm.toggleFavorite(recipe.id) }, modifier = Modifier.align(Alignment.TopEnd).padding(4.dp).size(40.dp),
-                    colors = IconButtonDefaults.filledIconButtonColors(containerColor = Color.White, contentColor = KitchenTerracotta)) {
-                    Icon(if (saved) Icons.Outlined.Favorite else Icons.Outlined.FavoriteBorder,
-                        if (saved) "Bỏ lưu ${recipe.name}" else "Lưu ${recipe.name}", Modifier.size(20.dp))
+                FilledIconButton(onClick = { vm.toggleFavorite(recipe.id) }, interactionSource = favInteraction,
+                    modifier = Modifier.align(Alignment.TopEnd).padding(4.dp).size(40.dp),
+                    colors = IconButtonDefaults.filledIconButtonColors(containerColor = Color.White, contentColor = favTint)) {
+                    KitchenContentTransition(saved, "disc fav", animateSize = false) { isSaved ->
+                        Icon(if (isSaved) Icons.Outlined.Favorite else Icons.Outlined.FavoriteBorder,
+                            if (isSaved) "Bỏ lưu ${recipe.name}" else "Lưu ${recipe.name}", Modifier.size(20.dp))
+                    }
                 }
             }
             Text(recipe.name, style = MaterialTheme.typography.titleSmall, color = KitchenInk)

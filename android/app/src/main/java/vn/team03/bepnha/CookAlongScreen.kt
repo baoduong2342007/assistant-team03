@@ -2,7 +2,7 @@ package vn.team03.bepnha
 
 import androidx.activity.compose.LocalActivity
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.snap
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -49,9 +49,10 @@ import vn.team03.bepnha.voice.rememberMicPermission
         onDispose { view.keepScreenOn = false }
     }
     val step = session.step
+    val motion = rememberMotionEnabled()
     val progress = animateFloatAsState(
         (session.index + 1f) / session.steps.size,
-        tween(ComponentMotionMillis),
+        if (motion) progressSpring else snap(),
         label = "cook step progress",
     )
     val back: @Composable () -> Unit = {

@@ -43,6 +43,8 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
     var screen by mutableStateOf(Screen.TODAY); private set
     var sheet by mutableStateOf<PlannerSheet?>(null); private set
     internal var sheetVersion by mutableIntStateOf(0); private set
+    internal var sheetSessionId by mutableIntStateOf(0); private set
+    private var returnToConflictReview = false
     internal var notificationVersion by mutableIntStateOf(0); private set
     var now by mutableLongStateOf(System.currentTimeMillis()); private set
     var message by mutableStateOf<String?>(null); private set
@@ -216,19 +218,45 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
         meal: Meal = state.meal,
         diet: DietProfile = state.diet,
     ): RecipeAssessment = engine.evaluator.assessRecipe(recipe, diet, PlannerEngine.key(date, meal))
+    fun assessMeal(
+        date: LocalDate = state.date,
+        meal: Meal = state.meal,
+        diet: DietProfile = state.diet,
+    ): MealAssessment {
+        val key = PlannerEngine.key(date, meal)
+        if (!engine.validPlan(state.plans[key].orEmpty(), meal)) return MealAssessment(emptyList(), emptyList())
+        return engine.evaluator.assessMeal(engine.menu(state, date, meal), diet, state.profile.people, engine, key)
+    }
     fun recipeNutrition(recipe: Recipe): RecipeNutrition = engine.evaluator.recipeNutrition(recipe)
     /** Detailed conflict audit across the 7-day plan for [diet]. */
     fun weekConflicts(diet: DietProfile = state.diet): List<MealConflictSummary> =
         engine.evaluator.auditWeek(state, days, engine, diet)
     /** How many planned meals this week contain a dish that conflicts with [diet]. */
     fun mealsOutsideDiet(diet: DietProfile = state.diet): Int = weekConflicts(diet).count { it.hasHardConflict }
-    fun dayConflictCount(date: LocalDate, meal: Meal = state.meal): Int {
-        val key = PlannerEngine.key(date, meal)
-        if (!engine.validPlan(state.plans[key].orEmpty(), meal)) return 0
-        return engine.menu(state, date, meal).count { engine.evaluator.assessRecipe(it, state.diet, key).blocked }
+    fun dayConflictCount(date: LocalDate, meal: Meal? = state.meal): Int {
+        val mealsToCheck = if (meal != null) listOf(meal) else engine.meals
+        return mealsToCheck.sumOf { targetMeal ->
+            val key = PlannerEngine.key(date, targetMeal)
+            if (!engine.validPlan(state.plans[key].orEmpty(), targetMeal)) 0
+            else {
+                val assessment = engine.evaluator.assessMeal(
+                    engine.menu(state, date, targetMeal),
+                    state.diet,
+                    state.profile.people,
+                    engine,
+                    key,
+                )
+                assessment.dishAssessments.count { it.blocked } +
+                    assessment.mealIssues.count { it.severity == IssueSeverity.BLOCK }
+            }
+        }
     }
-    fun openConflictReview() { presentSheet(PlannerSheet.ConflictReview) }
-    fun openMealSwap(date: LocalDate, meal: Meal, index: Int) {
+    fun openConflictReview() {
+        returnToConflictReview = false
+        presentSheet(PlannerSheet.ConflictReview)
+    }
+    fun openMealSwap(date: LocalDate, meal: Meal, index: Int, fromConflictReview: Boolean = false) {
+        returnToConflictReview = fromConflictReview
         if (date in days) update(state.copy(date = date, meal = meal))
         presentSheet(PlannerSheet.Swap(index))
     }
@@ -357,10 +385,11 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
     }
     fun selectDate(date: LocalDate) { if (date in days) update(state.copy(date = date)) }
     fun selectMeal(meal: Meal) { update(state.copy(meal = meal)) }
-    fun openRecipe(id: String) { if (id in engine.recipes) presentSheet(PlannerSheet.RecipeDetail(id)) }
-    fun openSwap(index: Int) { presentSheet(PlannerSheet.Swap(index)) }
-    fun openReminders() { presentSheet(PlannerSheet.Reminder) }
+    fun openRecipe(id: String) { if (id in engine.recipes) { returnToConflictReview = false; presentSheet(PlannerSheet.RecipeDetail(id)) } }
+    fun openSwap(index: Int) { returnToConflictReview = false; presentSheet(PlannerSheet.Swap(index)) }
+    fun openReminders() { returnToConflictReview = false; presentSheet(PlannerSheet.Reminder) }
     private fun presentSheet(content: PlannerSheet) {
+        if (sheet == null) sheetSessionId++
         sheetVersion++
         sheet = content
     }
@@ -379,6 +408,7 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
                 }
                 assistantRecipeId = recipe.id
                 returnRecipeId = recipe.id
+                returnToConflictReview = false
                 sheet = null
             }
             return
@@ -386,6 +416,7 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
         returnRecipeId = (sheet as? PlannerSheet.RecipeDetail)?.id
         assistantRecipeId = returnRecipeId
         assistantOrigin = screen
+        returnToConflictReview = false
         sheet = null
         assistantVisible = true
         voiceNotice = null
@@ -416,6 +447,7 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
     fun startCookAlong(date: LocalDate = state.date, meal: Meal = state.meal) {
         if (date !in days) return
         if (assistantVisible) finishAssistant(restoreRecipe = false)
+        returnToConflictReview = false
         sheet = null
         if (state.date != date || state.meal != meal) update(state.copy(date = date, meal = meal))
         val steps = CookAlongPlan.steps(engine, state, date, meal)
@@ -936,7 +968,17 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
         assistantConfigured -> listOf("Lên thực đơn cả tuần, ăn nhẹ và nấu nhanh", "Tủ lạnh có thịt heo, trứng và rau muống. Tối mai nấu gì?", "Tối mai nấu canh chua cá nhé")
         else -> listOf("Đổi món mặn", "Món nấu nhanh", "Nấu món nào trước?")
     }
-    fun dismissSheet() { sheet = null }
+    fun dismissSheet(closeAll: Boolean = false) {
+        if (!closeAll && sheet is PlannerSheet.Swap && returnToConflictReview) {
+            returnToConflictReview = false
+            if (weekConflicts().isNotEmpty()) {
+                presentSheet(PlannerSheet.ConflictReview)
+                return
+            }
+        }
+        returnToConflictReview = false
+        sheet = null
+    }
     fun clearMessage(shown: String) { if (message == shown) message = null }
     fun showMessage(text: String) { message = text }
 
@@ -947,7 +989,14 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
             message = "Không thể lưu ngay: ${assessment.hardConflicts.first().message}."
             return
         }
-        update(engine.swap(state, index, id)); sheet = null
+        val shouldReturn = returnToConflictReview
+        returnToConflictReview = false
+        update(engine.swap(state, index, id))
+        if (shouldReturn && weekConflicts().isNotEmpty()) {
+            presentSheet(PlannerSheet.ConflictReview)
+        } else {
+            sheet = null
+        }
         message = when {
             assessment.blocked -> "Đã đổi sang ${recipe.name} (lưu ý: ${assessment.hardConflicts.first().message})."
             assessment.hasAnyNotice -> "Đã đổi món. Lưu ý: ${assessment.issues.first().message}."
@@ -1136,6 +1185,7 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
         if (date in days) update(state.copy(date = date, meal = meal))
         if (assistantVisible) finishAssistant(restoreRecipe = false)
         exitCookAlong()
+        returnToConflictReview = false
         sheet = null; screen = if (intent.getStringExtra("screen") == "shopping") Screen.SHOPPING else Screen.COOK
     }
     internal fun backDestination(): PlannerPage? = when {
@@ -1146,7 +1196,7 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
         else -> null
     }
     fun back(): Boolean {
-        if (sheet != null) { sheet = null; return true }
+        if (sheet != null) { dismissSheet(); return true }
         if (cookAlong != null) { exitCookAlong(); return true }
         if (assistantVisible) { closeAssistant(); return true }
         if (screen != Screen.TODAY) { screen = Screen.TODAY; return true }

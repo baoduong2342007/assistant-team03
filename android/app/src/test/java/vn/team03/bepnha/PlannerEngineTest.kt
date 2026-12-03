@@ -269,4 +269,29 @@ class PlannerEngineTest {
         assertTrue(spec.sameAs(parsed.getValue("shopping:$day")))
         assertEquals(ReminderSpec.KIND_MEAL, restored.getValue("meal:${PlannerEngine.key(day, Meal.DINNER)}").kind)
     }
+
+    @Test fun trayFridgeSearchReportsHiddenCountAndReasonsWhenLimitedByTimeOrCost() {
+        val timeLimited = engine.suggestTraysDetailed(listOf("thịt heo"), Meal.DINNER, diet = DietProfile(maxMinutes = 20))
+        assertTrue(timeLimited.trays.isEmpty())
+        assertTrue(timeLimited.hiddenCount > 0)
+        assertTrue(timeLimited.hiddenReasons.toString(), timeLimited.hiddenReasons.any { it.contains("vượt giới hạn 20 phút") })
+
+        val costLimited = engine.suggestTraysDetailed(listOf("cá"), Meal.DINNER, diet = DietProfile(maxCost = 30_000L))
+        assertTrue(costLimited.trays.isEmpty())
+        assertTrue(costLimited.hiddenCount > 0)
+        assertTrue(costLimited.hiddenReasons.toString(), costLimited.hiddenReasons.any { it.contains("vượt giới hạn") })
+    }
+
+    @Test fun trayCostLimitRoundingPreservesExactRoundedBoundaryForNonFourPersonMeals() {
+        val customRecords = listOf(
+            recipe("m1", RecipeKind.MAIN, 10, 50_001L, "Thịt ba chỉ"),
+            recipe("s1", RecipeKind.SOUP, 10, 25_000L, "Cải xanh"),
+            recipe("v1", RecipeKind.VEG, 10, 25_000L, "Rau muống"),
+        )
+        val local = PlannerEngine(customRecords.associateBy { it.id }, listOf(listOf("m1", "s1", "v1")))
+        // (50001 + 25000 + 25000) * 1 / 4.0 = 25000.25 -> roundToLong() == 25000L
+        assertEquals(25_000L, local.cost(customRecords, 1))
+        val result = local.suggestTraysDetailed(listOf("thịt heo"), Meal.DINNER, people = 1, diet = DietProfile(maxCost = 25_000L))
+        assertEquals(1, result.trays.size)
+    }
 }

@@ -67,25 +67,77 @@ object CustomRequirementParser {
     )
 
     private val medicalTerms = listOf("tieu duong", "dai thao duong", "huyet ap", "gout", "gut", "suy than", "mo mau", "da day", "gan nhiem mo")
+    private val medicalRegexes = medicalTerms.map { Regex("\\b${Regex.escape(it)}\\b") }
+    private val negPrefix = Regex("""\b(?:khong|tranh|kieng|han che|bo|dung)\b""")
+    private val tagNegPrefix = Regex("""\b(?:khong|chua|tranh|kieng|dung|bo)\b""")
+    private val clauseSplit = Regex("""[,.;]|\b(?:nhung|ma|va)\b""")
+    private val fryRegex = Regex("""\b(?:chien|ran|ap chao)\b""")
+    private val stirFryRegex = Regex("""\b(?:xao)\b""")
+    private val braiseRegex = Regex("""\b(?:kho|rim)\b""")
+    private val grillRegex = Regex("""\b(?:nuong)\b""")
+    private val boilRegex = Regex("""\b(?:luoc)\b""")
+    private val steamRegex = Regex("""\b(?:hap)\b""")
+    private val soupRegex = Regex("""\b(?:canh)\b""")
+    private val preferSignalRegex = Regex("""\b(?:uu tien|thich|chi)\b""")
+    private val lowSugarRegex = Regex("""\b(?:it duong|giam duong|khong duong|han che duong)\b""")
+    private val lowSaltRegex = Regex("""\b(?:it muoi|an nhat|giam muoi|giam man|it man)\b""")
+    private val softRegex = Regex("""\b(?:mem|de nhai)\b""")
+    private val lowFatRegex = Regex("""\b(?:it dau mo|it dau|it beo|giam dau mo)\b""")
+    private val vegetarianRegex = Regex("""\b(?:an chay|mon chay)\b""")
+    private val leadNegStripRegex = Regex("""^(?:khong an|khong dung|khong bo|tranh|kieng|di ung|bo|khong)\s+""")
 
-    fun parse(rawText: String, recipes: Collection<Recipe> = emptyList()): ParsedRequirement {
+    private class CachedCatalog(
+        val recipeIds: List<String>,
+        val rules: MealPlanning,
+        val ingredientNames: List<String>,
+    )
+
+    @Volatile private var cachedCatalog: CachedCatalog? = null
+    private val cacheLock = Any()
+
+    private fun catalogFor(recipes: Collection<Recipe>, providedRules: MealPlanning?): Pair<MealPlanning, List<String>> {
+        val ids = recipes.map { it.id }
+        val existing = cachedCatalog
+        if (providedRules == null && existing != null && existing.recipeIds == ids) {
+            return existing.rules to existing.ingredientNames
+        }
+        val rules = providedRules ?: MealPlanning(recipes.associateBy { it.id })
+        val names = if (existing != null && existing.recipeIds == ids) existing.ingredientNames
+        else recipes.flatMap { it.ingredients }.map { it.name }.distinct()
+        synchronized(cacheLock) {
+            cachedCatalog = CachedCatalog(ids, rules, names)
+        }
+        return rules to names
+    }
+
+    private fun findUnnegated(regex: Regex, norm: String): MatchResult? =
+        regex.findAll(norm).firstOrNull { match ->
+            val before = norm.substring(0, match.range.first)
+            val clauseStart = clauseSplit.findAll(before).lastOrNull()?.range?.last?.plus(1) ?: 0
+            !tagNegPrefix.containsMatchIn(before.substring(clauseStart))
+        }
+
+    fun parse(
+        rawText: String,
+        recipes: Collection<Recipe> = emptyList(),
+        rules: MealPlanning? = null,
+    ): ParsedRequirement {
         val clean = rawText.trim()
         val norm = MealPlanning.normalize(clean)
         if (norm.isBlank()) return ParsedRequirement.Unparsed(clean)
 
         // Never auto-map medical diagnoses into a simple recipe tag.
-        if (medicalTerms.any { Regex("\\b${Regex.escape(it)}\\b").containsMatchIn(norm) }) {
+        if (medicalRegexes.any { it.containsMatchIn(norm) }) {
             return ParsedRequirement.Unparsed(clean)
         }
 
         // 1. Cooking method exclusions: "không chiên", "tránh đồ chiên rán", "không chiên xào"...
-        val negPrefix = Regex("""\b(?:khong|tranh|kieng|han che|bo|dung)\b""")
         if (negPrefix.containsMatchIn(norm)) {
             val excludedMethods = linkedSetOf<String>()
-            if (Regex("""\b(?:chien|ran|ap chao)\b""").containsMatchIn(norm)) excludedMethods += "fry"
-            if (Regex("""\b(?:xao)\b""").containsMatchIn(norm)) excludedMethods += "stir_fry"
-            if (Regex("""\b(?:kho|rim)\b""").containsMatchIn(norm)) excludedMethods += "braise"
-            if (Regex("""\b(?:nuong)\b""").containsMatchIn(norm)) excludedMethods += "grill"
+            if (fryRegex.containsMatchIn(norm)) excludedMethods += "fry"
+            if (stirFryRegex.containsMatchIn(norm)) excludedMethods += "stir_fry"
+            if (braiseRegex.containsMatchIn(norm)) excludedMethods += "braise"
+            if (grillRegex.containsMatchIn(norm)) excludedMethods += "grill"
             if (excludedMethods.isNotEmpty()) {
                 val label = excludedMethods.mapNotNull(METHOD_LABELS::get).joinToString(", ")
                 return ParsedRequirement.ExcludeCookingMethods(excludedMethods, label)
@@ -94,32 +146,30 @@ object CustomRequirementParser {
 
         // 2. Cooking method preferences: "ưu tiên luộc hấp", "thích món hấp", "chỉ ăn đồ luộc"...
         val preferMethods = linkedSetOf<String>()
-        if (Regex("""\b(?:luoc)\b""").containsMatchIn(norm)) preferMethods += "boil"
-        if (Regex("""\b(?:hap)\b""").containsMatchIn(norm)) preferMethods += "steam"
-        if (Regex("""\b(?:canh)\b""").containsMatchIn(norm) && Regex("""\b(?:uu tien|thich|chi)\b""").containsMatchIn(norm)) preferMethods += "soup"
+        if (boilRegex.containsMatchIn(norm)) preferMethods += "boil"
+        if (steamRegex.containsMatchIn(norm)) preferMethods += "steam"
+        if (soupRegex.containsMatchIn(norm) && preferSignalRegex.containsMatchIn(norm)) preferMethods += "soup"
         if (preferMethods.isNotEmpty() && !negPrefix.containsMatchIn(norm)) {
             val label = preferMethods.mapNotNull(METHOD_LABELS::get).joinToString(", ")
             return ParsedRequirement.PreferCookingMethods(preferMethods, "món $label")
         }
 
-        // 3. Built-in diet tags phrased naturally.
+        // 3. Built-in diet tags phrased naturally (ignore negated phrases such as "không ăn chay").
         when {
-            Regex("""\b(?:it duong|giam duong|khong duong|han che duong)\b""").containsMatchIn(norm) ->
+            findUnnegated(lowSugarRegex, norm) != null ->
                 return ParsedRequirement.RequireTag("low_sugar", "ít đường")
-            Regex("""\b(?:it muoi|an nhat|giam muoi|giam man|it man)\b""").containsMatchIn(norm) ->
+            findUnnegated(lowSaltRegex, norm) != null ->
                 return ParsedRequirement.RequireTag("low_salt", "ít muối")
-            Regex("""\b(?:mem|de nhai)\b""").containsMatchIn(norm) ->
+            findUnnegated(softRegex, norm) != null ->
                 return ParsedRequirement.RequireTag("soft", "mềm, dễ nhai")
-            Regex("""\b(?:it dau mo|it dau|it beo|giam dau mo)\b""").containsMatchIn(norm) ->
+            findUnnegated(lowFatRegex, norm) != null ->
                 return ParsedRequirement.RequireTag("low_fat", "ít dầu mỡ")
-            Regex("""\b(?:an chay|mon chay)\b""").containsMatchIn(norm) ->
+            findUnnegated(vegetarianRegex, norm) != null ->
                 return ParsedRequirement.RequireTag("vegetarian", "ăn chay")
         }
 
         // 4. Allergen or known ingredient exclusions ("không ăn hành", "tránh đậu phộng", "dị ứng cá"...).
-        val stripped = norm
-            .replace(Regex("""^(?:khong an|khong dung|khong bo|tranh|kieng|di ung|bo|khong)\s+"""), "")
-            .trim()
+        val stripped = norm.replace(leadNegStripRegex, "").trim()
         if (stripped.isNotBlank()) {
             DietProfile.ALLERGEN_LABELS.entries.firstOrNull { (code, label) ->
                 stripped == code || stripped == MealPlanning.normalize(label)
@@ -127,9 +177,9 @@ object CustomRequirementParser {
                 return ParsedRequirement.ExcludeAllergen(code, label)
             }
             if (recipes.isNotEmpty()) {
-                val rules = MealPlanning(recipes.associateBy { it.id })
-                val matched = rules.ingredientNames(listOf(stripped)).ifEmpty {
-                    recipes.flatMap { it.ingredients }.map { it.name }.distinct()
+                val (cachedRules, ingredientNames) = catalogFor(recipes, rules)
+                val matched = cachedRules.ingredientNames(listOf(stripped)).ifEmpty {
+                    ingredientNames
                         .filter { MealPlanning.normalize(it) == stripped || MealPlanning.normalize(it).startsWith("$stripped ") }
                         .toSet()
                 }
@@ -143,8 +193,12 @@ object CustomRequirementParser {
     }
 
     /** Short Vietnamese preview explaining whether the app can automatically verify [rawText]. */
-    fun previewStatus(rawText: String, recipes: Collection<Recipe> = emptyList()): Pair<Boolean, String> =
-        when (val parsed = parse(rawText, recipes)) {
+    fun previewStatus(
+        rawText: String,
+        recipes: Collection<Recipe> = emptyList(),
+        rules: MealPlanning? = null,
+    ): Pair<Boolean, String> =
+        when (val parsed = parse(rawText, recipes, rules)) {
             is ParsedRequirement.ExcludeCookingMethods -> true to "App hiểu quy tắc: tránh món ${parsed.label}."
             is ParsedRequirement.PreferCookingMethods -> true to "App hiểu quy tắc: chọn ${parsed.label}."
             is ParsedRequirement.ExcludeAllergen -> true to "App hiểu quy tắc: tránh nhóm dị ứng ${parsed.label}."

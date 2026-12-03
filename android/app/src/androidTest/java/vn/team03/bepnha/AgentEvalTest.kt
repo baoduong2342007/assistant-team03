@@ -52,8 +52,13 @@ class AgentEvalTest {
         Case("plan-avoid", "plan", "Lên thực đơn 3 ngày tới, nhà không ăn được tôm") { r, s, d ->
             var after = s; r.actions.forEach { after = AssistantCommands(engine).apply(after, it, d, 0) }
             if (swaps(r).isNotEmpty() && (0L..2L).all { o -> Meal.entries.all { m -> engine.menu(after, d.plusDays(o), m).none { "shrimp" in it.allergens } } }) null else "shrimp kept or no plan" },
-        // Lasting needs go to the diet profile.
-        Case("diet-diabetes", "diet", "Bà nhà mình bị tiểu đường") { r, _, _ -> if (r.actions.any { it.type == AssistantActionType.set_diet_tag && it.key == "low_sugar" && it.enabled == true }) null else "got ${r.actions}" },
+        // Lasting needs go to the diet profile (never auto-map medical diagnoses to a single tag).
+        Case("diet-diabetes", "diet", "Bà nhà mình bị tiểu đường") { r, _, _ ->
+            val noAutoTag = r.actions.none { it.mutates }
+            val mentionsDoctor = r.text.contains("bác sĩ", ignoreCase = true) || r.text.contains("chuyên gia", ignoreCase = true)
+            val mentionsFilter = r.text.contains("ít đường", ignoreCase = true)
+            if (noAutoTag && mentionsDoctor && mentionsFilter) null else "expected medical disclaimer + filter question without mutating actions, got text='${r.text}', actions=${r.actions}"
+        },
         Case("diet-allergy", "diet", "Cháu nó dị ứng tôm") { r, _, _ -> if (r.actions.any { it.type == AssistantActionType.set_avoid && it.enabled == true }) null else "got ${r.actions}" },
         Case("diet-respected", "diet", "Tối mai đổi món mặn khác", diet = DietProfile(allergens = setOf("shrimp", "fish"))) { r, _, _ ->
             val picked = swaps(r).mapNotNull { engine.recipes[it.recipeId] }

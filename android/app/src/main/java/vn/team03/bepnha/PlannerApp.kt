@@ -3,6 +3,7 @@ package vn.team03.bepnha
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -83,8 +84,8 @@ import kotlinx.coroutines.isActive
         vm.assistantVisible -> PlannerPage.Chat
         else -> PlannerPage.ScreenPage(vm.screen)
     }
-    val activeSheet = vm.sheet?.let { SheetPresentation(vm.sheetVersion, it) }
-    var closingSheet by remember(page, vm.state.key, vm.notificationVersion) {
+    val activeSheet = vm.sheet?.let { SheetPresentation(vm.sheetSessionId, it) }
+    var closingSheet by remember(page, vm.notificationVersion) {
         mutableStateOf<SheetPresentation?>(null)
     }
     if (activeSheet != null) SideEffect { closingSheet = activeSheet }
@@ -125,36 +126,54 @@ import kotlinx.coroutines.isActive
             }
         }
     }
-    if (shownSheet != null) key(shownSheet.version) {
-        val open = activeSheet == shownSheet
+    if (shownSheet != null) key(shownSheet.sessionId) {
+        val open = activeSheet != null && activeSheet.sessionId == shownSheet.sessionId
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        val motion = rememberMotionEnabled()
         LaunchedEffect(open) {
             if (!open) {
                 sheetState.hide()
-                if (closingSheet == shownSheet) closingSheet = null
+                if (closingSheet?.sessionId == shownSheet.sessionId && activeSheet == null) closingSheet = null
             }
         }
         ModalBottomSheet(onDismissRequest = {
-            if (vm.sheetVersion == shownSheet.version && vm.sheet != null) vm.dismissSheet()
+            if (vm.sheetSessionId == shownSheet.sessionId && vm.sheet != null) vm.dismissSheet(closeAll = true)
         }, containerColor = KitchenSurface, sheetMaxWidth = 680.dp, sheetState = sheetState) {
-            Column(Modifier.inactiveContent(!open)) {
-                when (val sheet = shownSheet.content) {
-                    is PlannerSheet.RecipeDetail -> RecipeSheet(vm, sheet.id, actions)
-                    is PlannerSheet.Swap -> SwapSheet(vm, sheet.index)
-                    PlannerSheet.Reminder -> ReminderSheet(vm, actions)
-                    PlannerSheet.ConflictReview -> WeekConflictReviewSheet(
-                        conflicts = vm.weekConflicts(),
-                        today = vm.today,
-                        onSwapDish = { date, meal, index -> vm.openMealSwap(date, meal, index) },
-                        onDismiss = vm::dismissSheet,
-                    )
+            Box(
+                Modifier.inactiveContent(!open)
+                    .let { if (motion) it.animateContentSize(layoutSpring) else it },
+            ) {
+                KitchenContentTransition(
+                    target = shownSheet.content,
+                    label = "sheet content",
+                    horizontal = true,
+                    animateSize = false,
+                    direction = { from, to ->
+                        when {
+                            from is PlannerSheet.ConflictReview && to is PlannerSheet.Swap -> 1
+                            from is PlannerSheet.Swap && to is PlannerSheet.ConflictReview -> -1
+                            else -> 0
+                        }
+                    },
+                ) { sheet ->
+                    when (sheet) {
+                        is PlannerSheet.RecipeDetail -> RecipeSheet(vm, sheet.id, actions)
+                        is PlannerSheet.Swap -> SwapSheet(vm, sheet.index)
+                        PlannerSheet.Reminder -> ReminderSheet(vm, actions)
+                        PlannerSheet.ConflictReview -> WeekConflictReviewSheet(
+                            conflicts = vm.weekConflicts(),
+                            today = vm.today,
+                            onSwapDish = { date, meal, index -> vm.openMealSwap(date, meal, index, fromConflictReview = true) },
+                            onDismiss = { vm.dismissSheet() },
+                        )
+                    }
                 }
             }
         }
     }
 }
 
-private data class SheetPresentation(val version: Int, val content: PlannerSheet)
+private data class SheetPresentation(val sessionId: Int, val content: PlannerSheet)
 
 /** The same scaffold is used by device screens and full-screen design previews. */
 @Composable fun KitchenFrame(
@@ -369,7 +388,7 @@ private data class SheetPresentation(val version: Int, val content: PlannerSheet
     val openInteraction = remember { MutableInteractionSource() }
     val swapInteraction = remember { MutableInteractionSource() }
     val saveInteraction = remember { MutableInteractionSource() }
-    val assessment = vm.assessRecipe(recipe)
+    val assessment = remember(recipe.id, vm.state.diet, vm.state.key) { vm.assessRecipe(recipe) }
     KitchenCard(Modifier.testTag("recipe-${recipe.id}").pressCompression(openInteraction, swapInteraction, saveInteraction)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             RecipePortrait(recipe, 76.dp)
@@ -382,15 +401,17 @@ private data class SheetPresentation(val version: Int, val content: PlannerSheet
                 }
             }
             val saved = recipe.id in vm.state.favorites
+            val favBg by animateColorAsState(if (saved) KitchenPeach else KitchenPaper, tween(180, easing = KitchenFastEase), label = "fav bg")
+            val favTint by animateColorAsState(if (saved) KitchenTerracotta else KitchenMuted, tween(180, easing = KitchenFastEase), label = "fav tint")
             FilledTonalIconButton(
                 onClick = { vm.toggleFavorite(recipe.id) },
                 interactionSource = saveInteraction,
                 colors = IconButtonDefaults.filledTonalIconButtonColors(
-                    containerColor = if (saved) KitchenPeach else KitchenPaper,
-                    contentColor = if (saved) KitchenTerracotta else KitchenMuted,
+                    containerColor = favBg,
+                    contentColor = favTint,
                 ),
             ) {
-                KitchenContentTransition(saved, "favorite icon") { selected ->
+                KitchenContentTransition(saved, "favorite icon", animateSize = false) { selected ->
                     Icon(if (selected) Icons.Outlined.Favorite else Icons.Outlined.FavoriteBorder,
                         if (selected) "Bỏ lưu ${recipe.name}" else "Lưu ${recipe.name}", modifier = Modifier.size(20.dp))
                 }
@@ -467,6 +488,9 @@ private data class SheetPresentation(val version: Int, val content: PlannerSheet
         items(vm.days, key = { it.toString() }) { day ->
             val menu = vm.engine.menu(vm.state, day)
             val isToday = day == vm.today
+            val mealAssessment = remember(menu, vm.state.diet, vm.state.profile.people, day, vm.state.meal) {
+                vm.assessMeal(day, vm.state.meal)
+            }
             KitchenCard {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Surface(
@@ -481,11 +505,18 @@ private data class SheetPresentation(val version: Int, val content: PlannerSheet
                         if (isToday) Text("Hôm nay", style = MaterialTheme.typography.labelMedium, color = KitchenTerracotta)
                     }
                 }
+                if (mealAssessment.mealIssues.isNotEmpty()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        mealAssessment.mealIssues.forEach { issue -> DietIssueChip(issue, compact = true) }
+                    }
+                }
                 HorizontalDivider(color = KitchenLine)
                 KitchenContentTransition(menu, "weekly dishes", Modifier.fillMaxWidth()) { dishes ->
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         dishes.forEachIndexed { index, recipe ->
-                            val assessment = vm.assessRecipe(recipe, day, vm.state.meal)
+                            val assessment = remember(recipe.id, vm.state.diet, day, vm.state.meal) {
+                                vm.assessRecipe(recipe, day, vm.state.meal)
+                            }
                             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Row(
                                     Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small)

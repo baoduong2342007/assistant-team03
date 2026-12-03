@@ -189,6 +189,9 @@ class AssistantCommands(private val engine: PlannerEngine) {
                 val parts = action.option?.split('|').orEmpty()
                 val severity = RequirementSeverity.from(parts.getOrNull(0))
                 val scope = RequirementScope.from(parts.getOrNull(1))
+                if (scope == RequirementScope.MEAL_ONLY) {
+                    requireMeal(state, action.date, action.meal, today)
+                }
                 val mealKey = if (scope == RequirementScope.MEAL_ONLY) PlannerEngine.key(action.date, action.meal) else null
                 val normRaw = MealPlanning.normalize(raw)
                 val existing = state.diet.customRequirements.filterNot {

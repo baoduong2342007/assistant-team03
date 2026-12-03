@@ -6,6 +6,8 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import java.text.Normalizer
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 data class NutritionSource(
@@ -111,12 +113,41 @@ class NutritionRepository(
     override val datasetVersion: String get() = dataset.datasetVersion
     override val sugarCriteria: SugarCriteria get() = dataset.sugarCriteria
 
-    private val byExactName: Map<String, IngredientNutrition> = dataset.items.associateBy { it.name }
-    private val byNormalized: Map<String, IngredientNutrition> = buildMap {
+    private data class IndexedEntry(
+        val item: IngredientNutrition,
+        val isPrimaryName: Boolean,
+        val origTokens: List<String>,
+        val normTokens: List<String>,
+        val normLength: Int,
+    )
+
+    private val entries: List<IndexedEntry> = dataset.items.flatMap { item ->
+        buildList {
+            add(true to item.name)
+            item.aliases.forEach { add(false to it) }
+        }.mapNotNull { (isPrimary, label) ->
+            val orig = tokenize(label)
+            val norm = orig.map { MealPlanning.normalize(it) }
+            if (orig.isEmpty()) null else IndexedEntry(item, isPrimary, orig, norm, norm.joinToString(" ").length)
+        }
+    }
+
+    private val byExactLower: Map<String, IngredientNutrition> = buildMap {
+        dataset.items.forEach { item -> put(collapseLower(item.name), item) }
+        dataset.items.forEach { item -> item.aliases.forEach { alias -> putIfAbsent(collapseLower(alias), item) } }
+    }
+
+    private val byNormalized: Map<String, List<IndexedEntry>> = buildMap<String, MutableList<IndexedEntry>> {
+        this@NutritionRepository.entries.forEach { entry ->
+            getOrPut(entry.normTokens.joinToString(" ")) { mutableListOf() }.add(entry)
+        }
         dataset.items.forEach { item ->
-            put(MealPlanning.normalize(item.name), item)
-            put(MealPlanning.normalize(item.id.replace('_', ' ')), item)
-            item.aliases.forEach { alias -> putIfAbsent(MealPlanning.normalize(alias), item) }
+            val idKey = MealPlanning.normalize(item.id.replace('_', ' '))
+            val orig = tokenize(item.name)
+            val norm = orig.map { MealPlanning.normalize(it) }
+            if (idKey.isNotBlank() && orig.isNotEmpty()) {
+                getOrPut(idKey) { mutableListOf() }.add(IndexedEntry(item, true, orig, norm, norm.joinToString(" ").length))
+            }
         }
     }
     private val externalCache = LinkedHashMap<String, IngredientNutrition?>()
@@ -125,17 +156,61 @@ class NutritionRepository(
     override fun allItems(): List<IngredientNutrition> = dataset.items
 
     override fun findIngredient(query: String, cookingMethod: String?, brand: String?): IngredientNutrition? {
-        byExactName[query]?.let { return it }
-        val norm = MealPlanning.normalize(query)
+        val exactKey = collapseLower(query)
+        if (exactKey.isBlank()) return null
+        byExactLower[exactKey]?.let { return it }
+
+        val qOrig = tokenize(query)
+        val qNorm = qOrig.map { MealPlanning.normalize(it) }
+        val norm = qNorm.joinToString(" ")
         if (norm.isBlank()) return null
-        byNormalized[norm]?.let { return it }
-        // Substring fallback on normalized catalog names (longest match first).
-        dataset.items
-            .sortedByDescending { it.name.length }
-            .firstOrNull { item ->
-                val itemNorm = MealPlanning.normalize(item.name)
-                norm in itemNorm || itemNorm in norm || item.aliases.any { norm in MealPlanning.normalize(it) }
-            }?.let { return it }
+
+        byNormalized[norm]?.firstOrNull { entry ->
+            entry.origTokens.size == qOrig.size &&
+                qOrig.indices.all { i -> tokensCompatible(qOrig[i], qNorm[i], entry.origTokens[i], entry.normTokens[i]) }
+        }?.let { return it.item }
+
+        // Word-boundary fallback: match contiguous whole words without matching substrings inside unrelated words.
+        data class Candidate(
+            val item: IngredientNutrition,
+            val startsAtZero: Boolean,
+            val coverage: Double,
+            val isPrimaryName: Boolean,
+            val lengthDiff: Int,
+            val entryLength: Int,
+        )
+        val best = entries.mapNotNull { entry ->
+            val cOrig = entry.origTokens
+            val cNorm = entry.normTokens
+            val matchStart = when {
+                qNorm.size <= cNorm.size -> (0..(cNorm.size - qNorm.size)).firstOrNull { start ->
+                    qNorm.indices.all { k -> tokensCompatible(qOrig[k], qNorm[k], cOrig[start + k], cNorm[start + k]) }
+                }
+                cNorm.size >= 2 -> (0..(qNorm.size - cNorm.size)).firstOrNull { start ->
+                    cNorm.indices.all { k -> tokensCompatible(qOrig[start + k], qNorm[start + k], cOrig[k], cNorm[k]) }
+                }
+                else -> null
+            } ?: return@mapNotNull null
+            val matchedWords = minOf(qNorm.size, cNorm.size)
+            val totalWords = maxOf(qNorm.size, cNorm.size)
+            Candidate(
+                item = entry.item,
+                startsAtZero = matchStart == 0,
+                coverage = matchedWords.toDouble() / totalWords,
+                isPrimaryName = entry.isPrimaryName,
+                lengthDiff = abs(entry.normLength - norm.length),
+                entryLength = entry.normLength,
+            )
+        }.minWithOrNull(
+            compareByDescending<Candidate> { it.startsAtZero }
+                .thenByDescending { it.coverage }
+                .thenByDescending { it.isPrimaryName }
+                .thenBy { it.lengthDiff }
+                .thenBy { it.entryLength }
+                .thenBy { it.item.name },
+        )
+        if (best != null) return best.item
+
         val client = externalClient ?: return null
         val cacheKey = listOf(norm, cookingMethod.orEmpty(), brand.orEmpty()).joinToString("|")
         synchronized(externalCache) {
@@ -147,6 +222,24 @@ class NutritionRepository(
             externalCache[cacheKey] = fetched
         }
         return fetched
+    }
+
+    private fun collapseLower(text: String): String =
+        Normalizer.normalize(text.lowercase(PlannerEngine.locale), Normalizer.Form.NFC)
+            .trim()
+            .replace(Regex("\\s+"), " ")
+
+    private fun tokenize(text: String): List<String> =
+        TOKEN_REGEX.findAll(Normalizer.normalize(text.lowercase(PlannerEngine.locale), Normalizer.Form.NFC))
+            .map { it.value }
+            .filter { MealPlanning.normalize(it).isNotBlank() }
+            .toList()
+
+    private fun tokensCompatible(qOrig: String, qNorm: String, cOrig: String, cNorm: String): Boolean {
+        if (qNorm != cNorm) return false
+        if (qOrig == cOrig) return true
+        // Only allow accent-insensitive match when at least one side has no Vietnamese diacritics.
+        return qOrig == qNorm || cOrig == cNorm
     }
 
     /** Deterministically computes per-serving nutrition for [recipe]. */
@@ -315,6 +408,7 @@ class NutritionRepository(
     }
 
     companion object {
+        private val TOKEN_REGEX = Regex("[\\p{L}\\p{N}]+")
         private fun round1(value: Double): Double = (value * 10.0).roundToInt() / 10.0
 
         fun fromAssets(context: Context): NutritionRepository {
