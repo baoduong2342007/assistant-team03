@@ -21,6 +21,12 @@ class PlannerEngineTest {
         listOf("bread", "porridge"))
     private fun state() = engine.ensureWeek(PlannerState(date = day), day)
 
+    @Test fun mealCaloriesSumDishCaloriesPerServing() {
+        val menu = listOf(records[0].copy(calories = 315), records[3].copy(calories = 85), records[5].copy(calories = 55))
+        assertEquals(455, engine.calories(menu))
+        assertEquals(0, engine.calories(emptyList()))
+    }
+
     @Test fun nativeWeekRetainsSavedChoicesWhenTheDateChanges() {
         val initial = state()
         val futureKey = PlannerEngine.key(day.plusDays(1), Meal.DINNER)

@@ -65,7 +65,7 @@ import java.time.LocalTime
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                             RecipeKindLabel(recipe.kind)
                             Text(recipe.name, style = MaterialTheme.typography.headlineSmall)
-                            Text("${recipe.minutes} phút · $people người", style = MaterialTheme.typography.bodyMedium, color = KitchenMuted)
+                            Text("${recipe.minutes} phút · ${PlannerEngine.caloriesLabel(recipe.calories)}/người · $people người", style = MaterialTheme.typography.bodyMedium, color = KitchenMuted)
                         }
                     }
                     Text(recipe.note, style = MaterialTheme.typography.bodyMedium)
@@ -186,7 +186,7 @@ import java.time.LocalTime
                     RecipePortrait(recipe, 60.dp)
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(recipe.name, style = MaterialTheme.typography.titleMedium)
-                        Text("${recipe.minutes} phút · ~${PlannerEngine.money((recipe.cost * vm.state.profile.people / 4.0).toLong())}",
+                        Text("${recipe.minutes} phút · ${PlannerEngine.caloriesLabel(recipe.calories)} · ~${PlannerEngine.money((recipe.cost * vm.state.profile.people / 4.0).toLong())}",
                             style = MaterialTheme.typography.bodyMedium, color = KitchenMuted)
                     }
                     Icon(Icons.AutoMirrored.Outlined.ArrowForward, null, Modifier.size(18.dp),
@@ -211,25 +211,28 @@ import java.time.LocalTime
         }
     }
 
-    LazyColumn(Modifier.fillMaxWidth().testTag("swap-list"), contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        item { SheetTitle("Đổi món", vm) }
-        item { Text("Chọn món thay cho ${current.name.lowercase(PlannerEngine.locale)}. Danh sách đi chợ và lịch nấu sẽ tự cập nhật.", color = KitchenMuted) }
-        if (fitting.isNotEmpty() && (unverified.isNotEmpty() || conflicted.isNotEmpty())) {
-            item(key = "sec-fit") { Text("Phù hợp với gia đình", style = MaterialTheme.typography.labelLarge, color = KitchenGreen) }
-        }
-        items(fitting, key = { it.first.id }) { (recipe, assessment) ->
-            SwapOptionCard(recipe, assessment, kitchenItemModifier(motion))
-        }
-        if (unverified.isNotEmpty()) {
-            item(key = "sec-unverified") { Text("Chưa đủ dữ liệu kiểm tra", style = MaterialTheme.typography.labelLarge, color = KitchenMuted) }
-            items(unverified, key = { it.first.id }) { (recipe, assessment) ->
+    Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
+        SheetTitle("Đổi món", vm)
+        LazyColumn(Modifier.fillMaxWidth().weight(1f, fill = false).testTag("swap-list"),
+            contentPadding = PaddingValues(top = 8.dp, bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            item { Text("Chọn món thay cho ${current.name.lowercase(PlannerEngine.locale)}. Danh sách đi chợ và lịch nấu sẽ tự cập nhật.", color = KitchenMuted) }
+            if (fitting.isNotEmpty() && (unverified.isNotEmpty() || conflicted.isNotEmpty())) {
+                item(key = "sec-fit") { Text("Phù hợp với gia đình", style = MaterialTheme.typography.labelLarge, color = KitchenGreen) }
+            }
+            items(fitting, key = { it.first.id }) { (recipe, assessment) ->
                 SwapOptionCard(recipe, assessment, kitchenItemModifier(motion))
             }
-        }
-        if (conflicted.isNotEmpty()) {
-            item(key = "sec-conflict") { Text("Không phù hợp / Xung đột hồ sơ", style = MaterialTheme.typography.labelLarge, color = DietConflictInk) }
-            items(conflicted, key = { it.first.id }) { (recipe, assessment) ->
-                SwapOptionCard(recipe, assessment, kitchenItemModifier(motion))
+            if (unverified.isNotEmpty()) {
+                item(key = "sec-unverified") { Text("Chưa đủ dữ liệu kiểm tra", style = MaterialTheme.typography.labelLarge, color = KitchenMuted) }
+                items(unverified, key = { it.first.id }) { (recipe, assessment) ->
+                    SwapOptionCard(recipe, assessment, kitchenItemModifier(motion))
+                }
+            }
+            if (conflicted.isNotEmpty()) {
+                item(key = "sec-conflict") { Text("Không phù hợp / Xung đột hồ sơ", style = MaterialTheme.typography.labelLarge, color = DietConflictInk) }
+                items(conflicted, key = { it.first.id }) { (recipe, assessment) ->
+                    SwapOptionCard(recipe, assessment, kitchenItemModifier(motion))
+                }
             }
         }
     }
@@ -254,33 +257,35 @@ import java.time.LocalTime
     var timeText by rememberSaveable(vm.state.key) { mutableStateOf(vm.state.profile.time(vm.state.meal).toString()) }
     var enabled by rememberSaveable(vm.state.key) { mutableStateOf(vm.reminderEnabled) }
     val time = LocalTime.parse(timeText)
-    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 30.dp),
-        verticalArrangement = Arrangement.spacedBy(20.dp)) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
         SheetTitle("Nhắc mình vào bếp", vm)
-        Text("${vm.state.meal.title}\n${PlannerEngine.fullDate(vm.state.date)}", color = KitchenMuted)
-        Text("Giờ ăn áp dụng cho mọi ${vm.state.meal.title.lowercase()}, không chỉ ngày này.", style = MaterialTheme.typography.bodySmall, color = KitchenMuted)
-        Text("Cả nhà ăn lúc mấy giờ?", style = MaterialTheme.typography.titleMedium)
-        KitchenOutlinedButton(onClick = { actions.pickTime(time) { timeText = it.toString() } },
-            modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp).testTag("meal-time")) {
-            Text(timeText, fontSize = 28.sp, fontWeight = FontWeight.SemiBold)
+        Column(Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(top = 8.dp, bottom = 30.dp),
+            verticalArrangement = Arrangement.spacedBy(20.dp)) {
+            Text("${vm.state.meal.title}\n${PlannerEngine.fullDate(vm.state.date)}", color = KitchenMuted)
+            Text("Giờ ăn áp dụng cho mọi ${vm.state.meal.title.lowercase()}, không chỉ ngày này.", style = MaterialTheme.typography.bodySmall, color = KitchenMuted)
+            Text("Cả nhà ăn lúc mấy giờ?", style = MaterialTheme.typography.titleMedium)
+            KitchenOutlinedButton(onClick = { actions.pickTime(time) { timeText = it.toString() } },
+                modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp).testTag("meal-time")) {
+                Text(timeText, fontSize = 28.sp, fontWeight = FontWeight.SemiBold)
+            }
+            Row(Modifier.fillMaxWidth().heightIn(min = 56.dp)
+                .toggleable(value = enabled, role = Role.Switch, onValueChange = { enabled = it }).testTag("reminder-enabled"),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("Nhắc khi đến giờ chuẩn bị", modifier = Modifier.weight(1f))
+                Switch(checked = enabled, onCheckedChange = null)
+            }
+            PermissionInfo(vm, actions)
+            Text("Lịch nhắc dùng được khi đóng ứng dụng. Chế độ tiết kiệm pin hoặc dừng bắt buộc có thể ảnh hưởng thông báo.",
+                style = MaterialTheme.typography.bodySmall, color = KitchenMuted)
+            KitchenButton(onClick = {
+                vm.saveReminder(time, enabled)
+                if (enabled && !vm.notifications) actions.notifications()
+            }, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)) { Text("Lưu lịch nhắc") }
+            KitchenOutlinedButton(onClick = {
+                val profile = vm.state.profile.with(vm.state.meal, time)
+                actions.calendar(vm.engine.timeline(vm.state.copy(profile = profile)))
+            }, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)) { Text("Thêm vào lịch điện thoại") }
         }
-        Row(Modifier.fillMaxWidth().heightIn(min = 56.dp)
-            .toggleable(value = enabled, role = Role.Switch, onValueChange = { enabled = it }).testTag("reminder-enabled"),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("Nhắc khi đến giờ chuẩn bị", modifier = Modifier.weight(1f))
-            Switch(checked = enabled, onCheckedChange = null)
-        }
-        PermissionInfo(vm, actions)
-        Text("Lịch nhắc dùng được khi đóng ứng dụng. Chế độ tiết kiệm pin hoặc dừng bắt buộc có thể ảnh hưởng thông báo.",
-            style = MaterialTheme.typography.bodySmall, color = KitchenMuted)
-        KitchenButton(onClick = {
-            vm.saveReminder(time, enabled)
-            if (enabled && !vm.notifications) actions.notifications()
-        }, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)) { Text("Lưu lịch nhắc") }
-        KitchenOutlinedButton(onClick = {
-            val profile = vm.state.profile.with(vm.state.meal, time)
-            actions.calendar(vm.engine.timeline(vm.state.copy(profile = profile)))
-        }, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)) { Text("Thêm vào lịch điện thoại") }
     }
 }
 

@@ -29,6 +29,7 @@ class RecipeCatalogTest {
         recipes.forEach { recipe ->
             assertTrue(recipe.id, recipe.name.isNotBlank() && recipe.emoji.isNotBlank() && recipe.note.isNotBlank() && recipe.tip.isNotBlank())
             assertTrue(recipe.id, recipe.minutes > 0 && recipe.cost > 0)
+            assertTrue(recipe.id, recipe.calories in 30..1200)
             assertTrue(recipe.id, recipe.steps.isNotEmpty() && recipe.steps.all { it.isNotBlank() })
             assertTrue(recipe.id, recipe.ingredients.isNotEmpty() && recipe.ingredients.all { it.amount > 0 })
             assertEquals(recipe.id, recipe.ingredients.size, recipe.ingredients.map { it.name }.toSet().size)
@@ -65,6 +66,7 @@ class RecipeCatalogTest {
         assertEquals(7, planned.count { it.meal == Meal.BREAKFAST })
         planned.forEach { assertTrue(engine.validPlan(it.recipeIds, it.meal)) }
         val snapshot = AssistantGateway.snapshot(engine, state, today, Screen.TODAY, null)
+        assertTrue(snapshot.getJSONArray("meals").getJSONObject(0).getInt("calories_per_person") > 0)
         assertEquals(state.plans, AssistantGateway.stateFrom(engine, snapshot).plans)
     }
 

@@ -18,7 +18,10 @@ enum class RecipeKind(val label: String) {
 }
 enum class Screen(val title: String) {
     TODAY("Hôm nay"), PLAN("Thực đơn"), SHOPPING("Đi chợ"), COOK("Vào bếp"), ASK("Hỏi bếp"),
-    FAMILY("Gia đình của bạn"), FAVORITES("Món đã lưu")
+    FAMILY("Gia đình của bạn"), FAVORITES("Món đã lưu");
+
+    val isTopLevel: Boolean get() = this == TODAY || this == PLAN || this == SHOPPING || this == COOK
+    val isDetail: Boolean get() = !isTopLevel
 }
 enum class AskTab(val title: String) { FRIDGE("Tủ lạnh"), CHAT("Trò chuyện"), TIMER("Hẹn giờ") }
 data class Ingredient(val name: String, val amount: Double, val unit: String, val group: String) {
@@ -38,6 +41,8 @@ data class Recipe(
     val cookingMethods: Set<String> = emptySet(),
     /** Base servings the ingredient amounts correspond to (catalog recipes are scaled for 4 people). */
     val servings: Int = 4,
+    /** Estimated kcal per serving. */
+    val calories: Int = 0,
 ) {
     companion object {
         val TAGS = setOf("low_salt", "low_sugar", "soft", "low_fat", "vegetarian")

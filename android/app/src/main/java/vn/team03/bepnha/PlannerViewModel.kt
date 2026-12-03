@@ -2,6 +2,7 @@ package vn.team03.bepnha
 
 import android.app.Application
 import android.content.Intent
+import android.media.AudioManager
 import android.os.SystemClock
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.derivedStateOf
@@ -17,6 +18,7 @@ import vn.team03.bepnha.voice.LiveCookController
 import vn.team03.bepnha.voice.LiveCookEngine
 import vn.team03.bepnha.voice.LiveCookSetup
 import vn.team03.bepnha.voice.LiveCookState
+import vn.team03.bepnha.voice.SpeechState
 import vn.team03.bepnha.voice.VoiceCommand
 import vn.team03.bepnha.voice.VoiceController
 import vn.team03.bepnha.voice.VoiceState
@@ -35,6 +37,9 @@ import kotlinx.coroutines.withContext
 import java.time.LocalDate
 import java.time.LocalTime
 
+private const val CookMediaMuted = "Âm lượng đa phương tiện đang tắt. Hãy tăng âm lượng để nghe hướng dẫn."
+private const val CookTtsUnsupportedBase = "Máy chưa có giọng đọc tiếng Việt. Vào Cài đặt > Chuyển văn bản thành giọng nói để tải tiếng Việt"
+
 class PlannerViewModel(application: Application, private val savedState: SavedStateHandle) : AndroidViewModel(application) {
     val engine = RecipeRepository(application) { cloudAiEnabled }.engine
     private val storage = PlannerStorage(application, engine)
@@ -46,7 +51,9 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
     var appLockError by mutableStateOf<String?>(null); private set
     internal var localDataVersion by mutableIntStateOf(0); private set
     var showWelcome by mutableStateOf(!storage.welcomeSeen()); private set
-    var screen by mutableStateOf(Screen.TODAY); private set
+    private var nav by mutableStateOf(NavigationState())
+    val screen: Screen get() = nav.current
+    internal val navReturning: Boolean get() = nav.returning
     var sheet by mutableStateOf<PlannerSheet?>(null); private set
     internal var sheetVersion by mutableIntStateOf(0); private set
     internal var sheetSessionId by mutableIntStateOf(0); private set
@@ -56,6 +63,20 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
     var message by mutableStateOf<String?>(null); private set
     var notifications by mutableStateOf(ReminderStore.canNotify(application)); private set
     var exactAlarms by mutableStateOf(ReminderStore.canScheduleExact(application)); private set
+
+    private var todayQueryState by mutableStateOf(savedState.get<String>("today-query").orEmpty())
+    var todayQuery: String
+        get() = todayQueryState
+        private set(value) { todayQueryState = value.take(100); savedState["today-query"] = todayQueryState }
+    private var todayCategoryState by mutableStateOf(savedState.get<String?>("today-category"))
+    val todayCategory: String? get() = todayCategoryState
+    private var todayShowAllState by mutableStateOf(savedState.get<Boolean>("today-show-all") ?: false)
+    val todayShowAll: Boolean get() = todayShowAllState
+    val todayBrowsing: Boolean get() = todayShowAllState || todayQueryState.isNotBlank() || todayCategoryState != null
+    val todayBrowseTitle: String
+        get() = RecipeKind.entries.firstOrNull { it.name == todayCategoryState }?.label
+            ?: if (todayShowAllState) "Tất cả công thức" else "Tìm công thức"
+    var planWeekMode by mutableStateOf(savedState.get<Boolean>("plan-week-mode") ?: false); private set
 
     // "Hỏi Bếp Nhà" keeps its drafts and conversation while the user moves between tabs.
     var askTab by mutableStateOf(AskTab.FRIDGE); private set
@@ -146,6 +167,11 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
             voiceController = created
             created.setRate(state.voice.rate)
             viewModelScope.launch { created.state.collect(::onVoice) }
+            viewModelScope.launch {
+                created.speech.collect { speech ->
+                    if (speech == SpeechState.Unsupported && voiceNotice == CookMediaMuted) voiceNotice = null
+                }
+            }
             // Read new replies and pending proposals aloud while the assistant is open.
             viewModelScope.launch {
                 snapshotFlow { assistantHistory.lastOrNull() to assistantProposal }.collect { (last, proposal) -> speakNew(last, proposal) }
@@ -514,7 +540,9 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
         fridgeHiddenReasons = emptyList()
         fridgeLoading = false
         askTab = AskTab.FRIDGE
-        screen = Screen.TODAY
+        exitTodayBrowse()
+        setPlanWeek(false)
+        nav = NavigationState()
         sheet = null
         returnToConflictReview = false
         effect = null
@@ -525,9 +553,47 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
         localDataVersion++
         writes.trySend(LocalWrite.Wipe)
     }
+    fun selectTab(next: Screen) {
+        if (assistantVisible) finishAssistant(restoreRecipe = false)
+        sheet = null
+        if (next == Screen.TODAY) exitTodayBrowse()
+        nav = nav.selectTab(next)
+    }
     fun navigate(next: Screen) {
         if (assistantVisible) finishAssistant(restoreRecipe = false)
-        screen = next
+        sheet = null
+        if (next == Screen.TODAY) exitTodayBrowse()
+        nav = nav.navigate(next)
+    }
+    fun updateTodayQuery(value: String) { todayQuery = value }
+    fun selectTodayCategory(kind: String?) {
+        if (kind == null) {
+            browseAllRecipes()
+        } else {
+            todayCategoryState = kind
+            savedState["today-category"] = kind
+        }
+    }
+    fun browseAllRecipes() {
+        todayShowAllState = true
+        savedState["today-show-all"] = true
+        todayCategoryState = null
+        savedState["today-category"] = null
+    }
+    fun exitTodayBrowse() {
+        todayQuery = ""
+        todayCategoryState = null
+        savedState["today-category"] = null
+        todayShowAllState = false
+        savedState["today-show-all"] = false
+    }
+    fun setPlanWeek(week: Boolean) {
+        planWeekMode = week
+        savedState["plan-week-mode"] = week
+    }
+    fun openWeekPlan() {
+        setPlanWeek(true)
+        navigate(Screen.PLAN)
     }
     fun selectDate(date: LocalDate) { if (date in days) update(state.copy(date = date)) }
     fun selectMeal(meal: Meal) { update(state.copy(meal = meal)) }
@@ -539,7 +605,7 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
         sheetVersion++
         sheet = content
     }
-    fun openAsk(tab: AskTab) { askTab = tab; screen = Screen.ASK }
+    fun openAsk(tab: AskTab) { askTab = tab; navigate(Screen.ASK) }
     fun selectAskTab(tab: AskTab) { if (tab == AskTab.CHAT) openAssistant() else askTab = tab }
     fun openAssistant() {
         if (assistantVisible) {
@@ -609,10 +675,27 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
     }
     fun cookNext() = advance(announce = true)
     fun cookBack() = goBack(announce = true)
+    private fun cookTtsUnsupportedNotice(): String =
+        if (cookUsesLive) "$CookTtsUnsupportedBase, hoặc bấm “Bấm để trò chuyện”." else "$CookTtsUnsupportedBase."
+
     fun readStep() {
         val session = cookAlong ?: return
-        val spoken = CookAlongPlan.spoken(session)
-        if (liveCookOpen) liveCook.say(CookLivePrompt.readStep(AssistantVoice.spoken(spoken))) else voice.speak(AssistantVoice.spoken(spoken))
+        val spoken = AssistantVoice.spoken(CookAlongPlan.spoken(session))
+        if (liveCookOpen) {
+            liveCook.say(CookLivePrompt.readStep(spoken))
+            return
+        }
+        if (voice.speech.value == SpeechState.Unsupported) {
+            voiceNotice = cookTtsUnsupportedNotice()
+            return
+        }
+        val audioManager = getApplication<Application>().getSystemService(AudioManager::class.java)
+        if (audioManager?.getStreamVolume(AudioManager.STREAM_MUSIC) == 0) {
+            voiceNotice = CookMediaMuted
+        } else if (voiceNotice == CookMediaMuted || voiceNotice?.startsWith(CookTtsUnsupportedBase) == true) {
+            voiceNotice = null
+        }
+        voice.speak(spoken)
     }
     fun cookTimer(minutes: Int) { setCookTimer(minutes, announce = true) }
     fun exitCookAlong() {
@@ -948,21 +1031,28 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
                     revisingProposal = null
                     "Các món đã khớp với thực đơn đang dùng."
                 } else reply.text
+                // Screen changes the user did not ask for become buttons, so the reply stays on screen.
+                val (offered, kept) = proposal.actions.zip(proposal.descriptions).partition { (action, _) ->
+                    AssistantLinks.leavesChat(action) &&
+                        !AssistantLinks.requested(turn.prompt, action, engine.recipes[action.recipeId]?.name)
+                }
+                val runnable = proposal.copy(actions = kept.map { it.first }, descriptions = kept.map { it.second })
                 unansweredMessageIds -= turn.messageId
                 assistantHistory = assistantHistory + AssistantChatMessage("assistant", replyText.take(8000),
                     (reply.recipeIds + proposal.actions.filter { it.type == AssistantActionType.open_recipe }.mapNotNull { it.recipeId }).distinct(),
-                    id = responseId, source = reply.source, notice = reply.notice)
-                if (proposal.needsConfirmation) {
+                    id = responseId, source = reply.source, notice = reply.notice,
+                    links = offered.map { it.first }.filter { AssistantLinks.label(it) != null }.distinct())
+                if (runnable.needsConfirmation) {
                     offeredMeals = null
                     revisingProposal = null
-                    assistantProposal = proposal
+                    assistantProposal = runnable
                 } else {
                     // READ and LOW actions run now (LOW can be undone). The response is complete
                     // before navigation/actions can invalidate the turn.
                     activeTurn = null
                     assistantBusy = false
-                    if (proposal.actions.any { it.mutates }) revisingProposal = null
-                    executeAssistantActions(proposal, confirmed = false)
+                    if (runnable.actions.any { it.mutates }) revisingProposal = null
+                    executeAssistantActions(runnable, confirmed = false)
                 }
             } catch (exception: CancellationException) {
                 throw exception
@@ -1084,27 +1174,44 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
         }
         actions.forEach { action ->
             when (action.type) {
-                AssistantActionType.navigate -> {
-                    update(state.copy(date = action.date, meal = action.meal)); navigate(requireNotNull(action.screen))
-                }
-                AssistantActionType.open_recipe -> {
-                    update(state.copy(date = action.date, meal = action.meal))
-                    openRecipe(requireNotNull(action.recipeId))
-                }
+                AssistantActionType.navigate, AssistantActionType.open_recipe, AssistantActionType.open_sheet,
+                AssistantActionType.close_assistant, AssistantActionType.start_cook_along -> openScreen(action)
                 AssistantActionType.select_meal -> if (action.date in days) update(state.copy(date = action.date, meal = action.meal))
-                AssistantActionType.open_sheet -> {
-                    update(state.copy(date = action.date, meal = action.meal))
-                    if (action.option == "reminder") openReminders() else openSwap(requireNotNull(action.index))
-                }
-                AssistantActionType.close_assistant -> closeAssistant()
                 AssistantActionType.share_shopping_list ->
                     effect = PlannerEffect.Share(shoppingText(action.date, if (action.option == "day") engine.meals.toSet() else setOf(action.meal)))
                 AssistantActionType.add_to_calendar -> effect = PlannerEffect.Calendar(engine.timeline(state, action.date, action.meal))
                 AssistantActionType.request_permission ->
                     effect = if (action.option == "exact_alarms") PlannerEffect.ExactAlarms else PlannerEffect.Notifications
-                AssistantActionType.start_cook_along -> startCookAlong(action.date, action.meal)
                 else -> Unit
             }
+        }
+    }
+
+    /** A button under a chat reply ("Mở Đi chợ", "Nấu cùng tôi"); checked again because the week may have moved on. */
+    fun openAssistantLink(action: AssistantAction) {
+        if (!assistantVisible || assistantBusy || assistantProposal != null || !AssistantLinks.leavesChat(action)) return
+        try {
+            commands.apply(state, action, today, System.currentTimeMillis())
+        } catch (exception: IllegalArgumentException) {
+            assistantHistory = assistantHistory + AssistantChatMessage("assistant",
+                "Không mở được: ${exception.message ?: "bữa này không còn trong thực đơn."}", source = AssistantSource.SYSTEM)
+            return
+        }
+        openScreen(action)
+    }
+
+    private fun openScreen(action: AssistantAction) {
+        fun selectTarget() { if (!action.global && action.date in days) update(state.copy(date = action.date, meal = action.meal)) }
+        when (action.type) {
+            AssistantActionType.navigate -> { selectTarget(); navigate(requireNotNull(action.screen)) }
+            AssistantActionType.open_recipe -> { selectTarget(); openRecipe(requireNotNull(action.recipeId)) }
+            AssistantActionType.open_sheet -> {
+                selectTarget()
+                if (action.option == "reminder") openReminders() else openSwap(requireNotNull(action.index))
+            }
+            AssistantActionType.close_assistant -> closeAssistant()
+            AssistantActionType.start_cook_along -> startCookAlong(action.date, action.meal)
+            else -> Unit
         }
     }
     fun assistantSuggestions(): List<String> = when {
@@ -1332,21 +1439,25 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
         if (assistantVisible) finishAssistant(restoreRecipe = false)
         exitCookAlong()
         returnToConflictReview = false
-        sheet = null; screen = if (intent.getStringExtra("screen") == "shopping") Screen.SHOPPING else Screen.COOK
+        exitTodayBrowse()
+        sheet = null
+        nav = nav.openFromNotification(if (intent.getStringExtra("screen") == "shopping") Screen.SHOPPING else Screen.COOK)
     }
     internal fun backDestination(): PlannerPage? = when {
         sheet != null -> null
         cookAlong != null && assistantVisible -> PlannerPage.Chat
         cookAlong != null || assistantVisible -> PlannerPage.ScreenPage(screen)
-        screen != Screen.TODAY -> PlannerPage.ScreenPage(Screen.TODAY)
-        else -> null
+        screen == Screen.TODAY && todayBrowsing -> null
+        else -> nav.backTarget()?.let(PlannerPage::ScreenPage)
     }
     fun back(): Boolean {
         if (sheet != null) { dismissSheet(); return true }
         if (cookAlong != null) { exitCookAlong(); return true }
         if (assistantVisible) { closeAssistant(); return true }
-        if (screen != Screen.TODAY) { screen = Screen.TODAY; return true }
-        return false
+        if (screen == Screen.TODAY && todayBrowsing) { exitTodayBrowse(); return true }
+        val popped = nav.pop() ?: return false
+        nav = popped
+        return true
     }
     fun shoppingText(date: LocalDate = state.date, meals: Set<Meal> = state.shoppingMeals): String {
         val title = if (meals.size == Meal.entries.size) "Cả ngày" else meals.joinToString(" + ") { it.title }

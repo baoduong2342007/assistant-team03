@@ -9,6 +9,7 @@
       "photo": "pork",
       "minutes": 45,
       "cost": 65000,
+      "calories": 530,
       "note": "Đậm đà, mềm thơm, đưa cơm",
       "tags": [
         "soft"
@@ -78,6 +79,7 @@
       "photo": "soup",
       "minutes": 15,
       "cost": 25000,
+      "calories": 85,
       "note": "Thanh mát, nhẹ bụng",
       "tags": [
         "low_salt",
@@ -135,6 +137,7 @@
       "photo": "greens",
       "minutes": 10,
       "cost": 15000,
+      "calories": 65,
       "note": "Giòn xanh, thơm mùi tỏi",
       "tags": [
         "low_salt",
@@ -190,6 +193,7 @@
       "emoji": "🍗",
       "minutes": 35,
       "cost": 60000,
+      "calories": 255,
       "note": "Thơm gừng, ấm bữa cơm nhà",
       "tags": [
         "low_sugar"
@@ -250,6 +254,7 @@
       "emoji": "🐟",
       "minutes": 30,
       "cost": 50000,
+      "calories": 180,
       "note": "Cá mềm, nước kho sánh nhẹ",
       "tags": [
         "soft",
@@ -310,6 +315,7 @@
       "emoji": "🍅",
       "minutes": 20,
       "cost": 25000,
+      "calories": 190,
       "note": "Món quen dễ nấu, nhẹ chi phí",
       "tags": [
         "low_salt",
@@ -374,6 +380,7 @@
       "emoji": "🦐",
       "minutes": 20,
       "cost": 70000,
+      "calories": 135,
       "note": "Tôm săn ngọt, cả nhà dễ ăn",
       "tags": [
         "low_fat"
@@ -435,6 +442,7 @@
       "emoji": "🍳",
       "minutes": 10,
       "cost": 22000,
+      "calories": 125,
       "note": "Nhanh gọn cho ngày bận rộn",
       "tags": [
         "low_salt",
@@ -491,6 +499,7 @@
       "emoji": "🎃",
       "minutes": 20,
       "cost": 25000,
+      "calories": 95,
       "note": "Bí bùi ngọt, nước canh thanh",
       "tags": [
         "low_salt",
@@ -547,6 +556,7 @@
       "emoji": "🍋",
       "minutes": 25,
       "cost": 45000,
+      "calories": 145,
       "note": "Chua dịu, ngọt thanh kiểu miền Nam",
       "tags": [
         "low_sugar",
@@ -614,6 +624,7 @@
       "emoji": "🥕",
       "minutes": 15,
       "cost": 15000,
+      "calories": 35,
       "note": "Ngọt từ rau củ, dễ kết hợp",
       "tags": [
         "low_salt",
@@ -669,6 +680,7 @@
       "emoji": "🥦",
       "minutes": 15,
       "cost": 22000,
+      "calories": 75,
       "note": "Thêm màu xanh cho bữa cơm",
       "tags": [
         "low_salt",
@@ -731,6 +743,7 @@
       "emoji": "🥒",
       "minutes": 10,
       "cost": 15000,
+      "calories": 45,
       "note": "Đơn giản, tươi ngon mỗi ngày",
       "tags": [
         "low_salt",
@@ -785,6 +798,7 @@
       "emoji": "🥗",
       "minutes": 10,
       "cost": 12000,
+      "calories": 40,
       "note": "Giòn mát, cân bằng món kho",
       "tags": [
         "low_salt",
@@ -847,6 +861,7 @@
       "emoji": "🥚",
       "minutes": 30,
       "cost": 35000,
+      "calories": 170,
       "note": "Mềm mịn, dễ ăn cho ông bà",
       "tags": [
         "low_salt",
@@ -911,6 +926,7 @@
       "emoji": "🍖",
       "minutes": 35,
       "cost": 55000,
+      "calories": 200,
       "note": "Thịt nạc ít mỡ, thơm tiêu",
       "tags": [
         "low_sugar",
@@ -978,6 +994,7 @@
       "emoji": "🍖",
       "minutes": 40,
       "cost": 95000,
+      "calories": 295,
       "note": "Sườn mềm, sốt chua ngọt đưa cơm",
       "tags": [],
       "allergens": [
@@ -1042,6 +1059,7 @@
       "emoji": "🥩",
       "minutes": 20,
       "cost": 95000,
+      "calories": 210,
       "note": "Thịt bò mềm, sốt cà chua dịu",
       "tags": [
         "low_sugar",
@@ -1115,6 +1133,7 @@
       "emoji": "🍗",
       "minutes": 40,
       "cost": 85000,
+      "calories": 255,
       "note": "Thanh đạm, chấm muối tiêu chanh",
       "tags": [
         "low_salt",
@@ -1181,6 +1200,7 @@
       "emoji": "🍄",
       "minutes": 30,
       "cost": 75000,
+      "calories": 250,
       "note": "Gà mềm, nấm ngọt tự nhiên",
       "tags": [
         "low_salt",
@@ -1243,6 +1263,7 @@
       "emoji": "🐟",
       "minutes": 30,
       "cost": 100000,
+      "calories": 295,
       "note": "Cá chắc thịt, sốt cà chua thơm",
       "tags": [
         "low_sugar",
@@ -1311,6 +1332,7 @@
       "emoji": "🐟",
       "minutes": 40,
       "cost": 60000,
+      "calories": 185,
       "note": "Cá mềm, nước kho đậm vừa",
       "tags": [
         "soft",
@@ -1378,6 +1400,7 @@
       "emoji": "🐟",
       "minutes": 30,
       "cost": 65000,
+      "calories": 125,
       "note": "Hấp thanh nhẹ, giữ vị ngọt của cá",
       "tags": [
         "low_salt",
@@ -1436,6 +1459,7 @@
       "emoji": "🦐",
       "minutes": 15,
       "cost": 85000,
+      "calories": 90,
       "note": "Ngọt tự nhiên, ít dầu mỡ",
       "tags": [
         "low_salt",
@@ -1499,6 +1523,7 @@
       "emoji": "🍅",
       "minutes": 35,
       "cost": 55000,
+      "calories": 285,
       "note": "Đậu mềm, thịt ngọt, dễ nhai",
       "tags": [
         "low_sugar",
@@ -1568,6 +1593,7 @@
       "emoji": "🍄",
       "minutes": 25,
       "cost": 40000,
+      "calories": 165,
       "note": "Món chay mềm, đậm đà",
       "tags": [
         "low_sugar",
@@ -1638,6 +1664,7 @@
       "emoji": "🍳",
       "minutes": 15,
       "cost": 28000,
+      "calories": 120,
       "note": "Mềm, chua ngọt nhẹ, nấu nhanh",
       "tags": [
         "low_salt",
@@ -1701,6 +1728,7 @@
       "emoji": "🍖",
       "minutes": 30,
       "cost": 68000,
+      "calories": 200,
       "note": "Đơn giản, thanh đạm",
       "tags": [
         "low_sugar",
@@ -1756,6 +1784,7 @@
       "emoji": "🥩",
       "minutes": 20,
       "cost": 95000,
+      "calories": 210,
       "note": "Thơm ngọt, xào nhanh",
       "tags": [
         "low_salt",
@@ -1818,6 +1847,7 @@
       "emoji": "🍄",
       "minutes": 20,
       "cost": 45000,
+      "calories": 70,
       "note": "Món chay thơm tiêu, mềm ngọt",
       "tags": [
         "low_sugar",
@@ -1881,6 +1911,7 @@
       "emoji": "🥩",
       "minutes": 70,
       "cost": 130000,
+      "calories": 330,
       "note": "Hầm mềm nhừ, ấm bụng",
       "tags": [
         "low_sugar",
@@ -1949,6 +1980,7 @@
       "emoji": "🍆",
       "minutes": 30,
       "cost": 35000,
+      "calories": 155,
       "note": "Món chay mềm, đậm vị",
       "tags": [
         "low_sugar",
@@ -2019,6 +2051,7 @@
       "emoji": "🥒",
       "minutes": 20,
       "cost": 42000,
+      "calories": 45,
       "note": "Thanh mát, ngọt nước",
       "tags": [
         "low_salt",
@@ -2077,6 +2110,7 @@
       "emoji": "🥬",
       "minutes": 15,
       "cost": 25000,
+      "calories": 80,
       "note": "Mát, mềm, dễ nuốt",
       "tags": [
         "low_salt",
@@ -2127,6 +2161,7 @@
       "emoji": "🥒",
       "minutes": 15,
       "cost": 42000,
+      "calories": 55,
       "note": "Mướp mềm ngọt, nước canh thanh",
       "tags": [
         "low_salt",
@@ -2185,6 +2220,7 @@
       "emoji": "🌿",
       "minutes": 15,
       "cost": 25000,
+      "calories": 85,
       "note": "Món canh quen thuộc, nhẹ bụng",
       "tags": [
         "low_salt",
@@ -2235,6 +2271,7 @@
       "emoji": "🌿",
       "minutes": 15,
       "cost": 32000,
+      "calories": 40,
       "note": "Rau mềm, nước canh ngọt",
       "tags": [
         "low_salt",
@@ -2293,6 +2330,7 @@
       "emoji": "🥒",
       "minutes": 15,
       "cost": 25000,
+      "calories": 80,
       "note": "Bầu non mềm ngọt",
       "tags": [
         "low_salt",
@@ -2349,6 +2387,7 @@
       "emoji": "🥒",
       "minutes": 40,
       "cost": 45000,
+      "calories": 150,
       "note": "Đắng nhẹ, thanh mát",
       "tags": [
         "low_salt",
@@ -2412,6 +2451,7 @@
       "emoji": "🥬",
       "minutes": 15,
       "cost": 22000,
+      "calories": 85,
       "note": "Canh chay ngọt rau, mềm",
       "tags": [
         "low_salt",
@@ -2475,6 +2515,7 @@
       "emoji": "🥔",
       "minutes": 50,
       "cost": 70000,
+      "calories": 215,
       "note": "Khoai bùi mềm, nước ngọt xương",
       "tags": [
         "low_sugar"
@@ -2542,6 +2583,7 @@
       "emoji": "🥕",
       "minutes": 15,
       "cost": 12000,
+      "calories": 30,
       "note": "Canh chay nhẹ, ngọt rau củ",
       "tags": [
         "low_salt",
@@ -2597,6 +2639,7 @@
       "emoji": "🍄",
       "minutes": 15,
       "cost": 32000,
+      "calories": 80,
       "note": "Canh chay thơm nấm",
       "tags": [
         "low_salt",
@@ -2660,6 +2703,7 @@
       "emoji": "🍅",
       "minutes": 15,
       "cost": 18000,
+      "calories": 55,
       "note": "Nhanh, mềm, dễ ăn",
       "tags": [
         "low_salt",
@@ -2717,6 +2761,7 @@
       "emoji": "🐟",
       "minutes": 25,
       "cost": 40000,
+      "calories": 95,
       "note": "Cá mềm, nước canh chua dịu",
       "tags": [
         "low_sugar",
@@ -2779,6 +2824,7 @@
       "emoji": "🥣",
       "minutes": 25,
       "cost": 23000,
+      "calories": 85,
       "note": "Củ cải mềm ngọt, thanh nhiệt",
       "tags": [
         "low_salt",
@@ -2835,6 +2881,7 @@
       "emoji": "🥬",
       "minutes": 10,
       "cost": 15000,
+      "calories": 55,
       "note": "Xanh ngọt, xào nhanh",
       "tags": [
         "low_salt",
@@ -2890,6 +2937,7 @@
       "emoji": "🥬",
       "minutes": 15,
       "cost": 30000,
+      "calories": 60,
       "note": "Món chay thanh, nấm mềm",
       "tags": [
         "low_salt",
@@ -2952,6 +3000,7 @@
       "emoji": "🎃",
       "minutes": 15,
       "cost": 14000,
+      "calories": 65,
       "note": "Bí bùi mềm, ngọt dịu",
       "tags": [
         "low_salt",
@@ -3007,6 +3056,7 @@
       "emoji": "🥕",
       "minutes": 15,
       "cost": 14000,
+      "calories": 65,
       "note": "Giòn nhẹ, nhiều màu",
       "tags": [
         "low_salt",
@@ -3067,6 +3117,7 @@
       "emoji": "🌱",
       "minutes": 15,
       "cost": 18000,
+      "calories": 110,
       "note": "Món chay nhẹ, giá ngọt",
       "tags": [
         "low_salt",
@@ -3130,6 +3181,7 @@
       "emoji": "🥒",
       "minutes": 15,
       "cost": 16000,
+      "calories": 65,
       "note": "Xanh giòn, thơm tỏi",
       "tags": [
         "low_salt",
@@ -3186,6 +3238,7 @@
       "emoji": "🥬",
       "minutes": 15,
       "cost": 15000,
+      "calories": 70,
       "note": "Ngọt dịu, mềm vừa",
       "tags": [
         "low_salt",
@@ -3247,6 +3300,7 @@
       "emoji": "🌿",
       "minutes": 10,
       "cost": 10000,
+      "calories": 40,
       "note": "Đơn giản, mềm, tốt tiêu hóa",
       "tags": [
         "low_salt",
@@ -3290,6 +3344,7 @@
       "emoji": "🍳",
       "minutes": 15,
       "cost": 20000,
+      "calories": 80,
       "note": "Bầu mềm, trứng béo nhẹ",
       "tags": [
         "low_salt",
@@ -3352,6 +3407,7 @@
       "emoji": "🥒",
       "minutes": 10,
       "cost": 14000,
+      "calories": 55,
       "note": "Mướp mềm ngọt",
       "tags": [
         "low_salt",
@@ -3407,6 +3463,7 @@
       "emoji": "🥕",
       "minutes": 15,
       "cost": 15000,
+      "calories": 75,
       "note": "Ngọt thanh, giòn nhẹ",
       "tags": [
         "low_salt",
@@ -3469,6 +3526,7 @@
       "emoji": "🥦",
       "minutes": 15,
       "cost": 30000,
+      "calories": 40,
       "note": "Giữ trọn vị ngọt rau",
       "tags": [
         "low_salt",
@@ -3520,6 +3578,7 @@
       "emoji": "🥒",
       "minutes": 15,
       "cost": 22000,
+      "calories": 80,
       "note": "Đắng nhẹ, thanh mát",
       "tags": [
         "low_salt",
@@ -3575,6 +3634,7 @@
       "emoji": "🥬",
       "minutes": 10,
       "cost": 12000,
+      "calories": 30,
       "note": "Thanh mát, chấm cùng nước canh",
       "tags": [
         "low_salt",
@@ -3621,6 +3681,7 @@
       "emoji": "🥖",
       "minutes": 10,
       "cost": 40000,
+      "calories": 365,
       "note": "Nhanh, no lâu, hợp sáng đi học đi làm",
       "ingredients": [
         {
@@ -3682,6 +3743,7 @@
       "emoji": "🍚",
       "minutes": 30,
       "cost": 30000,
+      "calories": 270,
       "note": "Mềm, ấm bụng, dễ ăn cho cả nhà",
       "ingredients": [
         {
@@ -3750,6 +3812,7 @@
       "emoji": "🍜",
       "minutes": 15,
       "cost": 30000,
+      "calories": 300,
       "note": "Có rau, có trứng, nấu một nồi là xong",
       "ingredients": [
         {
@@ -3813,6 +3876,7 @@
       "emoji": "🍲",
       "minutes": 40,
       "cost": 80000,
+      "calories": 335,
       "note": "Nước dùng thanh, hợp sáng cuối tuần",
       "ingredients": [
         {
@@ -3882,6 +3946,7 @@
       "emoji": "🍙",
       "minutes": 40,
       "cost": 35000,
+      "calories": 565,
       "note": "Dẻo thơm, mang theo tiện",
       "ingredients": [
         {
@@ -3942,6 +4007,7 @@
       "emoji": "🍳",
       "minutes": 15,
       "cost": 30000,
+      "calories": 405,
       "note": "Tận dụng cơm nguội còn lại",
       "ingredients": [
         {

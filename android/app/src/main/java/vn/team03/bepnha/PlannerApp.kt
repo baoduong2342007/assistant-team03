@@ -1,6 +1,7 @@
 @file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 package vn.team03.bepnha
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
@@ -36,6 +37,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -97,6 +99,7 @@ import kotlinx.coroutines.isActive
         }
     }
     val cooking = vm.cookAlong != null
+    val todayBrowsing = !cooking && !vm.assistantVisible && vm.screen == Screen.TODAY && vm.todayBrowsing
     val page = when {
         cooking -> PlannerPage.Cooking
         vm.assistantVisible -> PlannerPage.Chat
@@ -109,26 +112,37 @@ import kotlinx.coroutines.isActive
     if (activeSheet != null) SideEffect { closingSheet = activeSheet }
     val shownSheet = activeSheet ?: closingSheet
     val menu = rememberSaveable(vm.notificationVersion) { mutableStateOf(false) }
+    val keyboard = LocalSoftwareKeyboardController.current
     val timer = if (vm.assistantVisible || cooking) null else vm.timerUi()
+    BackHandler(enabled = todayBrowsing && shownSheet == null && !imeOpen && !menu.value) {
+        keyboard?.hide()
+        vm.back()
+    }
     KitchenFrame(
-        title = if (cooking) "Nấu cùng tôi" else if (vm.assistantVisible) "Hỏi Bếp Nhà" else if (vm.screen == Screen.TODAY) "Bếp Nhà" else vm.screen.title,
+        title = when {
+            cooking -> "Nấu cùng tôi"
+            vm.assistantVisible -> "Hỏi Bếp Nhà"
+            todayBrowsing -> vm.todayBrowseTitle
+            vm.screen == Screen.TODAY -> "Bếp Nhà"
+            else -> vm.screen.title
+        },
         selected = vm.screen,
-        homeName = if (!cooking && !vm.assistantVisible && vm.screen == Screen.TODAY) vm.state.profile.name else null,
+        homeName = if (!cooking && !vm.assistantVisible && vm.screen == Screen.TODAY && !todayBrowsing) vm.state.profile.name else null,
         homeMeal = vm.state.meal.title,
         assistant = vm.assistantVisible || cooking,
-        showBack = cooking || vm.assistantVisible || vm.screen in listOf(Screen.FAMILY, Screen.FAVORITES),
+        showBack = cooking || vm.assistantVisible || todayBrowsing || vm.screen.isDetail,
         hideNavigation = imeOpen,
         menu = menu,
         padContent = false,
         timer = timer,
         extraTimers = if (!vm.assistantVisible && !cooking && vm.state.timers.size > 1) ({ TimerBar(vm) }) else null,
-        onBack = { vm.back() }, onTab = vm::navigate, onAssistant = vm::openAssistant,
+        onBack = { keyboard?.hide(); vm.back() }, onTab = vm::selectTab, onAssistant = vm::openAssistant,
         onPantry = { vm.navigate(Screen.ASK) }, onFamily = { vm.navigate(Screen.FAMILY) }, onReminder = vm::openReminders,
         onFavorites = { vm.navigate(Screen.FAVORITES) }, onCancelTimer = { timer?.let { vm.cancelTimer(it.id) } },
         snackbarHost = { SnackbarHost(snackbar) },
     ) { padding ->
         PlannerMotionHost(page, vm.backDestination(), shownSheet == null && !imeOpen && !menu.value,
-            onBack = { vm.back() }, screenStates = screenStates, contentPadding = padding) { destination, active ->
+            returning = vm.navReturning, onBack = { keyboard?.hide(); vm.back() }, screenStates = screenStates, contentPadding = padding) { destination, active ->
             when (destination) {
                 PlannerPage.Cooking -> CookAlongScreen(vm, active)
                 PlannerPage.Chat -> AssistantScreen(vm, active)
@@ -363,7 +377,7 @@ private data class SheetPresentation(val sessionId: Int, val content: PlannerShe
 
 @Composable fun MealOverview(vm: PlannerViewModel, modifier: Modifier = Modifier) {
     val menu = vm.menu
-    val cost = PlannerEngine.money(vm.engine.cost(menu, vm.state.profile.people)).replace(' ', '\u00A0')
+    val energy = PlannerEngine.caloriesLabel(vm.engine.calories(menu))
     val duration = "${vm.engine.minutes(menu)} phút"
     Surface(modifier.fillMaxWidth(), color = KitchenGreen, contentColor = Color.White, shape = MaterialTheme.shapes.extraLarge) {
         Column {
@@ -375,19 +389,19 @@ private data class SheetPresentation(val sessionId: Int, val content: PlannerShe
                     val dividerColor = KitchenOnGreen.copy(alpha = 0.27f)
                     if (maxWidth < 235.dp || LocalDensity.current.fontScale > 1.4f) {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            MealMetric("Chi phí ước tính", cost)
+                            MealMetric("Năng lượng / người", energy)
                             HorizontalDivider(color = dividerColor)
                             MealMetric("Thời gian nấu", duration)
                         }
                     } else {
                         Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                            MealMetric("Chi phí ước tính", cost, Modifier.weight(1.2f))
+                            MealMetric("Năng lượng / người", energy, Modifier.weight(1.2f))
                             VerticalDivider(Modifier.fillMaxHeight(), color = dividerColor)
                             MealMetric("Thời gian nấu", duration, Modifier.weight(1f))
                         }
                     }
                 }
-                Text(if (vm.state.meal.tray) "Chưa tính gạo và gia vị có sẵn." else "Chưa tính gia vị có sẵn.", style = MaterialTheme.typography.bodySmall, color = KitchenOnGreen)
+                Text(if (vm.state.meal.tray) "Ước tính cho 1 người ăn, chưa tính cơm trắng." else "Ước tính cho 1 phần ăn.", style = MaterialTheme.typography.bodySmall, color = KitchenOnGreen)
             }
         }
     }
@@ -415,7 +429,7 @@ private data class SheetPresentation(val sessionId: Int, val content: PlannerShe
                 Text(recipe.name, style = MaterialTheme.typography.titleMedium)
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                     KitchenIcon(KitchenGlyph.CLOCK, Modifier.size(14.dp), KitchenMuted)
-                    Text("${recipe.minutes} phút", style = MaterialTheme.typography.bodySmall, color = KitchenMuted)
+                    Text("${recipe.minutes} phút · ${PlannerEngine.caloriesLabel(recipe.calories)}", style = MaterialTheme.typography.bodySmall, color = KitchenMuted)
                 }
             }
             val saved = recipe.id in vm.state.favorites
@@ -566,8 +580,8 @@ private data class SheetPresentation(val sessionId: Int, val content: PlannerShe
                 HorizontalDivider(color = KitchenLine)
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Column(Modifier.weight(1f)) {
-                        Text("Chi phí ước tính", style = MaterialTheme.typography.bodySmall, color = KitchenMuted)
-                        Text(PlannerEngine.money(vm.engine.cost(menu, vm.state.profile.people)), style = MaterialTheme.typography.titleMedium, color = KitchenGreen)
+                        Text("Năng lượng / người", style = MaterialTheme.typography.bodySmall, color = KitchenMuted)
+                        Text(PlannerEngine.caloriesLabel(vm.engine.calories(menu)), style = MaterialTheme.typography.titleMedium, color = KitchenGreen)
                     }
                     TextButton(
                         onClick = { vm.selectDate(day); vm.navigate(Screen.TODAY) },

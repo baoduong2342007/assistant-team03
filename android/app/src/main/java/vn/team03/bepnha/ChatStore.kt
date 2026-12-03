@@ -57,7 +57,9 @@ class ChatStore(context: Context, private val cipher: StorageCipher = LocalCiphe
             return (0 until list.length()).mapNotNull { i ->
                 val item = list.optJSONObject(i) ?: return@mapNotNull null
                 val role = item.optString("role").takeIf { it == "user" || it == "assistant" } ?: return@mapNotNull null
-                val text = item.optString("text").take(8000).takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                val raw = item.optString("text").take(8000)
+                // Replies saved before the raw-JSON guard are shown and resent only as their sentence.
+                val text = (if (role == "assistant") ModelText.readable(raw) else raw)?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
                 AssistantChatMessage(role, text,
                     item.optJSONArray("recipes")?.let { ids -> (0 until ids.length()).map(ids::getString).filter { it in recipes } }.orEmpty(),
                     id = item.optString("id").ifBlank { java.util.UUID.randomUUID().toString() },

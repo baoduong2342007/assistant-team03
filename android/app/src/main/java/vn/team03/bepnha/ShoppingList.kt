@@ -26,6 +26,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material3.*
@@ -44,6 +45,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
+import kotlin.math.roundToInt
 
 private val GroupBackground = Color(0xFFF4F1EA)
 private const val OTHER_GROUP = "Khác"
@@ -63,21 +65,38 @@ private const val OTHER_GROUP = "Khác"
         item("summary") {
             val progress = animateFloatAsState(if (items.isEmpty()) 0f else count.toFloat() / items.size,
                 if (motion) progressSpring else snap(), label = "shopping progress")
+            val percent = if (items.isEmpty()) 0 else (count * 100f / items.size).roundToInt()
+            val summarySub = if (vm.shoppingMenu.isEmpty()) PlannerEngine.fullDate(vm.state.date)
+                else "${PlannerEngine.fullDate(vm.state.date)} · ${vm.shoppingMenu.size} món · ${vm.state.profile.people} người"
             KitchenPanel {
                 Column(Modifier.padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text("Đã mua $count/${items.size}", style = MaterialTheme.typography.titleLarge, color = KitchenInk)
-                            Text("${PlannerEngine.fullDate(vm.state.date)} · ước tính " +
-                                PlannerEngine.money(vm.engine.cost(vm.shoppingMenu, vm.state.profile.people)).replace(' ', '\u00A0'),
-                                style = MaterialTheme.typography.bodySmall, color = KitchenMuted)
+                            Text(summarySub, style = MaterialTheme.typography.bodySmall, color = KitchenMuted)
                         }
                         IconButton(onClick = { clearing = true }, modifier = Modifier.testTag("shopping-clear")) {
                             Icon(Icons.Outlined.Delete, "Làm mới danh sách đi chợ", tint = KitchenMuted)
                         }
                     }
-                    LinearProgressIndicator(progress = { progress.value }, modifier = Modifier.padding(end = 8.dp).fillMaxWidth().height(6.dp).clip(CircleShape),
-                        color = KitchenGreen, trackColor = KitchenGreen.copy(alpha = 0.1f), gapSize = 0.dp, drawStopIndicator = {})
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(
+                            Modifier.padding(end = 8.dp).fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text("Tiến độ đi chợ", style = MaterialTheme.typography.labelMedium, color = KitchenMuted)
+                            Text("$percent%", style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold, color = KitchenGreen)
+                        }
+                        LinearProgressIndicator(
+                            progress = { progress.value },
+                            modifier = Modifier.padding(end = 8.dp).fillMaxWidth().height(8.dp).clip(CircleShape)
+                                .semantics { contentDescription = "Tiến độ đi chợ $percent%" },
+                            color = KitchenGreen, trackColor = KitchenGreen.copy(alpha = 0.14f),
+                            gapSize = 0.dp, drawStopIndicator = {},
+                        )
+                    }
                     Row(Modifier.padding(end = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(onClick = { adding = true }, shape = RoundedCornerShape(12.dp), contentPadding = PaddingValues(horizontal = 8.dp),
                             modifier = Modifier.weight(1f).heightIn(min = 44.dp).testTag("shopping-add")) {
@@ -196,12 +215,13 @@ private const val OTHER_GROUP = "Khác"
         containerColor = Color.White) {
         Column(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 28.dp).testTag("shopping-add-sheet"),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Box(Modifier.size(22.dp).background(Color(0xFF689F38), CircleShape), contentAlignment = Alignment.Center) {
                     Icon(Icons.Outlined.Add, null, Modifier.size(16.dp), tint = Color.White)
                 }
                 Text("Thêm vào danh sách đi chợ", style = MaterialTheme.typography.titleMedium, color = KitchenGreen,
-                    modifier = Modifier.semantics { heading() })
+                    modifier = Modifier.weight(1f).semantics { heading() })
+                FilledTonalIconButton(onClick = onClose) { Icon(Icons.Outlined.Close, "Đóng") }
             }
             val fieldColors = TextFieldDefaults.colors(unfocusedContainerColor = GroupBackground, focusedContainerColor = GroupBackground,
                 errorContainerColor = GroupBackground, unfocusedIndicatorColor = Color.Transparent, focusedIndicatorColor = Color.Transparent,

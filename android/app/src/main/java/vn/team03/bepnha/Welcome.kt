@@ -17,6 +17,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -98,9 +100,15 @@ private val FieldBackground = Color(0xFFF4F1EA)
     var people by rememberSaveable { mutableIntStateOf(vm.state.profile.people) }
     Column(Modifier.fillMaxSize()) {
         // The photo stays visible above the card, tinted like the reference's header.
-        Box(Modifier.fillMaxWidth().weight(0.32f).background(KitchenGreen.copy(alpha = 0.6f)).statusBarsPadding(),
-            contentAlignment = Alignment.Center) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Box(Modifier.fillMaxWidth().weight(0.32f).background(KitchenGreen.copy(alpha = 0.6f)).statusBarsPadding()) {
+            IconButton(
+                onClick = onBack,
+                modifier = Modifier.align(Alignment.TopStart).padding(8.dp).testTag("welcome-back"),
+                colors = IconButtonDefaults.iconButtonColors(containerColor = Color.Black.copy(alpha = 0.28f), contentColor = Color.White),
+            ) {
+                Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Quay lại", Modifier.size(20.dp))
+            }
+            Row(Modifier.align(Alignment.Center), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 WelcomeLogo(40.dp)
                 Text("Bếp Nhà", style = MaterialTheme.typography.headlineSmall, color = Color.White)
             }
@@ -110,7 +118,7 @@ private val FieldBackground = Color(0xFFF4F1EA)
             verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text("Chào mừng bạn!", style = KitchenHeroTitle, color = KitchenInk, modifier = Modifier.semantics { heading() })
-                Text("Cho Bếp Nhà biết một chút về gia đình để tính đúng định lượng và chi phí.",
+                Text("Cho Bếp Nhà biết một chút về gia đình để tính đúng định lượng và khẩu phần.",
                     style = MaterialTheme.typography.bodyMedium, color = KitchenMuted)
             }
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {

@@ -65,7 +65,7 @@ internal sealed interface PlannerPage {
 }
 
 private val PlannerPage.isDetail: Boolean
-    get() = this !is PlannerPage.ScreenPage || screen == Screen.FAMILY || screen == Screen.FAVORITES
+    get() = this !is PlannerPage.ScreenPage || screen.isDetail
 
 internal val KitchenFastEase = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
 internal val tabSpring = spring<Float>(dampingRatio = 0.92f, stiffness = 460f, visibilityThreshold = 0.001f)
@@ -184,6 +184,7 @@ internal fun PlannerMotionHost(
     page: PlannerPage,
     backDestination: PlannerPage?,
     backEnabled: Boolean,
+    returning: Boolean = false,
     onBack: () -> Unit,
     screenStates: SaveableStateHolder,
     contentPadding: PaddingValues,
@@ -251,10 +252,10 @@ internal fun PlannerMotionHost(
             if (!motion) (EnterTransition.None togetherWith ExitTransition.None).using(null)
             else {
                 val detail = initialState.isDetail || targetState.isDetail
+                val isReturning = returning || seekingFrom != null || (initialState.isDetail && !targetState.isDetail)
                 if (detail) {
                     val duration = 260
-                    val returning = initialState.isDetail && !targetState.isDetail
-                    if (returning) {
+                    if (isReturning) {
                         val enter = fadeIn(tween(duration, easing = LinearEasing), initialAlpha = 0.85f) +
                             scaleIn(tween(duration, easing = LinearEasing), initialScale = 0.97f)
                         val exit = fadeOut(tween(duration, easing = LinearEasing)) +

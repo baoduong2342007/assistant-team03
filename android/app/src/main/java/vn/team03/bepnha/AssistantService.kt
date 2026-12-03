@@ -120,7 +120,11 @@ class AssistantService(
         fun outbound(text: String) = if (redactPii) PrivacyRedactor.redact(text) else text
         val payload = JSONObject().put("question", outbound(question))
             .put("context", if (redactPii) PrivacyRedactor.redactSnapshot(context) else context)
-            .put("history", JSONArray(history.map { JSONObject().put("role", it.role).put("text", outbound(it.text)) }))
+            // An old reply that leaked as JSON would teach the model to answer in JSON again.
+            .put("history", JSONArray(history.mapNotNull { message ->
+                (if (message.role == "assistant") ModelText.readable(message.text) else message.text)
+                    ?.let { JSONObject().put("role", message.role).put("text", outbound(it)) }
+            }))
             .put("catalog", JSONArray(catalogJson))
             // A hint only: the agent may plan several meals; it asks when the target is unclear.
             .put("menu_scope", JSONObject().put("date", scope.day?.toString() ?: JSONObject.NULL)
@@ -138,7 +142,8 @@ class AssistantService(
                 val text = reply.text?.trim().orEmpty()
                 if (text.isEmpty() || text.length > 8000) throw AssistantFailure(AssistantFailureKind.INVALID)
                 logPerf("chat_turn", rounds, clock() - turnStart)
-                return AssistantReply(text, emptyList())
+                val data = ModelText.structured(text) ?: return AssistantReply(text, emptyList())
+                return written(data, question, history, context, state, today)
             }
             if (reply.calls.size > MAX_CALLS_PER_REPLY) throw AssistantFailure(AssistantFailureKind.INVALID)
             val terminal = reply.calls.filter { it.name in AgentTools.terminal }
@@ -165,6 +170,22 @@ class AssistantService(
         }
     }
 
+    /**
+     * The model wrote JSON or code instead of calling a tool or answering in words. Never show it raw:
+     * written actions go through the same validation as a propose_actions call. There is no tool call to send an
+     * error back on, so this is the last try: diet or wording advice ends as it does on a second try, and invalid
+     * actions end in [GAVE_UP] rather than the model's sentence, which may promise a change that was not made.
+     */
+    private fun written(
+        data: StructuredText, question: String, history: List<AssistantChatMessage>, context: JSONObject,
+        state: PlannerState, today: LocalDate,
+    ): AssistantReply {
+        if (data.actions == null) return AssistantReply(data.reply ?: GAVE_UP, emptyList())
+        val call = AssistantToolCall("propose_actions", JSONObject().put("reply", data.reply.orEmpty()).put("actions", data.actions))
+        return (finish(listOf(call), question, history, context, state, today, advised = true) as? Outcome.Done)?.reply
+            ?: AssistantReply(GAVE_UP, emptyList())
+    }
+
     private fun read(call: AssistantToolCall, state: PlannerState, today: LocalDate): JSONObject = try {
         reads.run(call.name, call.arguments, state, today)
     } catch (e: RuntimeException) {
@@ -186,7 +207,7 @@ class AssistantService(
             val proposedActions = mutableListOf<AssistantAction>()
             for (call in proposeCalls) {
                 val args = call.arguments
-                args.optString("reply").takeIf { it.isNotBlank() }?.let { texts += it.trim().take(2000) }
+                ModelText.readable(args.optString("reply"))?.takeIf { it.isNotBlank() }?.let { texts += it.trim().take(2000) }
                 val unknown = args.keys().asSequence().filter { it !in setOf("reply", "actions") }.toList()
                 require(unknown.isEmpty()) { "propose_actions không nhận tham số ${unknown.joinToString()}." }
                 val list = args.getJSONArray("actions")
@@ -210,7 +231,7 @@ class AssistantService(
             val plannedActions = mutableListOf<AssistantAction>()
             for (call in planCalls) {
                 val args = call.arguments
-                args.optString("reply").takeIf { it.isNotBlank() }?.let { texts += it.trim().take(2000) }
+                ModelText.readable(args.optString("reply"))?.takeIf { it.isNotBlank() }?.let { texts += it.trim().take(2000) }
                 plannedActions += planMeals(args, question, history, projectedState, today)
             }
             val actions = proposedActions + plannedActions
@@ -449,7 +470,7 @@ class AssistantService(
         val text = (0..1).joinToString("\n\n") { i ->
             val ids = batch.getJSONObject(i).stringList("recipe_ids", 1, 3)
             val recipes = ids.map(engine.recipes::getValue)
-            "Mâm ${i + 1}: ${recipes.joinToString { it.name }}. Ước tính ${engine.cost(recipes, context.getInt("people"))} đồng, ${engine.minutes(recipes)} phút."
+            "Mâm ${i + 1}: ${recipes.joinToString { it.name }}. Ước tính ${PlannerEngine.caloriesLabel(engine.calories(recipes))}/người, ${engine.minutes(recipes)} phút."
         }
         return AssistantReply(text, emptyList(), source = AssistantSource.LOCAL)
     }

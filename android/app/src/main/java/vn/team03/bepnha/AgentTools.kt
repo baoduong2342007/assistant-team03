@@ -48,9 +48,9 @@ object AgentTools {
     )
 
     val specs: List<ToolSpec> = listOf(
-        ToolSpec("get_meals", "Xem thực đơn các bữa trong khoảng ngày: tên món, giá ước tính, thời gian nấu, nhắc nấu.",
+        ToolSpec("get_meals", "Xem thực đơn các bữa trong khoảng ngày: tên món, năng lượng (kcal/người), giá ước tính, thời gian nấu, nhắc nấu.",
             mapOf("from" to date, "to" to date), optional = listOf("from", "to")),
-        ToolSpec("search_recipes", "Tìm công thức trong kho theo tên, nhóm món, nguyên liệu, thời gian và giá. Chỉ dùng món có trong kết quả.",
+        ToolSpec("search_recipes", "Tìm công thức trong kho theo tên, nhóm món, nguyên liệu, thời gian, năng lượng và giá. Chỉ dùng món có trong kết quả.",
             mapOf(
                 "query" to ToolParam("string", "Tên món hoặc từ khóa"),
                 "kind" to ToolParam("enum", values = RecipeKind.entries.map { it.name.lowercase() }),
@@ -95,7 +95,7 @@ object AgentTools {
     /** Short catalog index sent each turn; details come from get_recipe. */
     fun catalogIndex(engine: PlannerEngine) = JSONArray(engine.recipes.values.map { recipe ->
         JSONObject().put("id", recipe.id).put("name", recipe.name).put("kind", kindName(recipe.kind))
-            .put("minutes", recipe.minutes).put("cost", recipe.cost).put("tags", JSONArray(recipe.tags.sorted()))
+            .put("minutes", recipe.minutes).put("calories", recipe.calories).put("cost", recipe.cost).put("tags", JSONArray(recipe.tags.sorted()))
     })
 
     fun kindName(kind: RecipeKind) = kind.name.lowercase()
@@ -115,8 +115,9 @@ class AgentReadTools(private val engine: PlannerEngine, private val rules: MealP
                 if (day < from || day > to || day !in today..today.plusDays(6)) return@mapNotNull null
                 val menu = engine.menu(state, day, meal)
                 JSONObject().put("date", day.toString()).put("meal", meal.value)
-                    .put("dishes", JSONArray(menu.map { JSONObject().put("id", it.id).put("name", it.name).put("kind", AgentTools.kindName(it.kind)) }))
+                    .put("dishes", JSONArray(menu.map { JSONObject().put("id", it.id).put("name", it.name).put("kind", AgentTools.kindName(it.kind)).put("calories", it.calories) }))
                     .put("cost", engine.cost(menu, state.profile.people)).put("minutes", engine.minutes(menu))
+                    .put("calories_per_person", engine.calories(menu))
                     .put("reminder", key in state.reminders)
             }))
         }
@@ -139,7 +140,7 @@ class AgentReadTools(private val engine: PlannerEngine, private val rules: MealP
             JSONObject().put("recipes", JSONArray(found.map { (recipe, _) ->
                 val actual = engine.evaluator.assessRecipe(recipe, state.diet, state.key)
                 JSONObject().put("id", recipe.id).put("name", recipe.name).put("kind", AgentTools.kindName(recipe.kind))
-                    .put("minutes", recipe.minutes).put("cost", recipe.cost).put("ingredients", JSONArray(recipe.ingredients.map { it.name }))
+                    .put("minutes", recipe.minutes).put("calories", recipe.calories).put("cost", recipe.cost).put("ingredients", JSONArray(recipe.ingredients.map { it.name }))
                     .put("tags", JSONArray(recipe.tags.sorted())).put("cooking_methods", JSONArray(recipe.cookingMethods.sorted()))
                     .put("fits_profile", !actual.blocked)
                     .put("profile_conflicts", JSONArray(actual.hardConflicts.map { it.message }))
@@ -150,7 +151,7 @@ class AgentReadTools(private val engine: PlannerEngine, private val rules: MealP
             val recipe = engine.recipes[args.getString("recipe_id")] ?: throw IllegalArgumentException("Không có công thức ${args.getString("recipe_id")}.")
             val actual = engine.evaluator.assessRecipe(recipe, state.diet, state.key)
             JSONObject().put("id", recipe.id).put("name", recipe.name).put("kind", AgentTools.kindName(recipe.kind))
-                .put("minutes", recipe.minutes).put("cost_for_family", (recipe.cost * state.profile.people / 4.0).toLong())
+                .put("minutes", recipe.minutes).put("calories", recipe.calories).put("cost_for_family", (recipe.cost * state.profile.people / 4.0).toLong())
                 .put("tags", JSONArray(recipe.tags.sorted())).put("allergens", JSONArray(recipe.allergens.sorted()))
                 .put("cooking_methods", JSONArray(recipe.cookingMethods.sorted()))
                 .put("fits_profile", !actual.blocked)

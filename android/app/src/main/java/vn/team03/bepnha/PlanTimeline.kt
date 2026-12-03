@@ -62,9 +62,9 @@ private val SectionStart = 32.dp
 private val HeaderCenter = 28.dp
 
 @Composable fun WeekScreen(vm: PlannerViewModel) {
-    var week by rememberSaveable { mutableStateOf(false) }
+    val week = vm.planWeekMode
     Column(Modifier.fillMaxSize()) {
-        PlanModeTabs(week, { week = it }, Modifier.padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 4.dp))
+        PlanModeTabs(week, vm::setPlanWeek, Modifier.padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 4.dp))
         KitchenContentTransition(
             target = week,
             label = "plan mode",
@@ -156,7 +156,7 @@ private val HeaderCenter = 28.dp
                         modifier = Modifier.semantics { heading() })
                     Text("  ${vm.state.profile.time(meal)}", style = MaterialTheme.typography.bodySmall, color = KitchenMuted,
                         modifier = Modifier.weight(1f))
-                    Text(PlannerEngine.money(vm.engine.cost(dishes, people)), style = MaterialTheme.typography.labelLarge, color = KitchenGreen)
+                    Text(PlannerEngine.caloriesLabel(vm.engine.calories(dishes)), style = MaterialTheme.typography.labelLarge, color = KitchenGreen)
                     Box {
                         IconButton(onClick = { menuOpen = true }, modifier = Modifier.testTag("timeline-menu-${meal.value}")) {
                             Icon(Icons.Outlined.MoreVert, "Tùy chọn ${meal.title.lowercase(PlannerEngine.locale)}", tint = KitchenMuted)
@@ -177,7 +177,7 @@ private val HeaderCenter = 28.dp
             }
             dishes.forEachIndexed { index, recipe ->
                 KitchenRowDivider()
-                TimelineDish(vm, meal, index, recipe, people)
+                TimelineDish(vm, meal, index, recipe)
             }
         }
         // Drawn outside the panel, which clips its own content.
@@ -200,7 +200,7 @@ private val HeaderCenter = 28.dp
     }
 }
 
-@Composable private fun TimelineDish(vm: PlannerViewModel, meal: Meal, index: Int, recipe: Recipe, people: Int) {
+@Composable private fun TimelineDish(vm: PlannerViewModel, meal: Meal, index: Int, recipe: Recipe) {
     val assessment = remember(recipe.id, vm.state.diet, vm.state.date, meal) { vm.assessRecipe(recipe, vm.state.date, meal) }
     Column(Modifier.fillMaxWidth().clickable(role = Role.Button) { vm.openRecipe(recipe.id) }
         .padding(horizontal = 16.dp, vertical = 10.dp).testTag("timeline-dish-${recipe.id}"),
@@ -209,7 +209,7 @@ private val HeaderCenter = 28.dp
             RecipePhoto(recipe, Modifier.size(52.dp).clip(RoundedCornerShape(12.dp)))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(recipe.name, style = MaterialTheme.typography.titleSmall, color = KitchenInk, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text("${recipe.kind.label} · ${recipe.minutes} phút · ${PlannerEngine.money(vm.engine.cost(listOf(recipe), people))}",
+                Text("${recipe.kind.label} · ${recipe.minutes} phút · ${PlannerEngine.caloriesLabel(recipe.calories)}",
                     style = MaterialTheme.typography.bodySmall, color = KitchenMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             if (assessment.blocked) {

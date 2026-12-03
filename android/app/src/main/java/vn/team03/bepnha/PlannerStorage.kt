@@ -31,7 +31,8 @@ class RecipeRepository(context: Context, allowExternal: () -> Boolean = { true }
                     item.optJSONArray("allergens")?.strings()?.toSet().orEmpty(),
                     item.optString("sodium", ""),
                     item.optJSONArray("cooking_methods")?.strings()?.filter { it in Recipe.COOKING_METHODS }?.toSet().orEmpty(),
-                    item.optInt("servings", 4).coerceAtLeast(1))
+                    item.optInt("servings", 4).coerceAtLeast(1),
+                    calories = item.optInt("calories", 0))
             }
             val choices = root.getJSONArray("combinations")
             return PlannerEngine(recipes, (0 until choices.length()).map { choices.getJSONArray(it).strings() },

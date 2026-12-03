@@ -23,6 +23,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import vn.team03.bepnha.voice.LiveCookState
+import vn.team03.bepnha.voice.SpeechState
 import vn.team03.bepnha.voice.VoiceState
 import vn.team03.bepnha.voice.rememberMicPermission
 
@@ -34,10 +35,12 @@ import vn.team03.bepnha.voice.rememberMicPermission
     val session = current ?: lastSession ?: return
     val voice = remember(vm) { vm.voice }
     val heard by voice.state.collectAsState()
+    val speech by voice.speech.collectAsState()
     val mic = rememberMicPermission { granted -> if (granted) vm.startCookListening() }
     val listening = heard is VoiceState.Listening
     val live = vm.liveCookState
     val talking = vm.liveCookOpen
+    val canStopReading = !talking && speech == SpeechState.Speaking
     // Android does not let a backgrounded app keep the microphone; end the conversation instead.
     // Rotating the phone also stops the activity briefly; the conversation lives on in the ViewModel.
     val activity = LocalActivity.current
@@ -59,8 +62,10 @@ import vn.team03.bepnha.voice.rememberMicPermission
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             KitchenOutlinedButton(onClick = vm::cookBack, enabled = session.index > 0,
                 modifier = Modifier.weight(1f).heightIn(min = 64.dp).testTag("cook-back")) { Text("Quay lại") }
-            KitchenOutlinedButton(onClick = vm::readStep,
-                modifier = Modifier.weight(1f).heightIn(min = 64.dp).testTag("cook-repeat")) { Text("Đọc lại") }
+            KitchenOutlinedButton(onClick = if (canStopReading) vm::stopSpeaking else vm::readStep,
+                modifier = Modifier.weight(1f).heightIn(min = 64.dp).testTag("cook-repeat")) {
+                Text(if (canStopReading) "Dừng đọc" else "Đọc lại")
+            }
         }
     }
     val exit: @Composable () -> Unit = {
@@ -80,6 +85,7 @@ import vn.team03.bepnha.voice.rememberMicPermission
                 LinearProgressIndicator(progress = { progress.value }, modifier = Modifier.fillMaxWidth())
                 Text("Bước ${session.index + 1} / ${session.steps.size}", style = MaterialTheme.typography.titleMedium,
                     modifier = Modifier.testTag("cook-step-count"))
+                CookSpeechStatus(live, speech, vm.cookUsesLive)
                 KitchenContentTransition(
                     session, "cook step", Modifier.fillMaxWidth(),
                     direction = { from, to -> to.index.compareTo(from.index) },
@@ -143,6 +149,35 @@ import vn.team03.bepnha.voice.rememberMicPermission
             }
         }
     }
+}
+
+@Composable private fun CookSpeechStatus(live: LiveCookState, speech: SpeechState, usesLive: Boolean) {
+    val (label, color) = when (live) {
+        is LiveCookState.Connecting -> "Đang kết nối trợ lý giọng nói…" to KitchenMuted
+        is LiveCookState.Active -> "Đang trò chuyện bằng giọng nói" to KitchenGreen
+        else -> when (speech) {
+            SpeechState.Speaking -> "Đang đọc bước hướng dẫn…" to KitchenGreen
+            SpeechState.Initializing -> "Đang khởi tạo giọng đọc…" to KitchenMuted
+            SpeechState.Unsupported -> {
+                val notice = if (usesLive) {
+                    "Máy chưa có giọng đọc tiếng Việt (cài gói TTS tiếng Việt hoặc dùng Trò chuyện)."
+                } else {
+                    "Máy chưa có giọng đọc tiếng Việt (vào Cài đặt TTS để tải tiếng Việt)."
+                }
+                notice to KitchenTerracotta
+            }
+            SpeechState.Ready -> "Sẵn sàng đọc hướng dẫn · bấm Đọc lại để nghe" to KitchenMuted
+        }
+    }
+    val statusModifier = Modifier.testTag("cook-speech-status")
+    val announceUnsupported = live !is LiveCookState.Connecting && live !is LiveCookState.Active &&
+        speech == SpeechState.Unsupported
+    Text(
+        label,
+        style = MaterialTheme.typography.bodySmall,
+        color = color,
+        modifier = if (announceUnsupported) statusModifier.semantics { liveRegion = LiveRegionMode.Polite } else statusModifier,
+    )
 }
 
 /** Below this height (per unit of font scale) the cook-along switches to its compact layout. */

@@ -117,7 +117,7 @@ data class AssistantMealCard(
             micGranted = mic.granted, speaking = speech == SpeechState.Speaking,
             canClearHistory = vm.assistantHistory.any { it.role == "user" } && !vm.assistantBusy && vm.assistantProposal == null,
         ),
-        onClearHistory = vm::clearAssistantHistory,
+        onClearHistory = vm::clearAssistantHistory, onLink = vm::openAssistantLink,
         onMic = {
             when {
                 heard is VoiceState.Listening -> vm.stopListening()
@@ -145,7 +145,7 @@ data class AssistantMealCard(
     onChooseMeal: (Int) -> Unit = {}, onEdit: () -> Unit = {},
     onDropMeal: (ProposalMealUi) -> Unit = {}, onUndo: () -> Unit = {},
     onMic: () -> Unit = {}, onReadAgain: () -> Unit = {}, onStopSpeaking: () -> Unit = {},
-    onClearHistory: () -> Unit = {},
+    onClearHistory: () -> Unit = {}, onLink: (AssistantAction) -> Unit = {},
     active: Boolean = true,
 ) {
     var confirmClear by rememberSaveable { mutableStateOf(false) }
@@ -226,10 +226,20 @@ data class AssistantMealCard(
                                 ui.mealSuggestions.forEach { meal -> MealSuggestionCard(meal, canSend) { onChooseMeal(meal.id) } }
                             }
                             val recipes = message.recipeIds.filter { it in ui.recipeNames }
-                            if (recipes.isNotEmpty()) FlowRow(
+                            val links = message.links.mapNotNull { action -> AssistantLinks.label(action)?.let { action to it } }
+                            if (recipes.isNotEmpty() || links.isNotEmpty()) FlowRow(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
+                                links.forEach { (action, label) ->
+                                    // Leaving now would drop the answer being prepared or the open proposal.
+                                    OutlinedButton(onClick = { onLink(action) }, enabled = !ui.busy && ui.proposal.isEmpty(),
+                                        shape = RoundedCornerShape(14.dp),
+                                        border = BorderStroke(1.dp, KitchenGreen),
+                                        modifier = Modifier.heightIn(min = 48.dp).testTag("assistant-link-${action.type.name}")) {
+                                        Text(label, style = MaterialTheme.typography.labelLarge)
+                                    }
+                                }
                                 recipes.forEach { id ->
                                     OutlinedButton(onClick = { onRecipe(id) }, shape = RoundedCornerShape(14.dp),
                                         border = BorderStroke(1.dp, KitchenLine),

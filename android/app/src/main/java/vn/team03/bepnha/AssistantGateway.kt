@@ -16,6 +16,8 @@ data class AssistantChatMessage(
     val source: AssistantSource = AssistantSource.AI,
     val notice: String? = null,
     val at: Long = System.currentTimeMillis(),
+    /** Screen-changing actions offered as buttons under the reply (see [AssistantLinks]); never saved to the device. */
+    val links: List<AssistantAction> = emptyList(),
 )
 data class AssistantMealSuggestion(
     val id: Int,
@@ -70,6 +72,7 @@ object AssistantGateway {
             val menu = engine.menu(state, date, meal)
             val entry = JSONObject().put("date", date.toString()).put("meal", meal.value).put("recipes", JSONArray(menu.map { it.id }))
                 .put("cost", engine.cost(menu, state.profile.people)).put("minutes", engine.minutes(menu))
+                .put("calories_per_person", engine.calories(menu))
                 .put("reminder", key in state.reminders)
             if (key == state.key) {
                 entry.put("ingredients", JSONArray(engine.ingredients(menu, state.profile.people).map { i ->
