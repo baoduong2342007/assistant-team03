@@ -1,6 +1,12 @@
 package vn.team03.bepnha.voice
 
 import android.content.Context
+import android.content.Intent
+import android.os.Build
+import android.os.Bundle
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -85,9 +91,13 @@ class VoiceController(
         const val DEFAULT_RATE = 0.85f
         const val MIN_RATE = 0.5f
         const val MAX_RATE = 1.5f
+        const val OFFLINE_MESSAGE = "Đang ở chế độ chỉ dùng trên máy nên không gửi giọng nói lên mạng. " +
+            "Bạn có thể nhập chữ hoặc bật lại Trợ lý AI trực tuyến."
 
-        fun create(context: Context): VoiceController =
-            VoiceController(AndroidRecognizerEngine(context.applicationContext), AndroidSpeakerEngine(context.applicationContext))
+        fun create(context: Context): VoiceController = VoiceController(
+            AndroidRecognizerEngine(context.applicationContext),
+            AndroidSpeakerEngine(context.applicationContext),
+        ).apply { onDeviceRecognizer = OnDeviceRecognizer(context.applicationContext) }
 
         /** Maps `SpeechRecognizer.ERROR_*` codes (literal values: some constants need API 31+). */
         fun classify(code: Int): VoiceErrorKind = when (code) {
@@ -134,6 +144,10 @@ class VoiceController(
     private var lastUtteranceId: String? = null
     private var pendingText: String? = null
     private var released = false
+    private var onDeviceRecognizer: RecognizerEngine? = null
+    private var activeRecognizer = recognizer
+    internal var onlineFallbackEnabled: () -> Boolean = { true }
+    internal var onOfflineUnavailable: () -> Unit = {}
 
     init {
         speaker.init(object : SpeakerListener {
@@ -152,18 +166,27 @@ class VoiceController(
 
     // ---- Listening ----
 
-    fun start() {
+    fun start(allowOnlineFallback: Boolean = true) {
         if (released) return
-        if (!recognizer.isAvailable()) { _state.value = VoiceState.Error(VoiceErrorKind.Unsupported); return }
-        if (!recognizer.hasPermission()) { _state.value = VoiceState.Error(VoiceErrorKind.NoPermission); return }
+        val canUseOnline = allowOnlineFallback && onlineFallbackEnabled()
+        val id = ++session
+        activeRecognizer.cancel()
+        activeRecognizer = if (canUseOnline) recognizer else onDeviceRecognizer ?: recognizer
+        if (!activeRecognizer.isAvailable()) {
+            reportError(VoiceErrorKind.Unsupported, canUseOnline)
+            return
+        }
+        if (!activeRecognizer.hasPermission()) {
+            reportError(VoiceErrorKind.NoPermission, canUseOnline)
+            return
+        }
         stopSpeaking()
-        recognizer.cancel()
-        listen(++session, preferOffline = true)
+        listen(id, preferOffline = true, allowOnlineFallback = canUseOnline)
     }
 
-    private fun listen(id: Int, preferOffline: Boolean) {
+    private fun listen(id: Int, preferOffline: Boolean, allowOnlineFallback: Boolean) {
         _state.value = VoiceState.Listening()
-        recognizer.start(preferOffline, object : RecognizerListener {
+        activeRecognizer.start(preferOffline, object : RecognizerListener {
             override fun onPartial(text: String) {
                 if (id == session && _state.value is VoiceState.Listening) _state.value = VoiceState.Listening(text.trim())
             }
@@ -174,22 +197,32 @@ class VoiceController(
             }
             override fun onError(code: Int) {
                 if (id != session) return
-                // An offline-only request fails when the Vietnamese pack is not downloaded: try online once.
-                if (preferOffline && isLanguageError(code)) { listen(id, preferOffline = false); return }
-                _state.value = VoiceState.Error(classify(code))
+                val canRetryOnline = allowOnlineFallback && onlineFallbackEnabled()
+                if (canRetryOnline && preferOffline && isLanguageError(code)) {
+                    listen(id, preferOffline = false, allowOnlineFallback = true)
+                    return
+                }
+                reportError(classify(code), canRetryOnline)
             }
         })
     }
 
+    private fun reportError(kind: VoiceErrorKind, allowOnlineFallback: Boolean) {
+        if (!allowOnlineFallback && (kind == VoiceErrorKind.NoNetwork || kind == VoiceErrorKind.Unsupported)) {
+            onOfflineUnavailable()
+        }
+        _state.value = VoiceState.Error(kind)
+    }
+
     /** Stops listening and lets the recognizer deliver what it heard so far. */
     fun stop() {
-        if (_state.value is VoiceState.Listening) recognizer.stop()
+        if (_state.value is VoiceState.Listening) activeRecognizer.stop()
     }
 
     /** Clears a shown result or error back to [VoiceState.Idle]; cancels listening. */
     fun reset() {
         session++
-        recognizer.cancel()
+        activeRecognizer.cancel()
         _state.value = VoiceState.Idle
     }
 
@@ -245,8 +278,62 @@ class VoiceController(
         }
         session++
         recognizer.destroy()
+        onDeviceRecognizer?.destroy()
         speaker.shutdown()
         _state.value = VoiceState.Idle
         _speech.value = SpeechState.Unsupported
+    }
+}
+
+private class OnDeviceRecognizer(private val context: Context) : RecognizerEngine {
+    private var recognizer: SpeechRecognizer? = null
+
+    override fun isAvailable() = Build.VERSION.SDK_INT >= 31 &&
+        SpeechRecognizer.isOnDeviceRecognitionAvailable(context)
+
+    override fun hasPermission() = VoicePermission.isGranted(context)
+
+    override fun start(preferOffline: Boolean, listener: RecognizerListener) {
+        if (Build.VERSION.SDK_INT < 31) {
+            listener.onError(12)
+            return
+        }
+        try {
+            val engine = recognizer ?: SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
+                .also { recognizer = it }
+            engine.setRecognitionListener(object : RecognitionListener {
+                override fun onReadyForSpeech(params: Bundle?) = Unit
+                override fun onBeginningOfSpeech() = Unit
+                override fun onRmsChanged(rmsdB: Float) = Unit
+                override fun onBufferReceived(buffer: ByteArray?) = Unit
+                override fun onEndOfSpeech() = Unit
+                override fun onEvent(eventType: Int, params: Bundle?) = Unit
+                override fun onError(error: Int) = listener.onError(error)
+                override fun onPartialResults(partialResults: Bundle?) {
+                    transcript(partialResults)?.let(listener::onPartial)
+                }
+                override fun onResults(results: Bundle?) = listener.onFinal(transcript(results))
+            })
+            engine.startListening(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, VoiceController.LANGUAGE)
+                putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+            })
+        } catch (_: SecurityException) {
+            listener.onError(SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS)
+        } catch (_: RuntimeException) {
+            listener.onError(SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED)
+        }
+    }
+
+    private fun transcript(results: Bundle?) =
+        results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull { it.isNotBlank() }
+
+    override fun stop() { recognizer?.stopListening() }
+    override fun cancel() { recognizer?.cancel() }
+    override fun destroy() {
+        recognizer?.destroy()
+        recognizer = null
     }
 }

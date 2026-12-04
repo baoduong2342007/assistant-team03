@@ -4,6 +4,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.google.firebase.Firebase
 import com.google.firebase.ai.ai
 import androidx.test.platform.app.InstrumentationRegistry
+import android.os.SystemClock
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Assume.assumeTrue
@@ -72,8 +73,8 @@ class FirebaseLiveTest {
     }
 
     /**
-     * Separates where a hang happens: token counting (no generation), then a bare one-line
-     * generation without tools, thinking or system prompt. `-e diagModel <name>` tries another model.
+     * Measures App Check, bare model requests and the provider's streaming path.
+     * `-e diagModel <name>` changes the model for the bare requests.
      */
     @Test fun diagnoseLatency() = runBlocking {
         enabled("firebaseDiag")
@@ -82,13 +83,38 @@ class FirebaseLiveTest {
             .generativeModel(modelName = name, requestOptions = com.google.firebase.ai.type.RequestOptions(timeoutInMillis = 60_000))
         fun log(step: String, started: Long, outcome: String) =
             android.util.Log.i("BepNhaDiag", "$name $step ${System.currentTimeMillis() - started} ms: $outcome")
+        for (step in listOf("appCheckCold", "appCheckCached")) {
+            val started = System.currentTimeMillis()
+            runCatching { kotlinx.coroutines.withTimeout(60_000) { FirebaseCalls.checkAppToken() } }
+                .onSuccess { log(step, started, "ok token_ms=$it") }
+                .onFailure { log(step, started, "${it.javaClass.simpleName}: ${it.message?.take(300)}") }
+        }
         var started = System.currentTimeMillis()
         runCatching { kotlinx.coroutines.withTimeout(60_000) { model.countTokens("Xin chào").totalTokens } }
             .onSuccess { log("countTokens", started, "ok $it tokens") }.onFailure { log("countTokens", started, "${it.javaClass.simpleName}: ${it.message?.take(300)}") }
         started = System.currentTimeMillis()
         val reply = runCatching { kotlinx.coroutines.withTimeout(60_000) { model.generateContent("Chào bạn, trả lời một câu ngắn.").text } }
             .onSuccess { log("generateContent", started, "ok ${it?.take(80)}") }.onFailure { log("generateContent", started, "${it.javaClass.simpleName}: ${it.message?.take(300)}") }
+
+        val provider = FirebaseAssistantProvider(app, AgentTools.compactCatalog(RecipeRepository(app).engine))
+        val payload = org.json.JSONObject().put("question", "Xin chào, hãy chào lại bằng một câu ngắn, không dùng công cụ.")
+        var ttftMs: Long? = null
+        val streamStarted = SystemClock.elapsedRealtime()
+        val stream = runCatching {
+            kotlinx.coroutines.withTimeout(60_000) {
+                provider.open(payload) { progress ->
+                    if (ttftMs == null && progress is AssistantProgress.StreamingText && progress.text.isNotBlank()) {
+                        ttftMs = SystemClock.elapsedRealtime() - streamStarted
+                    }
+                }.send(emptyList())
+            }
+        }
+        val totalMs = SystemClock.elapsedRealtime() - streamStarted
+        val streamOutcome = stream.exceptionOrNull()?.let { "${it.javaClass.simpleName}: ${it.message?.take(300)}" } ?: "ok"
+        android.util.Log.i("BepNhaDiag",
+            "${BuildConfig.ASSISTANT_MODEL} providerStream ttft_ms=${ttftMs ?: "n/a"} total_ms=$totalMs: $streamOutcome")
         assertTrue(reply.exceptionOrNull()?.toString() ?: "", reply.isSuccess)
+        assertTrue(stream.exceptionOrNull()?.toString() ?: "", stream.isSuccess)
     }
 
     /** "Nấu cùng tôi": connects to the Live model, hears its reply as a transcript and receives a function call. */

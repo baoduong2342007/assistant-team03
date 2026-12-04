@@ -9,6 +9,16 @@ class AgentToolsTest {
     private val day = AssistantTestCatalog.day
     private val reads = AgentReadTools(engine, MealPlanning(engine.recipes))
 
+    @Test fun compactCatalogCoversEveryRecipeAndShrinksPayload() {
+        val compact = AgentTools.compactCatalog(engine)
+        val ids = compact.lineSequence().drop(1).map { it.substringBefore('|') }.toSet()
+        assertEquals(engine.recipes.keys, ids)
+
+        val indexedLength = AgentTools.catalogIndex(engine).toString().length
+        assertTrue("Compact catalog: ${compact.length} of $indexedLength characters",
+            compact.length < indexedLength * 0.60)
+    }
+
     @Test fun specsAreConsistent() {
         assertEquals(setOf("propose_actions", "plan_meals", "suggest_meals"), AgentTools.terminal)
         AgentTools.specs.forEach { spec -> assertTrue(spec.name, spec.parameters.keys.containsAll(spec.optional)) }
@@ -42,10 +52,18 @@ class AgentToolsTest {
         val engine = AssistantTestCatalog.engine
         val meals = engine.meals.toSet()
         val base = AssistantTestCatalog.state()
-        val ingredients = engine.ingredients(engine.shoppingMenu(base, day, meals), base.profile.people)
+        val ingredients = engine.shoppingIngredients(engine.shoppingMenu(base, day, meals), base.profile.people)
         val checkedKey = ingredients.first().key
         val state = base.copy(checked = mapOf(PlannerEngine.shopKey(day) to setOf(checkedKey)))
-        val totals = reads.run("get_shopping_list", JSONObject().put("date", day.toString()), state, day).getJSONArray("totals")
+        val shoppingList = reads.run("get_shopping_list", JSONObject().put("date", day.toString()), state, day)
+        val totals = shoppingList.getJSONArray("totals")
+        val excludedNames = setOf("Dầu ăn", "Nước mắm", "Nước tương", "Đường", "Muối", "Tiêu")
+        for (entries in listOf(totals, shoppingList.getJSONArray("items"))) {
+            for (index in 0 until entries.length()) {
+                val name = entries.getJSONObject(index).getString("name")
+                assertFalse(name, name in excludedNames)
+            }
+        }
         assertEquals(ingredients.size, totals.length())
         ingredients.forEachIndexed { index, ingredient ->
             val item = totals.getJSONObject(index)

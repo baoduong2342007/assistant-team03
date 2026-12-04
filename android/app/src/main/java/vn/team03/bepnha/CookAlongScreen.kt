@@ -2,7 +2,7 @@ package vn.team03.bepnha
 
 import androidx.activity.compose.LocalActivity
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.snap
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -52,9 +52,18 @@ import vn.team03.bepnha.voice.rememberMicPermission
         onDispose { view.keepScreenOn = false }
     }
     val step = session.step
+    val singleRecipe = session.recipeId?.let(vm.engine.recipes::get)
+    val subtitle = if (singleRecipe != null) {
+        "Nấu riêng món · ${singleRecipe.minutes} phút · ${vm.state.profile.people} người"
+    } else if (session.recipeId != null) {
+        step.title
+    } else {
+        "${session.meal.title} · ${PlannerEngine.fullDate(session.date)}"
+    }
+    val motion = rememberMotionEnabled()
     val progress = animateFloatAsState(
         (session.index + 1f) / session.steps.size,
-        tween(ComponentMotionMillis),
+        if (motion) progressSpring else snap(),
         label = "cook step progress",
     )
     val back: @Composable () -> Unit = {
@@ -80,7 +89,7 @@ import vn.team03.bepnha.voice.rememberMicPermission
         Column(Modifier.fillMaxSize().testTag("cook-along")) {
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).testTag("cook-step-area").padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                Text("${session.meal.title} · ${PlannerEngine.fullDate(session.date)}", color = KitchenMuted)
+                Text(subtitle, color = KitchenMuted)
                 LinearProgressIndicator(progress = { progress.value }, modifier = Modifier.fillMaxWidth())
                 Text("Bước ${session.index + 1} / ${session.steps.size}", style = MaterialTheme.typography.titleMedium,
                     modifier = Modifier.testTag("cook-step-count"))
@@ -113,7 +122,14 @@ import vn.team03.bepnha.voice.rememberMicPermission
                     // Above the buttons, so what was heard and answered stays in view however long the step is.
                     VoicePanel(heard, live, vm.voiceNotice, panelHeight)
                     KitchenButton(onClick = vm::cookNext, modifier = Modifier.fillMaxWidth().heightIn(min = 72.dp).testTag("cook-next")) {
-                        Text(if (session.isLast) "Xong, dọn cơm" else "Bước tiếp theo", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            when {
+                                !session.isLast -> "Bước tiếp theo"
+                                session.recipeId != null -> "Hoàn thành món"
+                                else -> "Xong, dọn cơm"
+                            },
+                            style = MaterialTheme.typography.titleMedium,
+                        )
                     }
                     if (!compact) back()
                     KitchenOutlinedButton(onClick = {

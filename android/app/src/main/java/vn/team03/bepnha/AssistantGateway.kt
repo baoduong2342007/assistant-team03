@@ -75,7 +75,7 @@ object AssistantGateway {
                 .put("calories_per_person", engine.calories(menu))
                 .put("reminder", key in state.reminders)
             if (key == state.key) {
-                entry.put("ingredients", JSONArray(engine.ingredients(menu, state.profile.people).map { i ->
+                entry.put("ingredients", JSONArray(engine.shoppingIngredients(menu, state.profile.people).map { i ->
                     JSONObject().put("key", i.key).put("amount", i.amount).put("checked", i.key in engine.checkedFor(state, date, meal)) }))
                 entry.put("tasks", JSONArray(engine.timeline(state, date, meal).map { t ->
                     JSONObject().put("key", t.key).put("title", t.title).put("time", PlannerEngine.time(t.at)).put("done", t.key in state.done[key].orEmpty()) }))
@@ -211,13 +211,19 @@ object AssistantGateway {
         AssistantActionType.add_to_calendar to emptySet(),
         AssistantActionType.request_permission to setOf("option"),
         AssistantActionType.set_family_name to setOf("name"),
-        AssistantActionType.set_diet_tag to setOf("key", "enabled"),
+        AssistantActionType.set_diet_tag to setOf("key", "enabled", "option"),
         AssistantActionType.set_avoid to setOf("key", "enabled"),
         AssistantActionType.set_meal_limits to setOf("minutes", "cost"),
+        AssistantActionType.set_custom_requirement to setOf("label", "enabled", "option"),
         AssistantActionType.start_cook_along to emptySet(),
     )
-    private val OPTIONAL_FIELDS = mapOf(AssistantActionType.open_sheet to setOf("index"), AssistantActionType.share_shopping_list to setOf("option"),
-        AssistantActionType.set_meal_limits to setOf("minutes", "cost"))
+    private val OPTIONAL_FIELDS = mapOf(
+        AssistantActionType.open_sheet to setOf("index"),
+        AssistantActionType.share_shopping_list to setOf("option"),
+        AssistantActionType.set_meal_limits to setOf("minutes", "cost"),
+        AssistantActionType.set_diet_tag to setOf("option"),
+        AssistantActionType.set_custom_requirement to setOf("option"),
+    )
 
     /**
      * Parse one action. Global actions and actions without an explicit target use the

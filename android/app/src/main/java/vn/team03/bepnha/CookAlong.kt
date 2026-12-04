@@ -5,10 +5,17 @@ import java.time.LocalDate
 /** One screen of "Nấu cùng tôi": a short instruction read aloud, belonging to one cooking task. */
 data class CookStep(val title: String, val text: String, val taskKey: String, val timerMinutes: Int? = null)
 
-/** An open cook-along session for one meal. */
-data class CookAlong(val date: LocalDate, val meal: Meal, val steps: List<CookStep>, val index: Int = 0) {
+/** An open cook-along session for one meal or recipe. */
+data class CookAlong(
+    val date: LocalDate,
+    val meal: Meal,
+    val steps: List<CookStep>,
+    val index: Int = 0,
+    val recipeId: String? = null,
+) {
     val step get() = steps[index]
     val isLast get() = index == steps.lastIndex
+    val completionMessage get() = if (recipeId == null) "Xong rồi! Chúc cả nhà ngon miệng." else "Đã nấu xong món ${step.title}!"
     /** The cooking task is finished when the user moves past its last step. */
     val finishesTask get() = isLast || steps[index + 1].taskKey != step.taskKey
 }
@@ -21,9 +28,14 @@ object CookAlongPlan {
         engine.timeline(state, date, meal).flatMap { task ->
             val recipe = task.recipeId?.let(engine.recipes::get)
             if (recipe == null) listOf(CookStep(task.title, task.detail, task.key, task.minutes.takeIf { it > 0 && task.key != "prep" }))
-            else recipe.steps.map { text -> CookStep(recipe.name, text, task.key, timerIn(text)) } +
-                listOfNotNull(recipe.tip.takeIf { it.isNotBlank() }?.let { CookStep(recipe.name, "Mẹo: $it", task.key) })
+            else stepsForRecipe(recipe, task.key)
         }
+
+    /** Recipe steps use the timeline task key when the recipe is part of the selected meal. */
+    fun stepsForRecipe(recipe: Recipe, taskKey: String = "recipe:${recipe.id}"): List<CookStep> = buildList {
+        recipe.steps.forEach { text -> add(CookStep(recipe.name, text, taskKey, timerIn(text))) }
+        if (recipe.tip.isNotBlank()) add(CookStep(recipe.name, "Mẹo: ${recipe.tip}", taskKey))
+    }
 
     /** "Luộc 5-7 phút" → 7; null when the step names no duration. */
     fun timerIn(text: String): Int? = minutes.find(text)?.let { match ->

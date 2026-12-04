@@ -20,7 +20,9 @@ import androidx.compose.ui.unit.dp
 }
 
 @Composable fun KitchenOutlinedButton(onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, content: @Composable RowScope.() -> Unit) {
-    OutlinedButton(onClick = onClick, modifier = modifier.heightIn(min = 56.dp), enabled = enabled,
+    val interaction = remember { MutableInteractionSource() }
+    OutlinedButton(onClick = onClick, modifier = modifier.heightIn(min = 56.dp).pressCompression(interaction), enabled = enabled,
+        interactionSource = interaction,
         shape = RoundedCornerShape(12.dp), content = content)
 }
 

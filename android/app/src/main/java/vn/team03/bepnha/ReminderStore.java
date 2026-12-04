@@ -23,6 +23,7 @@ final class ReminderStore {
     static final String SHOPPING_CHANNEL = "bep_nha_shopping";
     private static final String PREFS = "bep_nha_native";
     private static final String ALARMS = "alarms";
+    private static final String ALARMS_ENC = "alarms_enc";
 
     private ReminderStore() {}
 
@@ -68,9 +69,9 @@ final class ReminderStore {
 
     static synchronized void restore(Context context) {
         Map<String, ReminderSpec> specs = read(context);
+        if (specs.isEmpty()) return;
         long now = System.currentTimeMillis();
-        specs.values().removeIf(spec -> !spec.isFuture(now));
-        write(context, specs);
+        if (specs.values().removeIf(spec -> !spec.isFuture(now)) && !tryWrite(context, specs)) return;
         for (ReminderSpec spec : specs.values()) schedule(context, spec);
     }
 
@@ -80,13 +81,32 @@ final class ReminderStore {
         // Old intents are ignored after a dish/time change, and repeated broadcasts cannot notify twice.
         if (spec == null || spec.at != at || System.currentTimeMillis() < at) return null;
         specs.remove(id);
-        write(context, specs);
-        return spec;
+        return tryWrite(context, specs) ? spec : null;
+    }
+
+    @SuppressLint("ApplySharedPref")
+    static synchronized void clearAll(Context context) {
+        for (ReminderSpec spec : read(context).values()) cancel(context, spec);
+        if (!preferences(context).edit().clear().commit()) {
+            throw new IllegalStateException("Could not clear alarms");
+        }
     }
 
     private static Map<String, ReminderSpec> read(Context context) {
-        try { return parse(preferences(context).getString(ALARMS, "[]")); }
-        catch (JSONException | IllegalArgumentException exception) { return new LinkedHashMap<>(); }
+        try {
+            SharedPreferences preferences = preferences(context);
+            String legacy = preferences.getString(ALARMS, null);
+            if (legacy != null) {
+                Map<String, ReminderSpec> specs = parse(legacy);
+                tryWrite(context, specs);
+                return specs;
+            }
+            String encoded = preferences.getString(ALARMS_ENC, null);
+            String payload = encoded == null ? null : LocalCipher.decryptString(encoded);
+            return payload == null ? new LinkedHashMap<>() : parse(payload);
+        } catch (JSONException | IllegalArgumentException | ClassCastException exception) {
+            return new LinkedHashMap<>();
+        }
     }
 
     /** Package-private for JVM tests: reboot recovery reads exactly what {@link #serialize} wrote. */
@@ -123,7 +143,19 @@ final class ReminderStore {
     // Receivers may lose their process immediately after return; alarm state must already be durable.
     @SuppressLint("ApplySharedPref")
     private static void write(Context context, Map<String, ReminderSpec> specs) {
-        preferences(context).edit().putString(ALARMS, serialize(specs)).commit();
+        String encoded = LocalCipher.encryptString(serialize(specs));
+        if (!preferences(context).edit().putString(ALARMS_ENC, encoded).remove(ALARMS).commit()) {
+            throw new IllegalStateException("Could not save alarms");
+        }
+    }
+
+    private static boolean tryWrite(Context context, Map<String, ReminderSpec> specs) {
+        try {
+            write(context, specs);
+            return true;
+        } catch (IllegalStateException exception) {
+            return false;
+        }
     }
 
     private static PendingIntent alarmIntent(Context context, ReminderSpec spec) {

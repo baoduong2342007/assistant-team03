@@ -46,7 +46,14 @@ private val fridgeStaples = listOf("Thịt heo", "Thịt gà", "Cá", "Tôm", "T
             KitchenSegmented(AskTab.entries.map { it.title }, vm.askTab.ordinal, { vm.selectAskTab(AskTab.entries[it]) },
                 Modifier.fillMaxWidth(), tag = { "ask-${AskTab.entries[it].name.lowercase()}" })
         }
-        KitchenContentTransition(vm.askTab, "kitchen panels", Modifier.weight(1f).fillMaxWidth()) { tab ->
+        KitchenContentTransition(
+            target = vm.askTab,
+            label = "kitchen panels",
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            horizontal = true,
+            animateSize = false,
+            direction = { from, to -> to.ordinal.compareTo(from.ordinal) },
+        ) { tab ->
             panels.SaveableStateProvider(tab.name) {
                 when (tab) {
                     AskTab.FRIDGE -> FridgePanel(vm, actions)
@@ -68,6 +75,7 @@ private val fridgeStaples = listOf("Thịt heo", "Thịt gà", "Cá", "Tôm", "T
 // ---- Tủ lạnh ---------------------------------------------------------------------------------
 
 @Composable private fun FridgePanel(vm: PlannerViewModel, actions: NativeActions) {
+    val motion = rememberMotionEnabled()
     val trays = vm.fridgeTrays
     LazyColumn(Modifier.fillMaxSize().testTag("fridge-list"), contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 28.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -128,13 +136,32 @@ private val fridgeStaples = listOf("Thịt heo", "Thịt gà", "Cá", "Tôm", "T
             vm.fridgeItems.isEmpty() -> item(key = "empty") {
                 HintCard("Chọn ít nhất một nguyên liệu, Bếp Nhà sẽ ghép thành mâm cơm đủ món mặn, canh và rau.")
             }
-            trays.isEmpty() -> item(key = "none") {
-                HintCard("Chưa có món hợp với ${vm.fridgeItems.joinToString { it.lowercase(PlannerEngine.locale) }} trong công thức có sẵn. " +
-                    "Bạn thử chọn thêm thịt, cá, trứng hoặc rau.")
+            vm.fridgeLoading && trays.isEmpty() -> item(key = "loading") {
+                Surface(color = KitchenSoft, shape = MaterialTheme.shapes.large) {
+                    Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = KitchenGreen)
+                        Text("Đang tìm mâm phù hợp với nguyên liệu và hồ sơ gia đình…", style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
             }
-            else -> itemsIndexed(trays, key = { _, tray -> tray.ids.joinToString() }) { index, tray ->
-                Box(Modifier.animateItem(fadeInSpec = tween(ComponentMotionMillis), fadeOutSpec = null)) {
-                    TrayCard(vm, tray, index, vm.state.date, vm.fridgeMeal, vm.fridgeItems)
+            trays.isEmpty() -> item(key = "none") {
+                val why = if (vm.fridgeHiddenCount > 0 && vm.fridgeHiddenReasons.isNotEmpty()) {
+                    "Có ${vm.fridgeHiddenCount} món dùng ${vm.fridgeItems.joinToString { it.lowercase(PlannerEngine.locale) }} nhưng đang bị ẩn do hồ sơ ăn uống: ${vm.fridgeHiddenReasons.joinToString("; ")}."
+                } else {
+                    "Chưa có món hợp với ${vm.fridgeItems.joinToString { it.lowercase(PlannerEngine.locale) }} trong công thức có sẵn. Bạn thử chọn thêm thịt, cá, trứng hoặc rau."
+                }
+                HintCard(why)
+            }
+            else -> {
+                if (vm.fridgeHiddenCount > 0 && vm.fridgeHiddenReasons.isNotEmpty()) {
+                    item(key = "hidden-note") {
+                        HintCard("Đã ẩn ${vm.fridgeHiddenCount} món vì vướng hồ sơ: ${vm.fridgeHiddenReasons.take(2).joinToString("; ")}.")
+                    }
+                }
+                itemsIndexed(trays, key = { _, tray -> tray.ids.joinToString() }) { index, tray ->
+                    Box(kitchenItemModifier(motion)) {
+                        TrayCard(vm, tray, index, vm.state.date, vm.fridgeMeal, vm.fridgeItems)
+                    }
                 }
             }
         }
@@ -179,6 +206,11 @@ private val fridgeStaples = listOf("Thịt heo", "Thịt gà", "Cá", "Tôm", "T
                 }
             }
         }
+        if (tray.notices.isNotEmpty()) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                tray.notices.take(3).forEach { issue -> DietIssueChip(issue, compact = true) }
+            }
+        }
         HorizontalDivider(color = KitchenLine)
         Text(if (tray.missing.isEmpty()) "Đủ nguyên liệu, không cần đi chợ thêm."
             else "Cần mua thêm: ${tray.missing.joinToString { it.lowercase(PlannerEngine.locale) }}",
@@ -197,12 +229,13 @@ private val chatExamples = listOf("Ngày mai tôi muốn ăn cá", "Tủ lạnh 
     "Sáng mai ăn phở gà", "Tối nay nấu món nào trước?", "Món tiết kiệm")
 
 @Composable private fun TimerPanel(vm: PlannerViewModel, actions: NativeActions) {
+    val motion = rememberMotionEnabled()
     val running = vm.state.timers.sortedBy { it.end }
     LazyColumn(Modifier.fillMaxSize().testTag("timer-list"), contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 28.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item(key = "running") {
             Surface(color = KitchenGreen, contentColor = Color.White, shape = MaterialTheme.shapes.extraLarge) {
-                Column(Modifier.fillMaxWidth().animateContentSize(tween(ComponentMotionMillis)).padding(18.dp),
+                Column(Modifier.fillMaxWidth().let { if (motion) it.animateContentSize(layoutSpring) else it }.padding(18.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(horizontalArrangement = Arrangement.spacedBy(9.dp), verticalAlignment = Alignment.CenterVertically) {
                         KitchenIcon(KitchenGlyph.CLOCK, tint = KitchenGold)

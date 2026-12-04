@@ -8,6 +8,20 @@ class CookAlongTest {
     private val day = AssistantTestCatalog.day
     private val state = AssistantTestCatalog.state()
 
+    @Test fun singleRecipeCookAlongBuildsStepsWithTimersAndTip() {
+        val recipe = engine.recipes.getValue("fish")
+        val steps = CookAlongPlan.stepsForRecipe(recipe)
+        val session = CookAlong(day, Meal.DINNER, steps, index = steps.lastIndex, recipeId = recipe.id)
+
+        assertEquals(recipe.steps + "Mẹo: ${recipe.tip}", steps.map { it.text })
+        assertEquals(listOf(10, null, 20, null), steps.map { it.timerMinutes })
+        assertEquals(listOf(recipe.name), steps.map { it.title }.distinct())
+        assertEquals(listOf("recipe:fish"), steps.map { it.taskKey }.distinct())
+        assertTrue(session.finishesTask)
+        assertFalse(session.copy(index = 0).finishesTask)
+        assertTrue(session.completionMessage.contains(recipe.name))
+    }
+
     @Test fun stepsFollowTheTimelineAndCoverEveryRecipeStep() {
         val steps = CookAlongPlan.steps(engine, state, day, Meal.DINNER)
         val timeline = engine.timeline(state, day, Meal.DINNER)
@@ -23,6 +37,16 @@ class CookAlongTest {
         assertEquals(7, CookAlongPlan.timerIn("Rim lửa nhỏ 5-7 phút"))
         assertNull(CookAlongPlan.timerIn("Nêm lại cho vừa ăn."))
         assertNull(CookAlongPlan.timerIn("Ngâm 600 phút"))
+    }
+
+    @Test fun singleRecipeStepsCanShareATimelineTaskAndSkipABlankTip() {
+        val recipe = engine.menu(state, day, Meal.DINNER).first().copy(tip = " ")
+        val task = engine.timeline(state, day, Meal.DINNER).single { it.recipeId == recipe.id }
+        val steps = CookAlongPlan.stepsForRecipe(recipe, task.key)
+
+        assertEquals(recipe.steps, steps.map { it.text })
+        assertTrue(steps.all { it.taskKey == task.key })
+        assertTrue(CookAlongPlan.stepsForRecipe(recipe.copy(steps = emptyList())).isEmpty())
     }
 
     @Test fun movingPastATaskFinishesIt() {

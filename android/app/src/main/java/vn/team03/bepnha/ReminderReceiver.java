@@ -20,12 +20,19 @@ public final class ReminderReceiver extends BroadcastReceiver {
                 .putExtra("screen", spec.isShopping() ? "shopping" : "cook")
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         PendingIntent tap = PendingIntent.getActivity(context, 0, open, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-        Notification notification = new Notification.Builder(context,
-                spec.isShopping() ? ReminderStore.SHOPPING_CHANNEL : ReminderStore.CHANNEL)
+        String channel = spec.isShopping() ? ReminderStore.SHOPPING_CHANNEL : ReminderStore.CHANNEL;
+        Notification publicNotification = new Notification.Builder(context, channel)
+                .setSmallIcon(R.drawable.ic_notification)
+                .setContentTitle("Bếp Nhà")
+                .setContentText("Nhắc nhở từ Bếp Nhà")
+                .build();
+        Notification notification = new Notification.Builder(context, channel)
                 .setSmallIcon(R.drawable.ic_notification)
                 .setColor(Color.rgb(73, 97, 60))
                 .setContentTitle(spec.title)
                 .setContentText(spec.body)
+                .setVisibility(Notification.VISIBILITY_PRIVATE)
+                .setPublicVersion(publicNotification)
                 .setStyle(new Notification.BigTextStyle().bigText(spec.body))
                 .setContentIntent(tap)
                 .setWhen(spec.at)

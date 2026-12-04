@@ -120,6 +120,50 @@ class AssistantServiceTest {
         assertTrue(recipe.result.getJSONArray("steps").length() > 0)
     }
 
+    @Test fun embeddedCatalogProviderOmitsCatalogFromPayloadTrimsHistoryAndReportsProgress() = runBlocking {
+        lateinit var capturedPayload: JSONObject
+        val answer = "Canh chua cá có trong danh mục."
+        val provider = object : AssistantProvider {
+            override val embedsCatalog = true
+
+            override fun open(payload: JSONObject): AssistantSession {
+                capturedPayload = payload
+                return AssistantSession { results ->
+                    if (results.isEmpty()) call("get_recipe", JSONObject().put("recipe_id", "sour"))
+                    else text(answer)
+                }
+            }
+        }
+        val history = List(15) { index ->
+            AssistantChatMessage(if (index % 2 == 0) "user" else "assistant", "a".repeat(900))
+        }
+        val progress = mutableListOf<AssistantProgress>()
+        val reply = AssistantService(engine, provider).ask(
+            "Canh chua cá cần nguyên liệu gì?", history, AssistantTestCatalog.context(),
+            snapshot = AssistantTestCatalog.state(),
+            onProgress = { progress += it },
+        )
+
+        assertEquals(answer, reply.text)
+        assertFalse(capturedPayload.has("catalog"))
+        val sentHistory = capturedPayload.getJSONArray("history")
+        assertTrue(sentHistory.length() in 1..AssistantService.MODEL_HISTORY_LIMIT)
+        for (index in 0 until sentHistory.length()) {
+            assertTrue(sentHistory.getJSONObject(index).getString("text").length <= AssistantService.MODEL_HISTORY_CHAR_LIMIT)
+        }
+        val statuses = progress.filterIsInstance<AssistantProgress.Status>().map { it.text }
+        assertTrue(statuses.size >= 2)
+        assertEquals(listOf("Đang kết nối trợ lý…", "Đang xem công thức…"), statuses.take(2))
+    }
+
+    @Test fun streamablePreviewSuppressesJsonAndCodeFences() {
+        assertNull(AssistantService.streamablePreview("{ \"reply\": \"hi\" }"))
+        assertNull(AssistantService.streamablePreview("```json\n{}"))
+        assertNull(AssistantService.streamablePreview("[1,2]"))
+        assertEquals("Hôm nay nhà mình ăn cá kho nhé.",
+            AssistantService.streamablePreview("  Hôm nay nhà mình ăn cá kho nhé."))
+    }
+
     @Test fun validationErrorsAreReturnedSoTheModelCanFixThem() {
         val script = Script(proposal(AssistantTestCatalog.swapJson(1, "tofu")), proposal(AssistantTestCatalog.swapJson()))
         val reply = ask(script, "Tối mai đổi món canh thành canh chua cá")
@@ -246,7 +290,9 @@ class AssistantServiceTest {
             "share_shopping_list" to mapOf("option" to "day"), "add_to_calendar" to emptyMap(),
             "request_permission" to mapOf("option" to "notifications"), "set_family_name" to mapOf("name" to "Nhà bà Tư"),
             "set_diet_tag" to mapOf("key" to "low_salt", "enabled" to true), "set_avoid" to mapOf("key" to "tôm", "enabled" to true),
-            "set_meal_limits" to mapOf("minutes" to 30), "start_cook_along" to emptyMap(),
+            "set_meal_limits" to mapOf("minutes" to 30),
+            "set_custom_requirement" to mapOf("label" to "không chiên", "enabled" to true, "option" to "required|family"),
+            "start_cook_along" to emptyMap(),
         )
         assertEquals(AssistantActionType.entries.map { it.name }.toSet(), fields.keys)
         fields.forEach { (type, extra) ->

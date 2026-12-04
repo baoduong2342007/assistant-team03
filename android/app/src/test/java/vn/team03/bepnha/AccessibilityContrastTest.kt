@@ -13,6 +13,9 @@ class AccessibilityContrastTest {
             "Secondary text on tinted panels" to (KitchenMuted to KitchenSoft),
             "Primary buttons" to (Color.White to KitchenGreen),
             "Outlined controls" to (KitchenGreen to Color.White),
+            "Conflict badge text" to (DietConflictInk to DietConflictBg),
+            "Warning badge text" to (DietWarnInk to DietWarnBg),
+            "Unverified badge text" to (DietUnverifiedInk to DietUnverifiedBg),
         ).forEach { (name, pair) ->
             val first = luminance(pair.first)
             val second = luminance(pair.second)

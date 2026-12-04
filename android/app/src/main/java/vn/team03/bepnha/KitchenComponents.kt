@@ -1,7 +1,13 @@
 package vn.team03.bepnha
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -306,9 +312,14 @@ private fun PathBuilder.circle(x: Float, y: Float, radius: Float) {
     modifier: Modifier = Modifier,
     tag: (Int) -> String? = { null },
 ) {
+    val motion = rememberMotionEnabled()
     Surface(modifier = modifier, color = KitchenSurface, shape = MaterialTheme.shapes.medium,
         border = androidx.compose.foundation.BorderStroke(1.dp, KitchenLine)) {
-        val indicator = animateFloatAsState(selected.toFloat(), selectionSpring, label = "segment selection")
+        val indicator = animateFloatAsState(
+            selected.toFloat(),
+            if (motion) selectionSpring else snap(),
+            label = "segment selection",
+        )
         Row(Modifier.padding(4.dp).drawBehind {
             if (selected in options.indices) {
                 val gap = 4.dp.toPx()
@@ -320,12 +331,18 @@ private fun PathBuilder.circle(x: Float, y: Float, radius: Float) {
         }.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             options.forEachIndexed { index, label ->
                 val active = index == selected
+                val interaction = remember { MutableInteractionSource() }
+                val textColor by animateColorAsState(
+                    if (active) KitchenTerracotta else KitchenMuted,
+                    tween(180, easing = KitchenFastEase),
+                    label = "segment text",
+                )
                 Box(Modifier.weight(1f).heightIn(min = 44.dp).clip(MaterialTheme.shapes.small)
-                    .selectable(selected = active, role = Role.Tab, onClick = { onSelect(index) })
+                    .selectable(selected = active, interactionSource = interaction, indication = null, role = Role.Tab, onClick = { onSelect(index) })
+                    .pressCompression(interaction)
                     .let { base -> tag(index)?.let { base.testTag(it) } ?: base }
                     .padding(horizontal = 6.dp, vertical = 8.dp), contentAlignment = Alignment.Center) {
-                    Text(label, style = MaterialTheme.typography.labelLarge, maxLines = 1,
-                        color = if (active) KitchenTerracotta else KitchenMuted)
+                    Text(label, style = MaterialTheme.typography.labelLarge, maxLines = 1, color = textColor)
                 }
             }
         }
@@ -375,27 +392,44 @@ private fun PathBuilder.circle(x: Float, y: Float, radius: Float) {
                     }
                 } else {
                     val active = selected == screen
-                    val tint by androidx.compose.animation.animateColorAsState(
-                        if (active) KitchenGold else KitchenOnGreen, label = "dock tint")
+                    val motion = rememberMotionEnabled()
+                    val interaction = remember { MutableInteractionSource() }
+                    val tint by animateColorAsState(
+                        if (active) KitchenGold else KitchenOnGreen,
+                        tween(200, easing = KitchenFastEase),
+                        label = "dock tint",
+                    )
+                    val pillColor by animateColorAsState(
+                        if (active) KitchenGold.copy(alpha = 0.14f) else Color.Transparent,
+                        tween(200, easing = KitchenFastEase),
+                        label = "dock pill",
+                    )
+                    val iconScale by animateFloatAsState(
+                        if (active && motion) 1.08f else 1f,
+                        if (motion) selectionSpring else snap(),
+                        label = "dock icon scale",
+                    )
                     Column(Modifier.weight(1f).fillMaxHeight()
-                        .selectable(active, role = Role.Tab, onClick = { onSelect(screen) })
+                        .selectable(active, interactionSource = interaction, indication = LocalIndication.current, role = Role.Tab, onClick = { onSelect(screen) })
+                        .pressCompression(interaction)
                         .testTag("tab-${screen.name.lowercase()}")
                         .padding(horizontal = if (largeText) 0.dp else 2.dp, vertical = 6.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Box(Modifier.height(56.dp).fillMaxWidth(), contentAlignment = Alignment.BottomCenter) {
                             Box(Modifier.size(32.dp)
-                                .background(if (active) KitchenGold.copy(alpha = 0.12f) else Color.Transparent, RoundedCornerShape(12.dp)),
+                                .background(pillColor, RoundedCornerShape(12.dp)),
                                 contentAlignment = Alignment.Center) {
+                                val iconModifier = Modifier.size(23.dp).graphicsLayer { scaleX = iconScale; scaleY = iconScale }
                                 if (screen == Screen.COOK) {
-                                    KitchenIcon(KitchenGlyph.POT, Modifier.size(23.dp), tint = tint)
+                                    KitchenIcon(KitchenGlyph.POT, iconModifier, tint = tint)
                                 } else {
                                     val icon = when (screen) {
                                         Screen.TODAY -> Icons.Outlined.Home
                                         Screen.PLAN -> Icons.Outlined.DateRange
                                         else -> Icons.Outlined.ShoppingCart
                                     }
-                                    Icon(icon, null, Modifier.size(23.dp), tint = tint)
+                                    Icon(icon, null, iconModifier, tint = tint)
                                 }
                             }
                         }

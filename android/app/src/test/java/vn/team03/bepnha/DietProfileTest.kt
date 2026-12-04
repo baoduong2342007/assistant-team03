@@ -23,12 +23,95 @@ class DietProfileTest {
     private fun swap(id: String, index: Int) = call("propose_actions", JSONObject().put("actions", JSONArray().put(
         JSONObject().put("type", "swap_recipe").put("date", day.plusDays(1).toString()).put("meal", "dinner").put("index", index).put("recipe_id", id))))
 
+    private fun fullCatalog() = RecipeRepository.parse(
+        checkNotNull(javaClass.getResourceAsStream("/recipes.json")).bufferedReader().use { it.readText() }
+    )
+
+    @Test fun reconcileWeekReplacesOnlyBlockedDishesAndPreservesSafeOnes() {
+        val engine = fullCatalog()
+        val days = (0L..6L).map(day::plusDays)
+        val initial = engine.ensureWeek(PlannerState(date = day), day)
+        val diet = DietProfile(allergens = setOf("fish"))
+        val before = days.flatMap { date ->
+            Meal.entries.map { meal -> PlannerEngine.key(date, meal) to engine.menu(initial, date, meal) }
+        }.toMap()
+        val dishes = before.values.flatten()
+        assertEquals(21, before.size)
+        assertTrue(dishes.any { "fish" in it.allergens })
+        assertTrue(dishes.any { dish -> dish.ingredients.any { it.name == "Nước mắm" } })
+        val blockedByMeal = before.mapValues { (key, menu) ->
+            assertTrue(key, engine.validEntry(key, menu.map { it.id }))
+            menu.map { engine.evaluator.assessRecipe(it, diet, key).blocked }
+        }
+        assertTrue("Expected a fully safe meal", blockedByMeal.values.any { it.isNotEmpty() && it.none { blocked -> blocked } })
+        assertTrue("Expected a tray with exactly one blocked dish", blockedByMeal.values.any { it.size == 3 && it.count { blocked -> blocked } == 1 })
+
+        val result = MealPlanner(engine).reconcileWeek(initial, days, diet)
+
+        assertTrue(result.replacedDishes > 0)
+        assertTrue(result.replacedMeals > 0)
+        assertEquals(0, result.remainingConflicts)
+        for ((key, menu) in before) {
+            val ids = result.state.plans[key].orEmpty()
+            assertTrue(key, engine.validEntry(key, ids))
+            ids.forEachIndexed { index, id ->
+                val dish = engine.recipes.getValue(id)
+                assertFalse("$key: ${dish.name}", engine.evaluator.assessRecipe(dish, diet, key).blocked)
+                assertFalse("$key: ${dish.name} contains Nước mắm", dish.ingredients.any { it.name == "Nước mắm" })
+                if (!blockedByMeal.getValue(key)[index]) {
+                    assertEquals("$key: safe dish in slot $index", menu[index].id, id)
+                }
+            }
+        }
+    }
+
+    @Test fun reconcileWeekHandlesImpossibleProfileGracefully() {
+        val engine = fullCatalog()
+        val days = (0L..6L).map(day::plusDays)
+        val initial = engine.ensureWeek(PlannerState(date = day), day)
+        val diet = DietProfile(avoid = engine.recipes.values.flatMap { it.ingredients }.map { it.name }.toSet())
+
+        val result = MealPlanner(engine).reconcileWeek(initial, days, diet)
+
+        assertTrue(result.remainingConflicts > 0)
+        for (date in days) for (meal in Meal.entries) {
+            val key = PlannerEngine.key(date, meal)
+            assertTrue(key, engine.validPlan(result.state.plans[key].orEmpty(), meal))
+        }
+    }
+
     @Test fun reasonsExplainWhyADishDoesNotFit() {
         val eggs = engine.recipes.values.first { "egg" in it.allergens && "low_salt" !in it.tags }
         val why = strict.reasons(eggs)
-        assertTrue(why.contains("chưa phải món ít muối")); assertTrue(why.contains("có trứng"))
+        assertTrue(why.toString(), why.any { it.contains("ít muối", ignoreCase = true) })
+        assertTrue(why.toString(), why.any { it.contains("dị ứng trứng", ignoreCase = true) })
         assertTrue(engine.recipes.values.filter { strict.allows(it) }.all { "low_salt" in it.tags && it.allergens.none { a -> a in strict.allergens } })
         assertEquals("ít muối; tránh tôm, trứng", strict.describe())
+    }
+
+    @Test fun simultaneousProfileUpdateAndPlanMealsUsesTheUpdatedProfile() {
+        val setFish = JSONObject().put("type", "set_avoid").put("key", "cá").put("enabled", true)
+        val setNoFry = JSONObject().put("type", "set_custom_requirement").put("label", "không chiên").put("enabled", true).put("option", "required|family")
+        val reply = ask(
+            "Bật dị ứng cá, không chiên và lên thực đơn tuần này luôn",
+            AssistantModelReply(calls = listOf(
+                AssistantToolCall("propose_actions", JSONObject().put("reply", "Mình cập nhật hồ sơ và lên thực đơn.").put("actions", JSONArray(listOf(setFish, setNoFry)))),
+                AssistantToolCall("plan_meals", JSONObject().put("from", day.toString()).put("to", day.plusDays(6).toString())),
+            )),
+            diet = DietProfile(),
+        )
+        var after = state(DietProfile())
+        reply.actions.forEach { after = commands.apply(after, it, day, 0) }
+        assertTrue("fish" in after.diet.allergens)
+        assertTrue(after.diet.customRequirements.any { it.rawText == "không chiên" })
+        (0L..6L).forEach { offset -> engine.meals.forEach { meal ->
+            engine.menu(after, day.plusDays(offset), meal).forEach { dish ->
+                val assessment = engine.evaluator.assessRecipe(dish, after.diet)
+                assertFalse("${dish.name} conflicts: ${assessment.hardConflicts}", assessment.blocked)
+                assertFalse("${dish.name} still has fish sauce", dish.ingredients.any { it.name == "Nước mắm" })
+                assertFalse("${dish.name} is fried", "fry" in dish.cookingMethods)
+            }
+        } }
     }
 
     @Test fun weeklyPlanFollowsTheProfileWithoutTheModelRepeatingIt() {
@@ -95,11 +178,40 @@ class DietProfileTest {
     }
 
     @Test fun profileRoundTripsThroughTheSnapshot() {
-        val diet = strict.copy(avoid = setOf("Hành lá").filter { name -> engine.recipes.values.any { r -> r.ingredients.any { it.name == name } } }.toSet(), maxMinutes = 40)
+        val custom = listOf(
+            CustomRequirement("r1", "không chiên", RequirementSeverity.REQUIRED, RequirementScope.FAMILY, null),
+            CustomRequirement("r2", "ăn kiêng thực dưỡng", RequirementSeverity.PREFER, RequirementScope.MEAL_ONLY, PlannerEngine.key(day, Meal.DINNER)),
+        )
+        val diet = strict.copy(
+            avoid = setOf("Hành lá").filter { name -> engine.recipes.values.any { r -> r.ingredients.any { it.name == name } } }.toSet(),
+            maxMinutes = 40,
+            tagSeverities = mapOf("low_salt" to RequirementSeverity.PREFER),
+            customRequirements = custom,
+        )
         val rebuilt = AssistantGateway.stateFrom(engine, context(diet)).diet
         assertEquals(diet, rebuilt)
         val json = dietJson(diet).put("tags", JSONArray(listOf("low_salt", "keto"))).put("max_minutes", 5)
-        val cleaned = dietFrom(json, engine)
+        val cleaned = dietFrom(json, engine, day)
         assertEquals(setOf("low_salt"), cleaned.tags); assertNull(cleaned.maxMinutes)
+        // Past meal-only requirement is pruned on load.
+        val stale = dietFrom(dietJson(diet), engine, day.plusDays(1))
+        assertEquals(1, stale.customRequirements.size)
+        assertEquals("không chiên", stale.customRequirements.single().rawText)
+    }
+
+    @Test fun mealScopedCustomRequirementRejectsDateOutsideSevenDayWindow() {
+        val outOfWindow = AssistantAction(
+            type = AssistantActionType.set_custom_requirement,
+            date = day.plusDays(10),
+            meal = Meal.DINNER,
+            label = "không chiên",
+            enabled = true,
+            option = "required|meal",
+        )
+        assertThrows(IllegalArgumentException::class.java) { commands.apply(state(), outOfWindow, day, 0) }
+
+        val familyWide = outOfWindow.copy(option = "required|family")
+        val applied = commands.apply(state(), familyWide, day, 0)
+        assertTrue(applied.diet.customRequirements.any { it.rawText == "không chiên" && it.scope == RequirementScope.FAMILY })
     }
 }

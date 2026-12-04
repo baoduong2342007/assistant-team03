@@ -247,9 +247,10 @@ class MealPlanning(private val recipes: Map<String, Recipe>) {
     fun rankMeals(
         pantry: Set<String>, excluded: Set<String>, allowed: (Recipe) -> Boolean = { true },
         meal: Meal = Meal.DINNER, fits: (List<Recipe>) -> Boolean = { true },
+        penalty: (List<Recipe>) -> Int = { 0 },
     ): List<MealOption> {
         data class Ranked(
-            val freshCovered: Int, val covered: Int, val freshMissing: Int, val missing: Int,
+            val freshCovered: Int, val covered: Int, val penalty: Int, val freshMissing: Int, val missing: Int,
             val ids: String, val option: MealOption,
         )
         val groups = recipes.values.filter(allowed).groupBy { it.kind }
@@ -270,9 +271,10 @@ class MealPlanning(private val recipes: Map<String, Recipe>) {
             val option = MealOption(menu.map { it.id }, ingredients.filter { it.name in pantry }.map { it.key }.toSortedSet(),
                 missing.sortedWith(missingOrder))
             ranked += Ranked(available.count { ingredientGroups[it] != STAPLES }, available.size,
+                penalty(menu),
                 missing.count { ingredientGroups[it] != STAPLES }, missing.size, option.recipeIds.joinToString("|"), option)
         }
         return ranked.sortedWith(compareByDescending<Ranked> { it.freshCovered }.thenByDescending { it.covered }
-            .thenBy { it.freshMissing }.thenBy { it.missing }.thenBy { it.ids }).map { it.option }
+            .thenBy { it.penalty }.thenBy { it.freshMissing }.thenBy { it.missing }.thenBy { it.ids }).map { it.option }
     }
 }

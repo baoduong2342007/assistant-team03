@@ -2,9 +2,17 @@
 
 package vn.team03.bepnha
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -48,6 +56,7 @@ private const val OTHER_GROUP = "Khác"
     val meals = vm.state.shoppingMeals
     val count = items.count { it.key in checked }
     val extras = vm.state.extras[PlannerEngine.shopKey(vm.state.date)].orEmpty()
+    val motion = rememberMotionEnabled()
     var adding by rememberSaveable { mutableStateOf(false) }
     var clearing by rememberSaveable { mutableStateOf(false) }
     LazyColumn(Modifier.fillMaxSize().testTag("shopping-list"), contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 28.dp),
@@ -55,7 +64,7 @@ private const val OTHER_GROUP = "Khác"
         item("meals") { ShoppingMealPicker(vm, meals) }
         item("summary") {
             val progress = animateFloatAsState(if (items.isEmpty()) 0f else count.toFloat() / items.size,
-                tween(ComponentMotionMillis), label = "shopping progress")
+                if (motion) progressSpring else snap(), label = "shopping progress")
             val percent = if (items.isEmpty()) 0 else (count * 100f / items.size).roundToInt()
             val summarySub = if (vm.shoppingMenu.isEmpty()) PlannerEngine.fullDate(vm.state.date)
                 else "${PlannerEngine.fullDate(vm.state.date)} · ${vm.shoppingMenu.size} món · ${vm.state.profile.people} người"
@@ -105,8 +114,15 @@ private const val OTHER_GROUP = "Khác"
         items.groupBy { it.group }.forEach { (group, groupItems) ->
             item(key = "group-$group") {
                 ShoppingGroup(vm, group, groupItems, checked, hasExtras = extras.any { it.group == group },
-                    Modifier.animateItem(fadeInSpec = tween(ComponentMotionMillis), fadeOutSpec = null))
+                    kitchenItemModifier(motion))
             }
+        }
+        item("pantry-note") {
+            Text(
+                "Gia vị cơ bản (dầu ăn, nước mắm, tương ớt, muối, đường, tiêu…) không tính vào danh sách đi chợ. Bấm Thêm món nếu nhà sắp hết.",
+                style = MaterialTheme.typography.bodySmall,
+                color = KitchenMuted,
+            )
         }
         item("cook") {
             Button(onClick = { vm.navigate(Screen.COOK) }, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
@@ -167,16 +183,25 @@ private const val OTHER_GROUP = "Khác"
 }
 
 @Composable private fun ShoppingRow(item: Ingredient, done: Boolean, onToggle: () -> Unit) {
-    val fill = animateColorAsState(if (done) KitchenGreen else Color.White, tween(ComponentMotionMillis), label = "ingredient check")
+    val motion = rememberMotionEnabled()
+    val fill by animateColorAsState(if (done) KitchenGreen else Color.White, tween(180, easing = KitchenFastEase), label = "ingredient check")
+    val borderColor by animateColorAsState(if (done) KitchenGreen else KitchenMuted.copy(alpha = 0.5f), tween(180, easing = KitchenFastEase), label = "ingredient border")
+    val textColor by animateColorAsState(if (done) KitchenMuted else KitchenInk, tween(180, easing = KitchenFastEase), label = "ingredient text")
     Row(Modifier.fillMaxWidth().toggleable(value = done, role = Role.Checkbox, onValueChange = { onToggle() })
         .testTag("ingredient-${item.name}").heightIn(min = 52.dp).padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-        Box(Modifier.size(22.dp).background(fill.value, CircleShape).border(1.5.dp, if (done) KitchenGreen else KitchenMuted.copy(alpha = 0.5f), CircleShape),
+        Box(Modifier.size(22.dp).background(fill, CircleShape).border(1.5.dp, borderColor, CircleShape),
             contentAlignment = Alignment.Center) {
-            if (done) Icon(Icons.Outlined.Check, null, Modifier.size(14.dp), tint = Color.White)
+            androidx.compose.animation.AnimatedVisibility(
+                visible = done,
+                enter = if (motion) scaleIn(tactileSpring) + fadeIn(tween(160, easing = KitchenFastEase)) else EnterTransition.None,
+                exit = if (motion) scaleOut(tween(120, easing = KitchenFastEase)) + fadeOut(tween(120, easing = KitchenFastEase)) else ExitTransition.None,
+            ) {
+                Icon(Icons.Outlined.Check, null, Modifier.size(14.dp), tint = Color.White)
+            }
         }
         Text(item.name, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge,
-            textDecoration = if (done) TextDecoration.LineThrough else null, color = if (done) KitchenMuted else KitchenInk)
+            textDecoration = if (done) TextDecoration.LineThrough else null, color = textColor)
         Text("${PlannerEngine.quantity(item.amount)} ${item.unit}".trim(), style = MaterialTheme.typography.bodyMedium,
             color = KitchenMuted)
     }

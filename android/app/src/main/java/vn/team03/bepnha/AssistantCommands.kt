@@ -7,7 +7,7 @@ enum class AssistantActionType {
     navigate, open_recipe, swap_recipe, set_people, set_meal_time, set_reminder, start_timer, cancel_timer,
     set_ingredient, set_task, set_favorite,
     select_meal, open_sheet, close_assistant, share_shopping_list, add_to_calendar, request_permission, set_family_name,
-    set_diet_tag, set_avoid, set_meal_limits, start_cook_along,
+    set_diet_tag, set_avoid, set_meal_limits, set_custom_requirement, start_cook_along,
 }
 
 /**
@@ -26,7 +26,7 @@ data class AssistantAction(
     val risk: AssistantRisk get() = when (type) {
         AssistantActionType.swap_recipe, AssistantActionType.set_people, AssistantActionType.set_meal_time,
         AssistantActionType.set_family_name, AssistantActionType.set_diet_tag, AssistantActionType.set_avoid,
-        AssistantActionType.set_meal_limits -> AssistantRisk.HIGH
+        AssistantActionType.set_meal_limits, AssistantActionType.set_custom_requirement -> AssistantRisk.HIGH
         AssistantActionType.set_ingredient, AssistantActionType.set_task, AssistantActionType.set_favorite,
         AssistantActionType.start_timer, AssistantActionType.cancel_timer, AssistantActionType.set_reminder -> AssistantRisk.LOW
         else -> AssistantRisk.READ
@@ -41,6 +41,7 @@ data class AssistantAction(
             AssistantActionType.set_people, AssistantActionType.set_family_name, AssistantActionType.set_favorite,
             AssistantActionType.cancel_timer, AssistantActionType.close_assistant, AssistantActionType.request_permission,
             AssistantActionType.set_diet_tag, AssistantActionType.set_avoid, AssistantActionType.set_meal_limits,
+            AssistantActionType.set_custom_requirement,
         )
         const val MAX_ACTIONS = 48
         val SHEETS = setOf("swap_options", "reminder")
@@ -164,12 +165,44 @@ class AssistantCommands(private val engine: PlannerEngine) {
             AssistantActionType.set_diet_tag -> {
                 val tag = requireNotNull(action.key) { "Thiếu key (tag)." }
                 require(tag in Recipe.TAGS) { "Tag phải là một trong ${Recipe.TAGS.joinToString()}." }
-                state.copy(diet = state.diet.copy(tags = flag(state.diet.tags, tag)))
+                val sev = action.option?.let { opt ->
+                    require(opt in setOf("required", "prefer")) { "option của set_diet_tag phải là required hoặc prefer." }
+                    RequirementSeverity.from(opt)
+                }
+                val nextTags = flag(state.diet.tags, tag)
+                val nextSevs = when {
+                    action.enabled == false -> state.diet.tagSeverities - tag
+                    sev != null -> state.diet.tagSeverities + (tag to sev)
+                    else -> state.diet.tagSeverities
+                }
+                state.copy(diet = state.diet.copy(tags = nextTags, tagSeverities = nextSevs))
             }
             AssistantActionType.set_avoid -> {
                 val (allergen, names) = resolveAvoid(requireNotNull(action.key) { "Thiếu key (nguyên liệu cần tránh)." })
                 state.copy(diet = if (allergen != null) state.diet.copy(allergens = flag(state.diet.allergens, allergen))
                     else state.diet.copy(avoid = names.fold(state.diet.avoid) { set, name -> flag(set, name) }))
+            }
+            AssistantActionType.set_custom_requirement -> {
+                val raw = requireNotNull(action.label) { "Thiếu label (nội dung yêu cầu ăn uống)." }.trim().take(80)
+                require(raw.isNotEmpty()) { "Nội dung yêu cầu không được để trống." }
+                val enabled = requireNotNull(action.enabled) { "Thiếu trạng thái bật/tắt." }
+                val parts = action.option?.split('|').orEmpty()
+                val severity = RequirementSeverity.from(parts.getOrNull(0))
+                val scope = RequirementScope.from(parts.getOrNull(1))
+                if (scope == RequirementScope.MEAL_ONLY) {
+                    requireMeal(state, action.date, action.meal, today)
+                }
+                val mealKey = if (scope == RequirementScope.MEAL_ONLY) PlannerEngine.key(action.date, action.meal) else null
+                val normRaw = MealPlanning.normalize(raw)
+                val existing = state.diet.customRequirements.filterNot {
+                    MealPlanning.normalize(it.rawText) == normRaw && it.scope == scope && it.mealKey == mealKey
+                }
+                val nextList = if (enabled) {
+                    (existing + CustomRequirement(rawText = raw, severity = severity, scope = scope, mealKey = mealKey)).take(20)
+                } else {
+                    state.diet.customRequirements.filterNot { MealPlanning.normalize(it.rawText) == normRaw }
+                }
+                state.copy(diet = state.diet.copy(customRequirements = nextList))
             }
             AssistantActionType.set_meal_limits -> {
                 require(action.minutes != null || action.cost != null) { "set_meal_limits cần minutes hoặc cost (0 để bỏ giới hạn)." }
@@ -205,7 +238,7 @@ class AssistantCommands(private val engine: PlannerEngine) {
             }
             AssistantActionType.set_ingredient -> {
                 val ingredient = requireNotNull(action.key) { "Thiếu key nguyên liệu." }
-                require(engine.ingredients(engine.menu(state, action.date, action.meal), state.profile.people).any { it.key == ingredient }) { "Nguyên liệu không thuộc bữa này." }
+                require(engine.shoppingIngredients(engine.menu(state, action.date, action.meal), state.profile.people).any { it.key == ingredient }) { "Nguyên liệu không thuộc bữa này." }
                 val shop = PlannerEngine.shopKey(action.date)
                 val checkedKey = if (shop in state.checked) shop else key
                 state.copy(checked = state.checked + (checkedKey to flag(state.checked[checkedKey].orEmpty(), ingredient)))
@@ -240,8 +273,18 @@ class AssistantCommands(private val engine: PlannerEngine) {
             AssistantActionType.swap_recipe -> "${swapLine(state, a)}. Nguyên liệu và lịch nấu sẽ cập nhật."
             AssistantActionType.set_people -> "Đổi khẩu phần từ ${state.profile.people} thành ${a.people} người cho mọi bữa. Dấu đã có trong danh sách đi chợ sẽ được xóa."
             AssistantActionType.set_family_name -> "Đổi tên gia đình thành “${a.name?.trim()}”"
-            AssistantActionType.set_diet_tag -> "${if (a.enabled == true) "Luôn chọn món" else "Thôi yêu cầu món"} ${DietProfile.TAG_LABELS[a.key] ?: a.key} cho mọi bữa"
+            AssistantActionType.set_diet_tag -> {
+                val label = DietProfile.TAG_LABELS[a.key] ?: a.key
+                val mode = if (a.option == "prefer" || (a.option == null && a.key != null && DietProfile.defaultSeverityFor(a.key) == RequirementSeverity.PREFER)) "Ưu tiên món" else "Luôn chọn món"
+                "${if (a.enabled == true) mode else "Thôi yêu cầu món"} $label cho mọi bữa"
+            }
             AssistantActionType.set_avoid -> "${if (a.enabled == true) "Luôn tránh" else "Thôi tránh"} ${a.key?.trim()} trong mọi món"
+            AssistantActionType.set_custom_requirement -> {
+                val parts = a.option?.split('|').orEmpty()
+                val sev = RequirementSeverity.from(parts.getOrNull(0)).label.lowercase(PlannerEngine.locale)
+                val scope = if (RequirementScope.from(parts.getOrNull(1)) == RequirementScope.MEAL_ONLY) "cho ${a.meal.title.lowercase(PlannerEngine.locale)} ${PlannerEngine.shortDate(a.date)}" else "cho cả nhà"
+                if (a.enabled == true) "Thêm yêu cầu ($sev, $scope): “${a.label?.trim()}”" else "Bỏ yêu cầu “${a.label?.trim()}”"
+            }
             AssistantActionType.set_meal_limits -> listOfNotNull(
                 a.minutes?.let { if (it == 0) "Bỏ giới hạn thời gian nấu" else "Mỗi bữa nấu tối đa $it phút" },
                 a.cost?.let { if (it == 0) "Bỏ giới hạn tiền chợ" else "Mỗi bữa tối đa ${PlannerEngine.money(it.toLong())}" },
