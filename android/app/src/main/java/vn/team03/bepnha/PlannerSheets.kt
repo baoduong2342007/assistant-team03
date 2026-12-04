@@ -197,8 +197,11 @@ import java.time.LocalTime
                     RecipePortrait(recipe, 60.dp)
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(recipe.name, style = MaterialTheme.typography.titleMedium)
-                        Text("${recipe.minutes} phút · ${PlannerEngine.caloriesLabel(recipe.calories)} · ~${PlannerEngine.money((recipe.cost * vm.state.profile.people / 4.0).toLong())}",
-                            style = MaterialTheme.typography.bodyMedium, color = KitchenMuted)
+                        Text(
+                            "${recipe.minutes} phút · ${PlannerEngine.caloriesLabel(recipe.calories)}",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = KitchenMuted,
+                        )
                     }
                     Icon(Icons.AutoMirrored.Outlined.ArrowForward, null, Modifier.size(18.dp),
                         tint = if (assessment.blocked) DietConflictInk else KitchenGreen)
