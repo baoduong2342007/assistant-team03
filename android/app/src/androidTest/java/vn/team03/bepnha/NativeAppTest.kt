@@ -5,6 +5,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.graphics.Bitmap
 import java.io.File
+import java.time.LocalTime
 import androidx.activity.BackEventCompat
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -55,24 +56,26 @@ class NativeAppTest {
         compose.onNodeWithText("Cách nấu từng bước").performScrollTo().assertIsDisplayed()
     }
 
-    @Test fun todayCategoryAndEmptySearchCanReturnToTheMeal() {
+    @Test fun todayCategoryAndEmptySearchCanReturnToHome() {
         onToday("today-category-SOUP").performScrollTo().performClick().assertIsSelected()
         compose.onNodeWithTag("today-search").performTextInput("zzzzkhongcomon")
         compose.onNodeWithText("0 công thức").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("Về thực đơn hôm nay").performClick()
-        onToday("open-pork").performClick()
+        compose.onNodeWithText("Về trang chủ").performClick()
+        onToday("fridge-promo").assertIsDisplayed()
+        onToday("discover-pork").performClick()
         compose.onNodeWithText("Cách nấu từng bước").performScrollTo().assertIsDisplayed()
     }
 
-    @Test fun changingTheMainDishUpdatesTheNativeMealCardAndPhoto() {
-        onToday("meal-photo-family").assertIsDisplayed()
-        onToday("swap-pork").performClick()
+    @Test fun changingTheMainDishUpdatesThePlanTimeline() {
+        compose.onNodeWithTag("tab-plan").performClick()
+        compose.onNodeWithTag("plan-timeline").performScrollToNode(hasTestTag("timeline-menu-dinner"))
+        compose.onNodeWithTag("timeline-menu-dinner").performClick()
+        compose.onNodeWithText("Đổi thịt kho trứng").performClick()
         compose.onNodeWithTag("swap-list").performScrollToNode(hasTestTag("choose-tofu"))
         compose.onNodeWithTag("choose-tofu").performClick()
-        compose.onNodeWithTag("recipe-tofu").assertExists()
-        compose.onNodeWithTag("recipe-pork").assertDoesNotExist()
-        onToday("meal-photo-tofu").assertContentDescriptionEquals("Ảnh minh họa Đậu hũ sốt cà chua")
-        compose.onNodeWithTag("meal-photo-family").assertDoesNotExist()
+        compose.onNodeWithTag("plan-timeline").performScrollToNode(hasTestTag("timeline-dinner"))
+        compose.onNode(hasTestTag("timeline-dish-tofu") and hasAnyAncestor(hasTestTag("timeline-dinner"))).assertIsDisplayed()
+        compose.onNode(hasTestTag("timeline-dish-pork") and hasAnyAncestor(hasTestTag("timeline-dinner"))).assertDoesNotExist()
         capture("native-demo-swapped.png")
     }
 
@@ -82,26 +85,53 @@ class NativeAppTest {
         assertTrue("Missing recipe photos: $missing", missing.isEmpty())
     }
 
-    @Test fun breakfastShowsItsOwnPhoto() {
-        onToday("today-meal-picker").performClick()
-        compose.onNodeWithTag("meal-breakfast").performClick()
-        onToday("meal-photo-bread").assertContentDescriptionEquals("Ảnh minh họa Bánh mì ốp la")
-        compose.onNodeWithTag("meal-photo-family").assertDoesNotExist()
-        capture("native-demo-breakfast.png")
+    @Test fun cookTabResetsToTodaySwitchesMealsAndSupportsLateCooking() {
+        val vm = ViewModelProvider(compose.activity)[PlannerViewModel::class.java]
+        compose.runOnIdle {
+            vm.clockTime = { LocalTime.of(19, 18) }
+            vm.selectDate(PlannerEngine.today().plusDays(3))
+            vm.selectMeal(Meal.LUNCH)
+        }
+        compose.onNodeWithTag("tab-cook").performClick()
+        compose.runOnIdle {
+            assertEquals(PlannerEngine.today(), vm.state.date)
+            assertEquals(Meal.DINNER, vm.state.meal)
+        }
+        compose.onNodeWithTag("cook-date-label").assertTextContains("Hôm nay", substring = true)
+        compose.onNodeWithTag("cook-meal-dinner").assertIsSelected()
+        compose.onNodeWithTag("cook-meal-breakfast").performClick()
+        compose.runOnIdle {
+            assertEquals(PlannerEngine.today(), vm.state.date)
+            assertEquals(Meal.BREAKFAST, vm.state.meal)
+        }
+        compose.onNodeWithTag("cook-meal-lunch").performClick()
+        compose.runOnIdle { assertEquals(Meal.LUNCH, vm.state.meal) }
+        compose.onNodeWithTag("cook-meal-dinner").performClick()
+        compose.runOnIdle { assertEquals(Meal.DINNER, vm.state.meal) }
+        compose.onNodeWithTag("cook-serve-time").assertTextContains("18:30", substring = true)
+
+        compose.runOnIdle { vm.startCookingNow() }
+        compose.onNodeWithTag("cook-override-banner").assertIsDisplayed()
+        compose.onNodeWithTag("cook-reset-time").performClick()
+        compose.onNodeWithTag("cook-override-banner").assertDoesNotExist()
+        compose.onNodeWithTag("cook-serve-time").assertTextContains("18:30", substring = true)
+        capture("native-demo-cook-meals.png")
     }
 
     @Test fun opensTextRecipeAndShoppingAsNativeScreens() {
-        onToday("open-pork").performClick()
+        onToday("discover-pork").performClick()
         compose.onNodeWithText("Cách nấu từng bước").performScrollTo().assertIsDisplayed()
         capture("native-recipe.png")
         compose.onNodeWithContentDescription("Đóng").performClick()
         compose.onNodeWithTag("tab-shopping").performClick()
         compose.onNodeWithTag("shopping-list").assertExists()
-        compose.onNodeWithText("Danh sách đi chợ").assertIsDisplayed()
+        compose.onNodeWithText("Tiến độ đi chợ").assertIsDisplayed()
         capture("native-shopping.png")
     }
 
     @Test fun sixPersonProfileUpdatesShoppingAndOpensCookingTimeline() {
+        val vm = ViewModelProvider(compose.activity)[PlannerViewModel::class.java]
+        compose.runOnIdle { vm.clockTime = { LocalTime.of(19, 18) } }
         compose.onNodeWithTag("more-menu").performClick()
         compose.onNodeWithContentDescription("Thông tin gia đình").performClick()
         compose.onNodeWithText("+").performClick().performClick()
@@ -116,11 +146,11 @@ class NativeAppTest {
     }
 
     @Test fun switchingTabsRestoresTheHomeScrollPosition() {
-        onToday("swap-pork").assertIsDisplayed()
+        onToday("fridge-promo").assertIsDisplayed()
         compose.onNodeWithTag("tab-shopping").performClick()
         compose.onNodeWithTag("shopping-list").assertExists()
         compose.onNodeWithTag("tab-today").performClick()
-        compose.onNodeWithTag("swap-pork").assertIsDisplayed()
+        compose.onNodeWithTag("fridge-promo").assertIsDisplayed()
     }
 
     @Test fun rapidTabChangesRetargetAndRestoreHomeScroll() {
@@ -129,7 +159,7 @@ class NativeAppTest {
             vm.startTimer(5, "Nấu cơm")
             vm.state.timers.single().id
         }
-        onToday("swap-pork").assertIsDisplayed()
+        onToday("fridge-promo").assertIsDisplayed()
         compose.mainClock.autoAdvance = false
         try {
             for (tab in listOf("shopping", "cook", "plan", "today")) {
@@ -139,7 +169,7 @@ class NativeAppTest {
             compose.mainClock.advanceTimeBy(500)
             compose.onNodeWithTag("tab-today").assertIsSelected()
             compose.onNodeWithTag("shopping-list").assertDoesNotExist()
-            compose.onNodeWithTag("swap-pork").assertIsDisplayed()
+            compose.onNodeWithTag("fridge-promo").assertIsDisplayed()
             compose.runOnIdle { assertEquals(timerId, vm.state.timers.single().id) }
         } finally {
             compose.mainClock.autoAdvance = true
@@ -183,7 +213,7 @@ class NativeAppTest {
 
     @Test fun notificationSupersedesClosingSwapSheet() {
         val vm = ViewModelProvider(compose.activity)[PlannerViewModel::class.java]
-        onToday("swap-pork").performClick()
+        compose.runOnIdle { vm.openSwap(0) }
         compose.onNodeWithTag("swap-list").assertIsDisplayed()
         compose.mainClock.autoAdvance = false
         try {
@@ -211,6 +241,8 @@ class NativeAppTest {
     }
 
     @Test fun ingredientRowIsOneAccessibleCheckboxAndKeepsItsState() {
+        val vm = ViewModelProvider(compose.activity)[PlannerViewModel::class.java]
+        compose.runOnIdle { vm.clockTime = { LocalTime.of(19, 18) } }
         compose.onNodeWithTag("tab-shopping").performClick()
         compose.onNodeWithTag("shopping-list").performScrollToNode(hasTestTag("ingredient-Thịt ba chỉ"))
         compose.onNodeWithTag("ingredient-Thịt ba chỉ").assertIsOff().performClick().assertIsOn()
@@ -220,9 +252,11 @@ class NativeAppTest {
     }
 
     @Test fun rapidAskPanelSwitchesKeepFridgeScrollAndExposeOnlyTheSelectedPanel() {
+        val vm = ViewModelProvider(compose.activity)[PlannerViewModel::class.java]
         compose.onNodeWithTag("more-menu").performClick()
         compose.onNodeWithTag("tab-ask").performClick()
         compose.onNodeWithTag("fridge-Trứng").performClick()
+        compose.waitUntil(5_000) { compose.runOnIdle { vm.fridgeTrays.isNotEmpty() } }
         compose.onNodeWithTag("fridge-list").performScrollToNode(hasTestTag("tray-0"))
         compose.onNodeWithTag("tray-0").assertIsDisplayed()
         compose.mainClock.autoAdvance = false
@@ -241,23 +275,26 @@ class NativeAppTest {
     }
 
     @Test fun fridgeSuggestsAMealAndChatChangesTomorrowsDinner() {
+        val vm = ViewModelProvider(compose.activity)[PlannerViewModel::class.java]
         compose.onNodeWithTag("more-menu").performClick()
         compose.onNodeWithTag("tab-ask").performClick()
         compose.onNodeWithTag("fridge-Trứng").performClick()
+        compose.waitUntil(5_000) { compose.runOnIdle { vm.fridgeTrays.isNotEmpty() } }
         compose.onNodeWithTag("fridge-list").performScrollToNode(hasTestTag("tray-0"))
         compose.onNodeWithTag("tray-0").assertIsDisplayed()
         capture("native-fridge.png")
         compose.onNodeWithTag("ask-chat").performClick()
         compose.onNodeWithTag("assistant-input").performTextInput("Bua toi ngay mai toi muon an dau hu sot ca chua")
         compose.onNodeWithTag("assistant-send").performClick()
-        compose.waitUntil(5_000) {
+        compose.waitUntil(15_000) {
             compose.onAllNodes(hasTestTag("assistant-confirm")).fetchSemanticsNodes().isNotEmpty()
         }
         compose.onNodeWithTag("assistant-confirm").performScrollTo().performClick()
         compose.onNodeWithContentDescription("Quay lại").performClick()
-        compose.onNodeWithTag("tab-today").performClick()
-        onToday("date-${PlannerEngine.today().plusDays(1)}").performClick()
-        onToday("recipe-tofu").assertIsDisplayed()
+        compose.onNodeWithTag("tab-plan").performClick()
+        compose.onNodeWithTag("date-${PlannerEngine.today().plusDays(1)}").performClick()
+        compose.onNodeWithTag("plan-timeline").performScrollToNode(hasTestTag("timeline-dinner"))
+        compose.onNode(hasTestTag("timeline-dish-tofu") and hasAnyAncestor(hasTestTag("timeline-dinner"))).assertIsDisplayed()
     }
 
     @Test fun shoppingCanCoverLunchAndDinnerTogether() {
@@ -313,17 +350,20 @@ class NativeAppTest {
         compose.onNodeWithTag("cook-list").assertIsDisplayed()
     }
 
-    @Test fun addShoppingItemSheetHasCloseButtonAndTodayWeekButtonOpensWeekTab() {
+    @Test fun addShoppingItemSheetHasCloseButtonAndWeekOverviewOpensDayPlan() {
         compose.onNodeWithTag("tab-shopping").performClick()
         compose.onNodeWithTag("shopping-add").performClick()
         compose.onNodeWithTag("shopping-add-sheet").assertIsDisplayed()
         compose.onNodeWithContentDescription("Đóng").assertIsDisplayed().performClick()
         compose.onNodeWithTag("shopping-add-sheet").assertDoesNotExist()
 
-        compose.onNodeWithTag("tab-today").performClick()
-        compose.onNodeWithText("Cả tuần ›").performClick()
+        compose.onNodeWithTag("tab-plan").performClick()
+        compose.onNodeWithTag("plan-week").performClick()
         compose.onNodeWithTag("plan-week").assertIsSelected()
         compose.onNodeWithTag("week-list").assertIsDisplayed()
+        compose.onAllNodesWithText("Xem và đổi món")[0].performClick()
+        compose.onNodeWithTag("plan-day").assertIsSelected()
+        compose.onNodeWithTag("plan-timeline").assertIsDisplayed()
     }
 
     /** The Today list is lazy: cards below the week strip and fridge card are composed only once scrolled to. */

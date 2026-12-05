@@ -338,11 +338,123 @@ import java.time.LocalTime
             KitchenButton(onClick = { focus.clearFocus(); vm.saveFamily(name, people, breakfast, lunch, dinner) },
                 modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)) { Text("Lưu thông tin gia đình") }
         } }
+        item { AccountCard(vm, actions) }
         item { DietCard(vm) }
         item { VoiceSettingsCard(vm) }
         item { ShoppingReminderCard(vm, actions) }
         item { PermissionInfo(vm, actions) }
         item { SecurityPrivacyCard(vm, actions) }
+    }
+}
+
+@Composable private fun AccountCard(vm: PlannerViewModel, actions: NativeActions) {
+    val account = vm.state.account
+    var confirmSignOut by rememberSaveable { mutableStateOf(false) }
+    var signingOut by remember { mutableStateOf(false) }
+
+    KitchenCard(Modifier.testTag("account-card")) {
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(
+                "Tài khoản",
+                style = MaterialTheme.typography.titleLarge,
+                modifier = Modifier.weight(1f).semantics { heading() },
+            )
+            Surface(
+                color = if (account.isSignedIn) KitchenSoft else KitchenPeach,
+                shape = RoundedCornerShape(50),
+            ) {
+                Text(
+                    if (account.isSignedIn) "Đã đăng nhập Gmail" else "Đang dùng thử (Khách)",
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp).testTag("account-status"),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (account.isSignedIn) KitchenGreen else KitchenTerracotta,
+                )
+            }
+        }
+        if (account.isSignedIn) {
+            Surface(color = KitchenSoft, shape = MaterialTheme.shapes.medium) {
+                Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (account.displayName.isNotBlank()) {
+                        Text(account.displayName, style = MaterialTheme.typography.titleMedium, color = KitchenInk)
+                    }
+                    Text(
+                        account.email,
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = KitchenMuted,
+                        modifier = Modifier.testTag("account-email"),
+                    )
+                }
+            }
+            OutlinedButton(
+                onClick = { confirmSignOut = true },
+                enabled = !signingOut && !vm.authBusy,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag("account-sign-out"),
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, DietConflictInk),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = DietConflictInk),
+            ) {
+                Text(
+                    if (signingOut) "Đang đăng xuất…" else "Đăng xuất",
+                    style = MaterialTheme.typography.bodyLarge,
+                    textAlign = TextAlign.Center,
+                )
+            }
+        } else {
+            Text(
+                "Đăng nhập bằng Gmail để gắn hồ sơ gia đình của bạn. Thực đơn hiện tại trên máy vẫn được giữ nguyên.",
+                style = MaterialTheme.typography.bodyLarge,
+                color = KitchenMuted,
+            )
+            KitchenButton(
+                onClick = {
+                    vm.onGoogleSignInStarted()
+                    actions.signInWithGoogle { result -> vm.onGoogleSignInResult(result, fromWelcome = false) }
+                },
+                enabled = !vm.authBusy,
+                modifier = Modifier.fillMaxWidth().testTag("account-google-signin"),
+            ) {
+                if (vm.authBusy) {
+                    CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = Color.White)
+                    Spacer(Modifier.width(10.dp))
+                    Text("Đang đăng nhập…", style = MaterialTheme.typography.bodyLarge)
+                } else {
+                    Text("Đăng nhập bằng Gmail", style = MaterialTheme.typography.bodyLarge)
+                }
+            }
+        }
+    }
+
+    if (confirmSignOut) {
+        AlertDialog(
+            onDismissRequest = { confirmSignOut = false },
+            title = { Text("Đăng xuất tài khoản?") },
+            text = {
+                Text(
+                    "Tài khoản ${account.email} sẽ được đăng xuất. Thực đơn, dị ứng và món đã lưu trên máy vẫn được giữ nguyên ở chế độ dùng thử.",
+                    style = MaterialTheme.typography.bodyLarge,
+                )
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmSignOut = false }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Hủy") }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmSignOut = false
+                        signingOut = true
+                        actions.signOutGoogle {
+                            signingOut = false
+                            vm.signOutAccount()
+                        }
+                    },
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) { Text("Đăng xuất", color = DietConflictInk) }
+            },
+        )
     }
 }
 

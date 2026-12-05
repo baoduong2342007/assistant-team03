@@ -27,6 +27,7 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.res.imageResource
 import androidx.fragment.app.FragmentActivity
 import java.time.LocalTime
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import vn.team03.bepnha.voice.VoiceController
 import vn.team03.bepnha.voice.VoiceErrorKind
@@ -46,6 +47,10 @@ data class NativeActions(
     val canUseAppLock: () -> Boolean = { false },
     val authenticate: (title: String, subtitle: String, onSuccess: () -> Unit, onFailure: (String) -> Unit) -> Unit =
         { _, _, onSuccess, _ -> onSuccess() },
+    val signInWithGoogle: (onResult: (AuthResult) -> Unit) -> Unit = { onResult ->
+        onResult(AuthResult.Error(GoogleAuthManager.NOT_CONFIGURED_MESSAGE))
+    },
+    val signOutGoogle: (onDone: () -> Unit) -> Unit = { it() },
 )
 
 /** Entirely native Android entry point. UI is rendered by Jetpack Compose. */
@@ -118,6 +123,23 @@ class MainActivity : FragmentActivity() {
             canUseAppLock = { AppLockManager.canAuthenticate(this) },
             authenticate = { title, subtitle, onSuccess, onFailure ->
                 AppLockManager.authenticate(this, title, subtitle, onSuccess, onFailure)
+            },
+            signInWithGoogle = { onResult ->
+                lifecycleScope.launch {
+                    val result = try {
+                        GoogleAuthManager.signInWithGoogle(this@MainActivity)
+                    } catch (cancelled: CancellationException) {
+                        onResult(AuthResult.Cancelled)
+                        throw cancelled
+                    }
+                    onResult(result)
+                }
+            },
+            signOutGoogle = { onDone ->
+                lifecycleScope.launch {
+                    GoogleAuthManager.signOut(applicationContext)
+                    onDone()
+                }
             },
         )
         if (planner.state.security.screenProtectionEnabled) window.setFlags(FLAG_SECURE, FLAG_SECURE)

@@ -4,6 +4,7 @@ import java.text.Normalizer
 import java.text.NumberFormat
 import java.time.Instant
 import java.time.LocalDate
+import java.time.LocalTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -44,6 +45,29 @@ class PlannerEngine(
         fun shopKey(date: LocalDate) = "$date|shop"
         fun mealOf(key: String) = Meal.from(key.substringAfter('|', ""))
         fun today() = LocalDate.now(zone)
+        /** Picks the meal matching [now] for [profile]; late-evening hours stay on today's dinner. */
+        fun currentMeal(
+            now: LocalTime = LocalTime.now(zone),
+            profile: FamilyProfile = FamilyProfile(),
+        ): Meal {
+            val breakfastMin = profile.breakfast.hour * 60 + profile.breakfast.minute
+            val lunchMin = profile.lunch.hour * 60 + profile.lunch.minute
+            val dinnerMin = profile.dinner.hour * 60 + profile.dinner.minute
+            val breakfastEndMin = if (breakfastMin < lunchMin) {
+                minOf(breakfastMin + 180, lunchMin - 120).takeIf { it in (breakfastMin + 1) until lunchMin }
+                    ?: ((breakfastMin + lunchMin) / 2)
+            } else 9 * 60 + 30
+            val lunchEndMin = if (lunchMin < dinnerMin) {
+                minOf(lunchMin + 180, dinnerMin - 120).takeIf { it in (lunchMin + 1) until dinnerMin }
+                    ?: ((lunchMin + dinnerMin) / 2)
+            } else 14 * 60 + 30
+            val nowMin = now.hour * 60 + now.minute
+            return when {
+                nowMin < breakfastEndMin -> Meal.BREAKFAST
+                nowMin < lunchEndMin -> Meal.LUNCH
+                else -> Meal.DINNER
+            }
+        }
         fun time(at: Long): String = DateTimeFormatter.ofPattern("HH:mm").withZone(zone).format(Instant.ofEpochMilli(at))
         fun shortDate(date: LocalDate): String = date.format(DateTimeFormatter.ofPattern("d/M", locale))
         fun fullDate(date: LocalDate): String = date.format(DateTimeFormatter.ofPattern("EEEE, d 'tháng' M", locale))
@@ -201,10 +225,15 @@ class PlannerEngine(
     fun shoppingMenu(state: PlannerState, date: LocalDate = state.date, meals: Set<Meal> = state.shoppingMeals): List<Recipe> =
         meals.sorted().flatMap { menu(state, date, it) }
 
-    fun timeline(state: PlannerState, date: LocalDate = state.date, meal: Meal = state.meal): List<CookingTask> {
+    fun timeline(
+        state: PlannerState,
+        date: LocalDate = state.date,
+        meal: Meal = state.meal,
+        serveAtMillis: Long? = null,
+    ): List<CookingTask> {
         val menu = menu(state, date, meal)
         if (menu.isEmpty()) return emptyList()
-        val finish = date.atTime(state.profile.time(meal)).atZone(zone).toInstant().toEpochMilli()
+        val finish = serveAtMillis ?: date.atTime(state.profile.time(meal)).atZone(zone).toInstant().toEpochMilli()
         if (menu.size == 1) {
             val dish = menu.single()
             val prepAt = finish - minutes(menu) * 60_000L
