@@ -71,7 +71,7 @@ import kotlinx.coroutines.isActive
         )
         return
     }
-    if (vm.showWelcome) { WelcomeFlow(vm); return }
+    if (vm.showWelcome) { WelcomeFlow(vm, actions); return }
     key(vm.localDataVersion) { UnlockedPlannerApp(vm, actions) }
 }
 
@@ -128,7 +128,7 @@ import kotlinx.coroutines.isActive
         },
         selected = vm.screen,
         homeName = if (!cooking && !vm.assistantVisible && vm.screen == Screen.TODAY && !todayBrowsing) vm.state.profile.name else null,
-        homeMeal = vm.state.meal.title,
+        homeMeal = vm.currentTimeMeal.title,
         assistant = vm.assistantVisible || cooking,
         showBack = cooking || vm.assistantVisible || todayBrowsing || vm.screen.isDetail,
         hideNavigation = imeOpen,
@@ -586,7 +586,7 @@ private data class SheetPresentation(val sessionId: Int, val content: PlannerShe
                         Text(PlannerEngine.caloriesLabel(vm.engine.calories(menu)), style = MaterialTheme.typography.titleMedium, color = KitchenGreen)
                     }
                     TextButton(
-                        onClick = { vm.selectDate(day); vm.navigate(Screen.TODAY) },
+                        onClick = { vm.selectDate(day); vm.setPlanWeek(false) },
                         contentPadding = PaddingValues(horizontal = 6.dp),
                     ) { Text("Xem và đổi món") }
                 }
@@ -603,7 +603,7 @@ private data class SheetPresentation(val sessionId: Int, val content: PlannerShe
                 Icon(Icons.Outlined.FavoriteBorder, null, modifier = Modifier.size(40.dp), tint = KitchenGreen)
                 Text("Chưa có món đã lưu", style = MaterialTheme.typography.titleMedium)
                 Text("Chạm vào trái tim bên cạnh món bạn muốn tìm lại.", color = KitchenMuted)
-                Button(onClick = { vm.navigate(Screen.TODAY) }) { Text("Xem thực đơn") }
+                Button(onClick = { vm.navigate(Screen.PLAN) }) { Text("Xem thực đơn") }
             }
         }
         items(favorites, key = { it.id }) { recipe ->

@@ -63,6 +63,9 @@ class PlannerStorage(
         welcome.getBoolean("seen", false)
     }
     fun markWelcomeSeen() { welcome.edit().putBoolean("seen", true).apply() }
+    fun resetWelcome() = synchronized(preferences) {
+        check(welcome.edit().putBoolean("seen", false).commit()) { "Could not reset welcome state" }
+    }
 
     fun load(today: LocalDate): PlannerState = synchronized(preferences) {
         unreadableEncryptedState = false
@@ -118,6 +121,7 @@ class PlannerStorage(
                 screenProtectionEnabled = item.optBoolean("screen_protection_enabled", defaults.screenProtectionEnabled),
             )
         } ?: SecuritySettings()
+        val account = accountFrom(root.optJSONObject("account"))
         // Hand-added shopping items; past days are dropped so the store does not grow forever.
         val extras = root.optJSONObject("extras")?.let { json ->
             json.keys().asSequence().mapNotNull { key ->
@@ -133,7 +137,7 @@ class PlannerStorage(
             root.optJSONObject("checked").stringLists().mapValues { it.value.toSet() },
             root.optJSONObject("done").stringLists().mapValues { it.value.toSet() },
             root.optJSONArray("favorites")?.strings()?.filter { it in engine.recipes }?.toSet().orEmpty(),
-            root.optJSONArray("reminders")?.strings()?.toSet().orEmpty(), timers, shopMeals, shopping, voice, diet, extras, security), today)
+            root.optJSONArray("reminders")?.strings()?.toSet().orEmpty(), timers, shopMeals, shopping, voice, diet, extras, security, account), today)
     }
 
     fun save(state: PlannerState) {
@@ -157,6 +161,7 @@ class PlannerStorage(
                 .put("pii_redaction_enabled", state.security.piiRedactionEnabled)
                 .put("app_lock_enabled", state.security.appLockEnabled)
                 .put("screen_protection_enabled", state.security.screenProtectionEnabled))
+            .put("account", accountJson(state.account))
             .put("extras", JSONObject().apply {
                 state.extras.forEach { (key, items) -> put(key, JSONArray().apply {
                     items.forEach { put(JSONObject().put("name", it.name).put("amount", it.amount).put("unit", it.unit).put("group", it.group)) }
@@ -189,6 +194,27 @@ class PlannerStorage(
                 .put("meal", alarm.meal.value).put("timer", alarm.timer).put("kind", alarm.kind.value)) }
         }.toString()
     }
+}
+
+/** Shared by storage and unit tests. Never added to AssistantGateway snapshots. */
+internal fun accountJson(account: AccountProfile): JSONObject = JSONObject()
+    .put("mode", account.mode.value)
+    .put("uid", account.uid)
+    .put("email", account.email)
+    .put("display_name", account.displayName)
+
+/** Defensive parse; older state payloads without "account" default to GUEST. */
+internal fun accountFrom(json: JSONObject?): AccountProfile {
+    if (json == null) return AccountProfile()
+    val mode = AuthMode.from(json.optString("mode"))
+    val email = json.optString("email", "").trim().take(254)
+    if (mode != AuthMode.GOOGLE || email.isBlank()) return AccountProfile(mode = AuthMode.GUEST)
+    return AccountProfile(
+        mode = AuthMode.GOOGLE,
+        uid = json.optString("uid", "").trim().take(128),
+        email = email,
+        displayName = json.optString("display_name", "").trim().take(80),
+    )
 }
 
 /** Shared by storage and the assistant snapshot. */

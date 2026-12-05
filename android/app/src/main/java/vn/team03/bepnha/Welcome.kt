@@ -42,18 +42,52 @@ import androidx.compose.ui.unit.dp
 
 private val FieldBackground = Color(0xFFF4F1EA)
 
-/** First run only: a photo splash with two ways in, then a one-card family setup. No account is needed. */
-@Composable fun WelcomeFlow(vm: PlannerViewModel) {
-    var setup by rememberSaveable { mutableStateOf(false) }
-    BackHandler(enabled = setup) { setup = false }
+/** First run only: sign in with Gmail or continue as guest, then a one-card family setup. */
+@Composable fun WelcomeFlow(vm: PlannerViewModel, actions: NativeActions) {
+    var setup by rememberSaveable { mutableStateOf(vm.pendingWelcomeAccount != null) }
+    LaunchedEffect(vm.pendingWelcomeAccount) {
+        if (vm.pendingWelcomeAccount != null) setup = true
+    }
+    val cancelSignIn: () -> Unit = {
+        setup = false
+        if (vm.state.account.isSignedIn || vm.pendingWelcomeAccount != null) {
+            vm.onGoogleSignInStarted()
+            actions.signOutGoogle { vm.cancelWelcomeSignIn() }
+        } else {
+            vm.cancelWelcomeSignIn()
+        }
+    }
+    BackHandler(enabled = setup && !vm.authBusy, onBack = cancelSignIn)
     Box(Modifier.fillMaxSize().background(KitchenGreen).testTag("welcome")) {
         Image(painterResource(R.drawable.family_meal), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
         AnimatedContent(setup, label = "welcome step", transitionSpec = {
             (fadeIn(tween(ComponentMotionMillis)) + slideInVertically(tween(ComponentMotionMillis)) { it / 8 }) togetherWith
                 fadeOut(tween(ComponentMotionMillis))
         }) { setupStep ->
-            if (setupStep) WelcomeSetup(vm, onBack = { setup = false })
-            else WelcomeIntro(onStart = { setup = true }, onGuest = { vm.finishWelcome() })
+            if (setupStep) {
+                WelcomeSetup(
+                    vm = vm,
+                    account = vm.pendingWelcomeAccount ?: vm.state.account.takeIf { it.isSignedIn },
+                    onBack = cancelSignIn,
+                )
+            } else {
+                WelcomeIntro(
+                    busy = vm.authBusy,
+                    error = vm.authError,
+                    onLogin = {
+                        vm.onGoogleSignInStarted()
+                        actions.signInWithGoogle { result -> vm.onGoogleSignInResult(result, fromWelcome = true) }
+                    },
+                    onGuest = {
+                        if (vm.state.account.isSignedIn) {
+                            vm.onGoogleSignInStarted()
+                            actions.signOutGoogle { vm.continueAsGuest() }
+                        } else {
+                            vm.continueAsGuest()
+                        }
+                    },
+                )
+            }
         }
     }
 }
@@ -64,7 +98,12 @@ private val FieldBackground = Color(0xFFF4F1EA)
     }
 }
 
-@Composable private fun WelcomeIntro(onStart: () -> Unit, onGuest: () -> Unit) {
+@Composable private fun WelcomeIntro(
+    busy: Boolean,
+    error: String?,
+    onLogin: () -> Unit,
+    onGuest: () -> Unit,
+) {
     Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
         0f to KitchenGreen.copy(alpha = 0.15f), 0.45f to KitchenGreen.copy(alpha = 0.55f), 1f to KitchenGreen.copy(alpha = 0.97f)))) {
         Column(Modifier.fillMaxSize().systemBarsPadding().padding(horizontal = 24.dp, vertical = 24.dp),
@@ -77,9 +116,43 @@ private val FieldBackground = Color(0xFFF4F1EA)
             Spacer(Modifier.height(6.dp))
             Text("Lên thực đơn · Đi chợ · Vào bếp", style = MaterialTheme.typography.bodyLarge, color = KitchenOnGreen, textAlign = TextAlign.Center)
             Spacer(Modifier.weight(1f))
-            Button(onClick = onStart, colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = KitchenGreen),
-                shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp).testTag("welcome-start")) {
-                Text("Bắt đầu", style = MaterialTheme.typography.titleSmall)
+            if (!error.isNullOrBlank()) {
+                Surface(
+                    color = Color.White.copy(alpha = 0.95f),
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, DietConflictInk.copy(alpha = 0.35f)),
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)
+                        .semantics { liveRegion = LiveRegionMode.Polite }
+                        .testTag("welcome-auth-error"),
+                ) {
+                    Text(
+                        error,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = DietConflictInk,
+                    )
+                }
+            }
+            Button(
+                onClick = onLogin,
+                enabled = !busy,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = Color.White,
+                    contentColor = KitchenGreen,
+                    disabledContainerColor = Color.White.copy(alpha = 0.85f),
+                    disabledContentColor = KitchenGreen.copy(alpha = 0.7f),
+                ),
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp).testTag("welcome-login"),
+            ) {
+                if (busy) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = KitchenGreen)
+                        Text("Đang đăng nhập…", style = MaterialTheme.typography.titleSmall)
+                    }
+                } else {
+                    Text("Đăng nhập", style = MaterialTheme.typography.titleSmall)
+                }
             }
             Spacer(Modifier.height(12.dp))
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -87,16 +160,23 @@ private val FieldBackground = Color(0xFFF4F1EA)
                 Text("hoặc", Modifier.padding(horizontal = 12.dp), style = MaterialTheme.typography.bodySmall, color = KitchenOnGreen)
                 HorizontalDivider(Modifier.weight(1f), color = Color.White.copy(alpha = 0.3f))
             }
-            TextButton(onClick = onGuest, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("welcome-guest"),
-                colors = ButtonDefaults.textButtonColors(contentColor = Color.White)) {
+            TextButton(
+                onClick = onGuest,
+                enabled = !busy,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("welcome-guest"),
+                colors = ButtonDefaults.textButtonColors(
+                    contentColor = Color.White,
+                    disabledContentColor = Color.White.copy(alpha = 0.55f),
+                ),
+            ) {
                 Text("Dùng thử ngay", style = MaterialTheme.typography.labelLarge)
             }
         }
     }
 }
 
-@Composable private fun WelcomeSetup(vm: PlannerViewModel, onBack: () -> Unit) {
-    var name by rememberSaveable { mutableStateOf("") }
+@Composable private fun WelcomeSetup(vm: PlannerViewModel, account: AccountProfile?, onBack: () -> Unit) {
+    var name by rememberSaveable(account?.uid) { mutableStateOf(account?.suggestedFamilyName.orEmpty()) }
     var people by rememberSaveable { mutableIntStateOf(vm.state.profile.people) }
     Column(Modifier.fillMaxSize()) {
         // The photo stays visible above the card, tinted like the reference's header.
@@ -118,6 +198,14 @@ private val FieldBackground = Color(0xFFF4F1EA)
             verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text("Chào mừng bạn!", style = KitchenHeroTitle, color = KitchenInk, modifier = Modifier.semantics { heading() })
+                if (account != null && account.isSignedIn) {
+                    Text(
+                        "Đã đăng nhập: ${account.email}",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = KitchenGreen,
+                        modifier = Modifier.testTag("welcome-signed-in-email"),
+                    )
+                }
                 Text("Cho Bếp Nhà biết một chút về gia đình để tính đúng định lượng và khẩu phần.",
                     style = MaterialTheme.typography.bodyMedium, color = KitchenMuted)
             }

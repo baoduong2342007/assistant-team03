@@ -1,25 +1,53 @@
 # Bếp Nhà Mình — demo Firebase Spark
 
-Android gọi Firebase AI Logic bằng Gemini Developer API. APK không cần Python, backend riêng, đăng nhập người dùng hay nhập Gemini API key. Model ghim trong build là `gemini-3.5-flash-lite`; không tự đổi model hoặc gửi lại khi lỗi. Firebase BoM: `35.2.0`.
+Android gọi Firebase AI Logic bằng Gemini Developer API và hỗ trợ đăng nhập tùy chọn bằng Gmail (Firebase Authentication + Android Credential Manager) song song với chế độ **Dùng thử ngay (Khách)** không cần tài khoản. APK không cần Python, backend riêng hay nhập Gemini API key. Model ghim trong build là `gemini-3.5-flash-lite`; không tự đổi model hoặc gửi lại khi lỗi. Firebase BoM: `35.2.0`.
 
 ## Dự án và cấu hình
 
-- Project sử dụng: `bep-nha-team03-20261116-21eb9`.
+- Project sử dụng: `bep-nha-app`.
 - Android application ID: `vn.team03.bepnha`.
-- Firebase app ID: `1:356596396940:android:02b3ab7b8fe749a5b81ca9`.
+- Firebase app ID: `1:817298265008:android:d2f86d8c84d5287c587c75`.
 - Đã kiểm tra Cloud Billing chưa bật. Không liên kết tài khoản thanh toán để giữ Spark.
 - `.firebaserc` chọn dự án; `android/app/google-services.json` nằm ngoài Git. Đây là cấu hình Firebase, không phải Gemini API key.
-- Project Google Cloud ban đầu `bep-nha-team03-20261116` chưa dùng; dự án có hậu tố `-21eb9` do người dùng tạo trong Console là dự án chính thức của đợt demo này.
 
 Thiết lập trên máy phát triển khác, từ gốc repo (Node.js 20+, Firebase account có quyền):
 
 ```powershell
 npx -y firebase-tools@latest login --interactive
 npx -y firebase-tools@latest projects:list
-npx -y firebase-tools@latest apps:sdkconfig ANDROID 1:356596396940:android:02b3ab7b8fe749a5b81ca9 --project bep-nha-team03-20261116-21eb9 --out android/app/google-services.json
+npx -y firebase-tools@latest apps:sdkconfig ANDROID 1:817298265008:android:d2f86d8c84d5287c587c75 --project bep-nha-app --out android/app/google-services.json
 ```
 
 Đợt này đã chạy `npx -y firebase-tools@latest init ailogic --interactive` để provision dịch vụ. Nếu tạo dự án mới, đăng ký Android app trước rồi chạy bước này; chỉ tải cấu hình Android là chưa đủ. Chọn Gemini Developer API; giữ Spark. Lỗi `addFirebase` 403 có thể do thiếu quyền hoặc chưa chấp nhận điều khoản Firebase trong Console.
+
+## Cấu hình Google Sign-In (Firebase Authentication)
+
+Chức năng **Đăng nhập bằng Gmail** sử dụng `firebase-auth` kết hợp Android **Credential Manager** (`GetSignInWithGoogleOption`). Ứng dụng vẫn build và chạy bình thường ở chế độ **Dùng thử ngay** khi chưa có `google-services.json`; để nút **Đăng nhập** hoạt động thật với tài khoản Gmail, thực hiện 4 bước sau một lần:
+
+1. **Lấy mã SHA-1 và SHA-256 của debug keystore** (chạy từ thư mục `android/`):
+   ```powershell
+   cd android
+   .\gradlew.bat signingReport
+   ```
+   Tìm mục `Variant: debug` → copy hai giá trị `SHA1` và `SHA-256`. (Nếu đóng gói bản release ký bằng keystore riêng, làm tương tự với keystore release.)
+2. **Thêm fingerprint vào Firebase Console:**
+   - Mở [Firebase Console](https://console.firebase.google.com/) → chọn project `bep-nha-app` (hoặc project Firebase của bạn).
+   - Vào **Project Settings** (biểu tượng bánh răng) → **General** → kéo xuống **Your apps** → chọn Android app `vn.team03.bepnha`.
+   - Nhấn **Add fingerprint** → dán `SHA1` → **Save**, sau đó thêm tiếp `SHA-256` → **Save**.
+3. **Bật phương thức đăng nhập Google:**
+   - Trong menu trái, vào **Build → Authentication** (nếu lần đầu, nhấn **Get started**).
+   - Chọn tab **Sign-in method** → nhấn **Add new provider** (hoặc chọn **Google**).
+   - Bật công tắc **Enable** → chọn **Support email for project** → nhấn **Save**.
+4. **Tải lại `google-services.json` mới nhất và đặt vào project:**
+   - **Quan trọng:** Phải tải lại `google-services.json` *sau khi* đã thêm SHA-1 và bật Google Sign-In, vì lúc đó Firebase mới sinh OAuth Web Client ID (`client_type: 3`) bên trong file.
+   - Tải từ **Project Settings → Your apps → Download google-services.json** hoặc chạy lệnh từ gốc repo:
+     ```powershell
+     npx -y firebase-tools@latest apps:sdkconfig ANDROID 1:817298265008:android:d2f86d8c84d5287c587c75 --project bep-nha-app --out android/app/google-services.json
+     ```
+   - Đặt file vào đúng đường dẫn `android/app/google-services.json` (file này đã nằm trong `android/.gitignore`, không commit lên Git).
+   - Mở kiểm tra nhanh trong `android/app/google-services.json`: mảng `"oauth_client"` cần có mục `"client_type": 3` kèm `"client_id"` dạng `...apps.googleusercontent.com` — plugin Google Services sẽ tự ánh xạ giá trị này thành resource `default_web_client_id`.
+   - (Tùy chọn dự phòng) Bạn cũng có thể truyền `-PgoogleWebClientId=<WEB_CLIENT_ID>` cho Gradle nếu muốn ghi đè Web Client ID.
+   - Sau khi đặt file, chạy lại `.\gradlew.bat assembleDebug` để `BuildConfig.FIREBASE_CONFIGURED` trở thành `true` và cài lại APK lên máy ảo/điện thoại (máy cần có Google Play Services và ít nhất 1 tài khoản Gmail đã đăng nhập).
 
 ## App Check và thiết bị nội bộ
 
