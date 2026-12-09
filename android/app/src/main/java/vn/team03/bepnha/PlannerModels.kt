@@ -139,6 +139,25 @@ data class SecuritySettings(
     val screenProtectionEnabled: Boolean = false,
 )
 
+enum class AuthMode(val value: String) {
+    GUEST("guest"),
+    GOOGLE("google");
+
+    companion object {
+        fun from(value: String?) = entries.firstOrNull { it.value == value } ?: GUEST
+    }
+}
+
+data class AccountProfile(
+    val mode: AuthMode = AuthMode.GUEST,
+    val uid: String = "",
+    val email: String = "",
+    val displayName: String = "",
+) {
+    val isSignedIn: Boolean get() = mode == AuthMode.GOOGLE && email.isNotBlank()
+    val suggestedFamilyName: String get() = displayName.trim().take(35)
+}
+
 data class CookingTimer(val id: Long, val end: Long, val label: String, val date: LocalDate, val meal: Meal)
 data class PlannerState(
     val profile: FamilyProfile = FamilyProfile(),
@@ -157,6 +176,7 @@ data class PlannerState(
     /** Items the family added by hand to a day's shopping list, keyed by [PlannerEngine.shopKey]. */
     val extras: Map<String, List<Ingredient>> = emptyMap(),
     val security: SecuritySettings = SecuritySettings(),
+    val account: AccountProfile = AccountProfile(),
 ) {
     val key: String get() = PlannerEngine.key(date, meal)
     val shoppingMeals: Set<Meal> get() = shopMeals.ifEmpty { setOf(meal) }

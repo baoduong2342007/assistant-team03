@@ -404,4 +404,43 @@ class PlannerEngineTest {
         val result = local.suggestTraysDetailed(listOf("thịt heo"), Meal.DINNER, people = 1, diet = DietProfile(maxCost = 25_000L))
         assertEquals(1, result.trays.size)
     }
+
+    @Test fun currentMealMatchesTimeOfDayAndHandlesLateDinner() {
+        val defaultProfile = FamilyProfile()
+        assertEquals(Meal.BREAKFAST, PlannerEngine.currentMeal(LocalTime.of(6, 0), defaultProfile))
+        assertEquals(Meal.BREAKFAST, PlannerEngine.currentMeal(LocalTime.of(9, 29), defaultProfile))
+        assertEquals(Meal.LUNCH, PlannerEngine.currentMeal(LocalTime.of(9, 30), defaultProfile))
+        assertEquals(Meal.LUNCH, PlannerEngine.currentMeal(LocalTime.of(14, 29), defaultProfile))
+        assertEquals(Meal.DINNER, PlannerEngine.currentMeal(LocalTime.of(14, 30), defaultProfile))
+        assertEquals(Meal.DINNER, PlannerEngine.currentMeal(LocalTime.of(19, 18), defaultProfile))
+        assertEquals(Meal.DINNER, PlannerEngine.currentMeal(LocalTime.of(23, 45), defaultProfile))
+
+        val laterProfile = FamilyProfile(
+            breakfast = LocalTime.of(7, 30),
+            lunch = LocalTime.of(12, 30),
+            dinner = LocalTime.of(19, 30),
+        )
+        assertEquals(Meal.BREAKFAST, PlannerEngine.currentMeal(LocalTime.of(10, 0), laterProfile))
+        assertEquals(Meal.LUNCH, PlannerEngine.currentMeal(LocalTime.of(10, 30), laterProfile))
+        assertEquals(Meal.DINNER, PlannerEngine.currentMeal(LocalTime.of(16, 0), laterProfile))
+    }
+
+    @Test fun timelineSupportsCustomServeTimeAndMidnightRollover() {
+        val current = state()
+        val duration = engine.minutes(engine.menu(current, day, Meal.DINNER))
+        val lateStart = day.atTime(19, 18).atZone(PlannerEngine.zone).toInstant().toEpochMilli()
+        val lateServe = lateStart + duration * 60_000L
+        val shifted = engine.timeline(current, day, Meal.DINNER, serveAtMillis = lateServe)
+        assertEquals(5, shifted.size)
+        assertEquals("19:18", PlannerEngine.time(shifted.first().at))
+        assertEquals(lateServe, shifted.last().at)
+        assertTrue(shifted.zipWithNext().all { (a, b) -> a.at <= b.at })
+
+        val midnightStart = day.atTime(23, 30).atZone(PlannerEngine.zone).toInstant().toEpochMilli()
+        val midnightServe = midnightStart + duration * 60_000L
+        val rollover = engine.timeline(current, day, Meal.DINNER, serveAtMillis = midnightServe)
+        assertEquals("23:30", PlannerEngine.time(rollover.first().at))
+        assertEquals(midnightServe, rollover.last().at)
+        assertTrue(rollover.zipWithNext().all { (a, b) -> a.at <= b.at })
+    }
 }

@@ -1,3 +1,4 @@
+@file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 package vn.team03.bepnha
 
 import androidx.compose.animation.AnimatedVisibility
@@ -53,82 +54,207 @@ private val CookAccent = Color(0xFF5E7F4F)
     val tasks = vm.tasks
     val menu = vm.menu
     val main = menu.firstOrNull()
-    if (main == null) {
-        Text("Chưa có thực đơn phù hợp cho bữa này.", Modifier.padding(20.dp), color = KitchenMuted)
-        return
-    }
     val done = vm.state.done[vm.state.key].orEmpty()
     val completed = tasks.count { it.key in done }
     val meal = vm.state.meal
+    val isToday = vm.state.date == vm.today
+    val hasOverride = vm.cookServeOverrideMillis != null
     val motion = rememberMotionEnabled()
     Box(Modifier.fillMaxSize()) {
         LazyColumn(Modifier.fillMaxSize().testTag("cook-list"),
             contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 104.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            item("hero") { CookHero(vm, main) }
-            item("title") {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text("${meal.title} · ${PlannerEngine.fullDate(vm.state.date)}", style = MaterialTheme.typography.bodyMedium, color = KitchenMuted)
-                            Text("Dọn cơm lúc ${vm.state.profile.time(meal)}", style = KitchenHeroTitle, color = KitchenInk, modifier = Modifier.semantics { heading() })
+            item("controls") {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Surface(
+                            color = if (isToday) KitchenSoft else KitchenPeach,
+                            shape = CircleShape,
+                        ) {
+                            Text(
+                                text = if (isToday) "Hôm nay · ${PlannerEngine.fullDate(vm.state.date)}"
+                                    else PlannerEngine.fullDate(vm.state.date),
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp).testTag("cook-date-label"),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = if (isToday) KitchenGreen else KitchenTerracotta,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                         }
-                        CookIconButton(onClick = vm::openReminders) {
-                            KitchenIcon(KitchenGlyph.CLOCK, Modifier.size(20.dp).semantics { contentDescription = "Chỉnh giờ" }, KitchenGreen)
-                        }
-                        Spacer(Modifier.width(8.dp))
-                        CookIconButton(onClick = { actions.calendar(tasks) }) {
-                            Icon(Icons.Outlined.DateRange, "Thêm vào lịch", Modifier.size(20.dp), tint = KitchenGreen)
+                        Spacer(Modifier.weight(1f))
+                        if (!isToday) {
+                            TextButton(
+                                onClick = vm::resetCookToToday,
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                modifier = Modifier.heightIn(min = 40.dp).testTag("cook-reset-today"),
+                            ) {
+                                Text("Về hôm nay", style = MaterialTheme.typography.labelLarge)
+                            }
                         }
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        CookPill("Bắt đầu ${PlannerEngine.time(tasks.first().at)}", KitchenGlyph.CLOCK)
-                        CookPill("${vm.state.profile.people} người", KitchenGlyph.PEOPLE)
-                        CookPill(if (meal.tray) "2 vùng nấu" else "1 vùng nấu", KitchenGlyph.POT)
-                    }
+                    KitchenSegmented(
+                        options = Meal.entries.map { it.title },
+                        selected = meal.ordinal,
+                        onSelect = { vm.selectCookMeal(Meal.entries[it]) },
+                        modifier = Modifier.fillMaxWidth(),
+                        tag = { "cook-meal-${Meal.entries[it].value}" },
+                    )
                 }
             }
-            if (menu.size > 1) item("dishes") {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    menu.forEach { recipe ->
-                        Column(Modifier.weight(1f).clip(RoundedCornerShape(16.dp)).clickable(role = Role.Button) { vm.openRecipe(recipe.id) }
-                            .testTag("cook-dish-${recipe.id}"), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            RecipePhoto(recipe, Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(16.dp)))
-                            Text(recipe.name, style = MaterialTheme.typography.labelLarge, color = KitchenInk, maxLines = 2, minLines = 2,
-                                overflow = TextOverflow.Ellipsis)
+            if (main == null || tasks.isEmpty()) {
+                item("empty") {
+                    KitchenCard {
+                        Text("Chưa có thực đơn phù hợp cho ${meal.title.lowercase(PlannerEngine.locale)}.", color = KitchenMuted)
+                    }
+                }
+            } else {
+                val startTime = PlannerEngine.time(tasks.first().at)
+                val serveTime = PlannerEngine.time(tasks.last().at)
+                val isLate = !hasOverride && isToday && tasks.first().at < vm.now
+                item("hero") { CookHero(vm, main) }
+                item("title") {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    "${meal.title} · ${if (isToday) "Hôm nay" else PlannerEngine.shortDate(vm.state.date)}",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = KitchenMuted,
+                                )
+                                Text(
+                                    "Dọn cơm lúc $serveTime",
+                                    style = KitchenHeroTitle,
+                                    color = KitchenInk,
+                                    modifier = Modifier.semantics { heading() }.testTag("cook-serve-time"),
+                                )
+                            }
+                            CookIconButton(onClick = vm::openReminders) {
+                                KitchenIcon(KitchenGlyph.CLOCK, Modifier.size(20.dp).semantics { contentDescription = "Chỉnh giờ" }, KitchenGreen)
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            CookIconButton(onClick = { actions.calendar(tasks) }) {
+                                Icon(Icons.Outlined.DateRange, "Thêm vào lịch", Modifier.size(20.dp), tint = KitchenGreen)
+                            }
+                        }
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            CookPill("Bắt đầu $startTime", KitchenGlyph.CLOCK)
+                            CookPill("${vm.state.profile.people} người", KitchenGlyph.PEOPLE)
+                            CookPill(if (meal.tray) "2 vùng nấu" else "1 vùng nấu", KitchenGlyph.POT)
+                        }
+                        if (hasOverride) {
+                            Surface(
+                                color = KitchenSoft,
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(1.dp, KitchenGreen.copy(alpha = 0.2f)),
+                                modifier = Modifier.fillMaxWidth().testTag("cook-override-banner"),
+                            ) {
+                                Row(
+                                    Modifier.fillMaxWidth().padding(start = 12.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    KitchenIcon(KitchenGlyph.CLOCK, Modifier.size(16.dp), KitchenGreen)
+                                    Text(
+                                        "Đang tính lịch nấu từ hiện tại",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = KitchenGreen,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    TextButton(
+                                        onClick = vm::clearCookTimeOverride,
+                                        contentPadding = PaddingValues(horizontal = 8.dp),
+                                        modifier = Modifier.heightIn(min = 40.dp).testTag("cook-reset-time"),
+                                    ) {
+                                        Text("Về ${vm.state.profile.time(meal)}", style = MaterialTheme.typography.labelLarge)
+                                    }
+                                }
+                            }
+                        } else if (isLate) {
+                            Surface(
+                                color = KitchenPeach,
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(1.dp, KitchenTerracotta.copy(alpha = 0.25f)),
+                                modifier = Modifier.fillMaxWidth().testTag("cook-late-banner"),
+                            ) {
+                                Row(
+                                    Modifier.fillMaxWidth().padding(start = 12.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text(
+                                            "Đã qua giờ bắt đầu ($startTime)",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = KitchenTerracotta,
+                                        )
+                                        Text(
+                                            "Nấu trễ? Dời lịch các bước theo giờ hiện tại.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = KitchenMuted,
+                                        )
+                                    }
+                                    Button(
+                                        onClick = vm::startCookingNow,
+                                        shape = RoundedCornerShape(10.dp),
+                                        colors = ButtonDefaults.buttonColors(containerColor = KitchenTerracotta, contentColor = Color.White),
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                        modifier = Modifier.heightIn(min = 40.dp).testTag("cook-start-now"),
+                                    ) {
+                                        Text("Nấu từ bây giờ", style = MaterialTheme.typography.labelLarge)
+                                    }
+                                }
+                            }
                         }
                     }
                 }
-            }
-            item("steps-heading") {
-                val progress = animateFloatAsState(completed.toFloat() / tasks.size, if (motion) progressSpring else snap(), label = "cooking task progress")
-                Column(Modifier.padding(top = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Các bước nấu", style = MaterialTheme.typography.titleLarge, color = KitchenInk,
-                            modifier = Modifier.weight(1f).semantics { heading() })
-                        Text("$completed/${tasks.size}", style = MaterialTheme.typography.labelLarge, color = KitchenMuted)
+                if (menu.size > 1) item("dishes") {
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        menu.forEach { recipe ->
+                            Column(Modifier.weight(1f).clip(RoundedCornerShape(16.dp)).clickable(role = Role.Button) { vm.openRecipe(recipe.id) }
+                                .testTag("cook-dish-${recipe.id}"), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                RecipePhoto(recipe, Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(16.dp)))
+                                Text(recipe.name, style = MaterialTheme.typography.labelLarge, color = KitchenInk, maxLines = 2, minLines = 2,
+                                    overflow = TextOverflow.Ellipsis)
+                            }
+                        }
                     }
-                    LinearProgressIndicator(progress = { progress.value }, modifier = Modifier.fillMaxWidth().height(6.dp).clip(CircleShape),
-                        color = KitchenGreen, trackColor = KitchenGreen.copy(alpha = 0.1f), gapSize = 0.dp, drawStopIndicator = {})
                 }
-            }
-            item("steps") {
-                KitchenPanel {
-                    tasks.forEachIndexed { index, task ->
-                        if (index > 0) KitchenRowDivider(start = 64.dp)
-                        CookStep(vm, actions, task, index, task.key in done)
+                item("steps-heading") {
+                    val progress = animateFloatAsState(completed.toFloat() / tasks.size, if (motion) progressSpring else snap(), label = "cooking task progress")
+                    Column(Modifier.padding(top = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("Các bước nấu", style = MaterialTheme.typography.titleLarge, color = KitchenInk,
+                                modifier = Modifier.weight(1f).semantics { heading() })
+                            Text("$completed/${tasks.size}", style = MaterialTheme.typography.labelLarge, color = KitchenMuted)
+                        }
+                        LinearProgressIndicator(progress = { progress.value }, modifier = Modifier.fillMaxWidth().height(6.dp).clip(CircleShape),
+                            color = KitchenGreen, trackColor = KitchenGreen.copy(alpha = 0.1f), gapSize = 0.dp, drawStopIndicator = {})
+                    }
+                }
+                item("steps") {
+                    KitchenPanel {
+                        tasks.forEachIndexed { index, task ->
+                            if (index > 0) KitchenRowDivider(start = 64.dp)
+                            CookStep(vm, actions, task, index, task.key in done)
+                        }
                     }
                 }
             }
         }
         // Floating like the reference's "Start Cooking" pill; it stays reachable however far the steps scroll.
-        val cookInteraction = remember { MutableInteractionSource() }
-        Surface(onClick = { vm.startCookAlong() }, interactionSource = cookInteraction, color = KitchenGreen, contentColor = Color.White, shape = CircleShape, shadowElevation = 6.dp,
-            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp).heightIn(min = 56.dp).pressCompression(cookInteraction).testTag("start-cook-along")) {
-            Row(Modifier.padding(start = 20.dp, end = 24.dp), verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Icon(Icons.Outlined.PlayArrow, null, Modifier.size(22.dp))
-                Text("Nấu cùng tôi", style = MaterialTheme.typography.titleSmall)
+        if (main != null && tasks.isNotEmpty()) {
+            val cookInteraction = remember { MutableInteractionSource() }
+            Surface(onClick = { vm.startCookAlong() }, interactionSource = cookInteraction, color = KitchenGreen, contentColor = Color.White, shape = CircleShape, shadowElevation = 6.dp,
+                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp).heightIn(min = 56.dp).pressCompression(cookInteraction).testTag("start-cook-along")) {
+                Row(Modifier.padding(start = 20.dp, end = 24.dp), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Icon(Icons.Outlined.PlayArrow, null, Modifier.size(22.dp))
+                    Text("Nấu cùng tôi", style = MaterialTheme.typography.titleSmall)
+                }
             }
         }
     }

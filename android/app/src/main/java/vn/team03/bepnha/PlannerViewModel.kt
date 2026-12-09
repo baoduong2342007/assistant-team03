@@ -51,6 +51,9 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
     var appLockError by mutableStateOf<String?>(null); private set
     internal var localDataVersion by mutableIntStateOf(0); private set
     var showWelcome by mutableStateOf(!storage.welcomeSeen()); private set
+    var authBusy by mutableStateOf(false); private set
+    var authError by mutableStateOf<String?>(null); private set
+    var pendingWelcomeAccount by mutableStateOf<AccountProfile?>(null); private set
     private var nav by mutableStateOf(NavigationState())
     val screen: Screen get() = nav.current
     internal val navReturning: Boolean get() = nav.returning
@@ -60,6 +63,10 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
     private var returnToConflictReview = false
     internal var notificationVersion by mutableIntStateOf(0); private set
     var now by mutableLongStateOf(System.currentTimeMillis()); private set
+    internal var clockTime: () -> LocalTime = { LocalTime.now(PlannerEngine.zone) }
+    private var cookServeOverrides by mutableStateOf<Map<String, Long>>(emptyMap())
+    val cookServeOverrideMillis: Long? get() = cookServeOverrides[state.key]
+    val currentTimeMeal: Meal get() = PlannerEngine.currentMeal(clockTime(), state.profile)
     var message by mutableStateOf<String?>(null); private set
     var notifications by mutableStateOf(ReminderStore.canNotify(application)); private set
     var exactAlarms by mutableStateOf(ReminderStore.canScheduleExact(application)); private set
@@ -414,11 +421,13 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
                         }
                     }
                     LocalWrite.Wipe -> {
+                        runCatching { GoogleAuthManager.signOut(application) }
                         val reminders = runCatching { ReminderStore.clearAll(application) }
                         val chat = runCatching { chatStore.clearAll() }
                         val planner = runCatching { storage.clearAll() }
+                        val welcome = runCatching { storage.resetWelcome() }
                         withContext(Dispatchers.Main) {
-                            message = if (reminders.isSuccess && chat.isSuccess && planner.isSuccess) {
+                            message = if (reminders.isSuccess && chat.isSuccess && planner.isSuccess && welcome.isSuccess) {
                                 "Đã xóa toàn bộ dữ liệu trên máy."
                             } else {
                                 "Chưa xóa được hết dữ liệu trên máy. Bạn hãy thử lại."
@@ -431,6 +440,13 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
         if (storage.unreadableEncryptedState) {
             message = "Không thể giải mã dữ liệu đã lưu lúc này. Chế độ chỉ dùng trên máy đã được bật để bảo vệ dữ liệu cũ."
         } else {
+            GoogleAuthManager.currentSignedInAccount(application)?.let { liveAccount ->
+                if (!state.account.isSignedIn && storage.welcomeSeen()) {
+                    state = state.copy(account = liveAccount)
+                } else if (state.account.isSignedIn && state.account.uid == liveAccount.uid && state.account != liveAccount) {
+                    state = state.copy(account = liveAccount)
+                }
+            }
             writes.trySend(LocalWrite.SavePlanner(state, null, chatVersion))
         }
         // Compute fridge tray suggestions off the Main thread; only recompute when relevant inputs change.
@@ -489,7 +505,7 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
     }
 
     val menu by derivedStateOf { engine.menu(state) }
-    val tasks by derivedStateOf { engine.timeline(state) }
+    val tasks by derivedStateOf { engine.timeline(state, serveAtMillis = cookServeOverrides[state.key]) }
     val days by derivedStateOf { (0L..6L).map(today::plusDays) }
     val shoppingMenu by derivedStateOf { engine.shoppingMenu(state) }
     val reminderEnabled get() = state.key in state.reminders
@@ -572,6 +588,7 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
 
         today = PlannerEngine.today()
         now = System.currentTimeMillis()
+        cookServeOverrides = emptyMap()
         state = engine.ensureWeek(PlannerState(date = today), today)
         fridgeItems = emptyList()
         fridgeDraft = ""
@@ -590,6 +607,10 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
         appLocked = false
         appLockError = null
         appLockPolicy.reset()
+        authBusy = false
+        authError = null
+        pendingWelcomeAccount = null
+        showWelcome = true
         message = null
         localDataVersion++
         writes.trySend(LocalWrite.Wipe)
@@ -598,7 +619,53 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
         if (assistantVisible) finishAssistant(restoreRecipe = false)
         sheet = null
         if (next == Screen.TODAY) exitTodayBrowse()
+        if (next == Screen.COOK && screen != Screen.COOK) syncCookToToday()
         nav = nav.selectTab(next)
+    }
+    private fun syncCookToToday() {
+        val currentDay = PlannerEngine.today()
+        now = System.currentTimeMillis()
+        var nextState = state
+        if (currentDay != today) {
+            today = currentDay
+            nextState = engine.ensureWeek(nextState, today)
+        }
+        val targetMeal = PlannerEngine.currentMeal(clockTime(), nextState.profile)
+        if (nextState.date != today || nextState.meal != targetMeal) {
+            nextState = nextState.copy(date = today, meal = targetMeal)
+        }
+        if (nextState != state) update(nextState)
+    }
+    fun selectCookMeal(meal: Meal) {
+        val currentDay = PlannerEngine.today()
+        now = System.currentTimeMillis()
+        var nextState = state
+        if (currentDay != today) {
+            today = currentDay
+            nextState = engine.ensureWeek(nextState, today)
+        }
+        if (nextState.date != today || nextState.meal != meal) {
+            update(nextState.copy(date = today, meal = meal))
+        }
+    }
+    fun resetCookToToday() {
+        syncCookToToday()
+        cookServeOverrides = cookServeOverrides - state.key
+    }
+    fun startCookingNow() {
+        val currentMenu = menu
+        if (currentMenu.isEmpty()) return
+        val clock = System.currentTimeMillis()
+        now = clock
+        val startMillis = (clock / 60_000L) * 60_000L
+        val serveMillis = startMillis + engine.minutes(currentMenu) * 60_000L
+        cookServeOverrides = cookServeOverrides + (state.key to serveMillis)
+        message = "Đã tính lại lịch nấu từ ${PlannerEngine.time(startMillis)}, dự kiến dọn cơm lúc ${PlannerEngine.time(serveMillis)}."
+    }
+    fun clearCookTimeOverride() {
+        if (state.key !in cookServeOverrides) return
+        cookServeOverrides = cookServeOverrides - state.key
+        message = "Đã quay về giờ ăn mặc định (${state.profile.time(state.meal)})."
     }
     fun navigate(next: Screen) {
         if (assistantVisible) finishAssistant(restoreRecipe = false)
@@ -1428,10 +1495,58 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
     }
     fun saveFamily(name: String, people: Int, breakfast: LocalTime, lunch: LocalTime, dinner: LocalTime) {
         val changedPeople = people != state.profile.people
+        cookServeOverrides = emptyMap()
         update(state.copy(profile = FamilyProfile(name.trim().take(35).ifBlank { "Nhà mình" }, people.coerceIn(1, 12), lunch, dinner, breakfast),
             checked = if (changedPeople) emptyMap() else state.checked))
         message = "Đã lưu thông tin gia đình và cập nhật định lượng."
     }
+    fun onGoogleSignInStarted() {
+        if (authBusy) return
+        authBusy = true
+        authError = null
+    }
+
+    fun onGoogleSignInResult(result: AuthResult, fromWelcome: Boolean) {
+        authBusy = false
+        val transition = AccountSessionLogic.applyAuthResult(state, result, fromWelcome)
+        if (transition.state != state) update(transition.state)
+        if (fromWelcome) {
+            if (transition.pendingWelcomeAccount != null) {
+                pendingWelcomeAccount = transition.pendingWelcomeAccount
+            }
+            authError = transition.authError
+        } else {
+            authError = null
+            transition.message?.let { message = it }
+        }
+    }
+
+    fun cancelWelcomeSignIn() {
+        authBusy = false
+        authError = null
+        pendingWelcomeAccount = null
+        if (showWelcome && state.account.isSignedIn) {
+            update(AccountSessionLogic.continueAsGuest(state))
+        }
+    }
+
+    fun continueAsGuest() {
+        authBusy = false
+        authError = null
+        pendingWelcomeAccount = null
+        val guestState = AccountSessionLogic.continueAsGuest(state)
+        if (guestState != state) update(guestState)
+        finishWelcome()
+    }
+
+    fun signOutAccount() {
+        val transition = AccountSessionLogic.signOut(state)
+        if (transition.state != state) update(transition.state)
+        pendingWelcomeAccount = null
+        authError = null
+        message = transition.message
+    }
+
     /** Ends the first-run welcome; a family name and size are saved when the family set them up. */
     fun finishWelcome(name: String? = null, people: Int? = null) {
         if (name != null || people != null) {
@@ -1439,10 +1554,13 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
             update(state.copy(profile = state.profile.copy(name = name?.trim()?.take(35)?.ifBlank { null } ?: state.profile.name, people = size),
                 checked = if (size != state.profile.people) emptyMap() else state.checked))
         }
+        pendingWelcomeAccount = null
+        authError = null
         storage.markWelcomeSeen()
         showWelcome = false
     }
     fun saveReminder(time: LocalTime, enabled: Boolean) {
+        cookServeOverrides = cookServeOverrides - state.key
         update(state.copy(profile = state.profile.with(state.meal, time),
             reminders = if (enabled) state.reminders + state.key else state.reminders - state.key))
         sheet = null
@@ -1536,6 +1654,7 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
         val date = runCatching { LocalDate.parse(intent.getStringExtra("date")) }.getOrNull() ?: return
         val meal = Meal.from(intent.getStringExtra("meal").orEmpty()) ?: return
         notificationVersion++
+        cookServeOverrides = cookServeOverrides - PlannerEngine.key(date, meal)
         if (date in days) update(state.copy(date = date, meal = meal))
         if (assistantVisible) finishAssistant(restoreRecipe = false)
         exitCookAlong()

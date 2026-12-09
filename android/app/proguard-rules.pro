@@ -9,7 +9,10 @@
 
 -keep,allowoptimization class com.google.firebase.ai.** { *; }
 -keep,allowoptimization class com.google.firebase.appcheck.** { *; }
+-keep,allowoptimization class com.google.firebase.auth.** { *; }
 -keep,allowoptimization class androidx.biometric.** { *; }
+-keep,allowoptimization class androidx.credentials.** { *; }
+-keep,allowoptimization class com.google.android.libraries.identity.googleid.** { *; }
 
 -assumenosideeffects class android.util.Log {
     public static int v(...);
