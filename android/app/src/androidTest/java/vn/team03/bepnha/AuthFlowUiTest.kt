@@ -85,13 +85,17 @@ class AuthFlowUiTest {
         compose.onNodeWithTag("welcome-auth-error").assertIsDisplayed()
         compose.onNodeWithText(GoogleAuthManager.NETWORK_ERROR_MESSAGE).assertIsDisplayed()
 
-        // Second tap succeeds and transitions to WelcomeSetup with email and suggested family name.
+        // Second tap succeeds and transitions to WelcomeSetup without persisting account prematurely.
         compose.onNodeWithTag("welcome-login").performClick()
         compose.onNodeWithTag("welcome-setup").assertIsDisplayed()
         compose.onNodeWithTag("welcome-signed-in-email")
             .assertIsDisplayed()
             .assertTextContains("giadinh.ui@gmail.com", substring = true)
         compose.onNodeWithTag("welcome-name").assertTextContains("Nhà cô Mai")
+        compose.runOnIdle {
+            assertFalse(vm.state.account.isSignedIn)
+            assertEquals(signedInAccount, vm.pendingWelcomeAccount)
+        }
 
         // Going back from WelcomeSetup cancels the temporary sign-in cleanly.
         compose.onNodeWithTag("welcome-back").performClick()
@@ -128,12 +132,12 @@ class AuthFlowUiTest {
         // Navigate to Family screen and bring AccountCard cleanly into view.
         compose.onNodeWithTag("more-menu").performClick()
         compose.onNodeWithContentDescription("Thông tin gia đình").performClick()
-        compose.onNodeWithTag("family-list").performScrollToIndex(2)
+        compose.onNodeWithTag("family-list").performScrollToNode(hasTestTag("account-card"))
         compose.onNodeWithTag("account-status").assertTextEquals("Đang dùng thử (Khách)")
 
         // Sign in from Family screen and verify signed-in email appears.
         compose.onNodeWithTag("account-google-signin").performClick()
-        compose.onNodeWithTag("family-list").performScrollToIndex(2)
+        compose.onNodeWithTag("family-list").performScrollToNode(hasTestTag("account-card"))
         compose.onNodeWithTag("account-status").assertTextEquals("Đã đăng nhập Gmail")
         compose.onNodeWithTag("account-email").assertTextEquals("bepnha.family@gmail.com")
 
@@ -145,6 +149,38 @@ class AuthFlowUiTest {
         compose.runOnIdle {
             assertEquals(1, signOutCount)
             assertFalse(vm.state.account.isSignedIn)
+        }
+    }
+
+    @Test fun staleSignInCallbackAfterWipeIsIgnoredEvenWhenNewerSignInStartsWithSameUid() {
+        val vm = PlannerViewModel(app, SavedStateHandle())
+        setAppContent(vm, fakeActions())
+        val sameUidAccount = AccountProfile(AuthMode.GOOGLE, "uid-same", "same@gmail.com", "Nhà mình")
+
+        var tokenA: Int? = null
+        compose.runOnIdle {
+            tokenA = vm.onGoogleSignInStarted()
+            assertNotNull(tokenA)
+            // Wipe invalidates attempt A.
+            vm.wipeAllLocalData()
+        }
+        // Wait for wipe completion so attempt B can start.
+        compose.waitUntil(5_000) { !vm.wipeInProgress }
+
+        compose.runOnIdle {
+            val tokenB = vm.onGoogleSignInStarted()
+            assertNotNull(tokenB)
+            assertNotEquals(tokenA, tokenB)
+
+            // Late callback from attempt A (even with the same UID) must be ignored and must not cancel B.
+            vm.onGoogleSignInResult(AuthResult.SignedIn(sameUidAccount), fromWelcome = true, token = tokenA)
+            assertNull(vm.pendingWelcomeAccount)
+            assertTrue(vm.authBusy)
+
+            // Attempt B callback succeeds cleanly.
+            vm.onGoogleSignInResult(AuthResult.SignedIn(sameUidAccount), fromWelcome = true, token = tokenB)
+            assertEquals(sameUidAccount, vm.pendingWelcomeAccount)
+            assertFalse(vm.authBusy)
         }
     }
 }

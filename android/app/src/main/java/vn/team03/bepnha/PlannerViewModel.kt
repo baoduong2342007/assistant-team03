@@ -25,6 +25,7 @@ import vn.team03.bepnha.voice.VoiceState
 import androidx.lifecycle.AndroidViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
@@ -34,6 +35,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import org.json.JSONObject
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
 
@@ -50,10 +52,25 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
     var appLocked by mutableStateOf(state.security.appLockEnabled); private set
     var appLockError by mutableStateOf<String?>(null); private set
     internal var localDataVersion by mutableIntStateOf(0); private set
+    @Volatile private var dataVersionCounter = 0
     var showWelcome by mutableStateOf(!storage.welcomeSeen()); private set
     var authBusy by mutableStateOf(false); private set
+    var authSigningOut by mutableStateOf(false); private set
+    var wipeInProgress by mutableStateOf(false); private set
+    @Volatile private var wipeInProgressFlag = false
     var authError by mutableStateOf<String?>(null); private set
     var pendingWelcomeAccount by mutableStateOf<AccountProfile?>(null); private set
+    private var authEpoch = 0
+    @Volatile private var authEpochCounter = 0
+    private var activeSignInEpoch: Int? = null
+    private var authStateDetach: (() -> Unit)? = null
+    private fun bumpAuthEpoch(): Int {
+        authEpoch++
+        authEpochCounter = authEpoch
+        return authEpoch
+    }
+    fun currentAuthEpoch(): Int = authEpochCounter
+    fun isAuthEpochActive(epoch: Int): Boolean = epoch == authEpochCounter && !wipeInProgressFlag
     private var nav by mutableStateOf(NavigationState())
     val screen: Screen get() = nav.current
     internal val navReturning: Boolean get() = nav.returning
@@ -62,8 +79,9 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
     internal var sheetSessionId by mutableIntStateOf(0); private set
     private var returnToConflictReview = false
     internal var notificationVersion by mutableIntStateOf(0); private set
-    var now by mutableLongStateOf(System.currentTimeMillis()); private set
-    internal var clockTime: () -> LocalTime = { LocalTime.now(PlannerEngine.zone) }
+    internal var clockMillis: () -> Long = { System.currentTimeMillis() }
+    var now by mutableLongStateOf(clockMillis()); private set
+    internal var clockTime: () -> LocalTime = { Instant.ofEpochMilli(now).atZone(PlannerEngine.zone).toLocalTime() }
     private var cookServeOverrides by mutableStateOf<Map<String, Long>>(emptyMap())
     val cookServeOverrideMillis: Long? get() = cookServeOverrides[state.key]
     val currentTimeMeal: Meal get() = PlannerEngine.currentMeal(clockTime(), state.profile)
@@ -156,7 +174,10 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
         ) : LocalWrite
         data class SaveChat(val messages: List<AssistantChatMessage>, val version: Int) : LocalWrite
         data class ClearChat(val version: Int) : LocalWrite
-        data object Wipe : LocalWrite
+        data class MarkWelcomeSeen(val dataVersion: Int) : LocalWrite
+        data class SignOutStaleAuth(val expectedUid: String, val requiredEpoch: Int) : LocalWrite
+        data class SignOutUnauthenticated(val requiredEpoch: Int) : LocalWrite
+        data class Wipe(val dataVersion: Int) : LocalWrite
     }
     // Serialize writes and deletion so pending saves cannot restore erased data.
     private val writes = Channel<LocalWrite>(Channel.UNLIMITED)
@@ -366,6 +387,8 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
     }
 
     override fun onCleared() {
+        authStateDetach?.invoke()
+        authStateDetach = null
         liveController?.stop()
         liveController = null
         voiceController?.release()
@@ -420,14 +443,42 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
                             }
                         }
                     }
-                    LocalWrite.Wipe -> {
-                        runCatching { GoogleAuthManager.signOut(application) }
+                    is LocalWrite.MarkWelcomeSeen -> {
+                        if (write.dataVersion == dataVersionCounter) {
+                            val saved = runCatching { storage.markWelcomeSeen() }.getOrDefault(false)
+                            if (!saved) withContext(Dispatchers.Main) {
+                                if (write.dataVersion == localDataVersion) {
+                                    message = "Chưa lưu được trạng thái chào mừng. Bạn hãy thử lại nếu màn hình chào mừng xuất hiện lại."
+                                }
+                            }
+                        }
+                    }
+                    is LocalWrite.SignOutStaleAuth -> {
+                        runCatching {
+                            GoogleAuthManager.signOutIfStale(application, write.expectedUid) {
+                                write.requiredEpoch == authEpochCounter
+                            }
+                        }
+                    }
+                    is LocalWrite.SignOutUnauthenticated -> {
+                        runCatching {
+                            GoogleAuthManager.signOutIfUnauthenticated(application) {
+                                write.requiredEpoch == authEpochCounter
+                            }
+                        }
+                    }
+                    is LocalWrite.Wipe -> {
+                        val signOut = runCatching { GoogleAuthManager.signOut(application) }
                         val reminders = runCatching { ReminderStore.clearAll(application) }
                         val chat = runCatching { chatStore.clearAll() }
                         val planner = runCatching { storage.clearAll() }
                         val welcome = runCatching { storage.resetWelcome() }
                         withContext(Dispatchers.Main) {
-                            message = if (reminders.isSuccess && chat.isSuccess && planner.isSuccess && welcome.isSuccess) {
+                            if (write.dataVersion == localDataVersion) {
+                                wipeInProgress = false
+                                wipeInProgressFlag = false
+                            }
+                            message = if (signOut.isSuccess && reminders.isSuccess && chat.isSuccess && planner.isSuccess && welcome.isSuccess) {
                                 "Đã xóa toàn bộ dữ liệu trên máy."
                             } else {
                                 "Chưa xóa được hết dữ liệu trên máy. Bạn hãy thử lại."
@@ -440,11 +491,22 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
         if (storage.unreadableEncryptedState) {
             message = "Không thể giải mã dữ liệu đã lưu lúc này. Chế độ chỉ dùng trên máy đã được bật để bảo vệ dữ liệu cũ."
         } else {
+            val welcomeSeen = storage.welcomeSeen()
             GoogleAuthManager.currentSignedInAccount(application)?.let { liveAccount ->
-                if (!state.account.isSignedIn && storage.welcomeSeen()) {
-                    state = state.copy(account = liveAccount)
-                } else if (state.account.isSignedIn && state.account.uid == liveAccount.uid && state.account != liveAccount) {
-                    state = state.copy(account = liveAccount)
+                val reconciled = AccountSessionLogic.reconcileLiveAccount(
+                    state,
+                    liveAccount,
+                    welcomeSeen = welcomeSeen,
+                    firebaseAvailable = true,
+                )
+                if (reconciled != state) state = reconciled
+                if (!welcomeSeen && liveAccount.isSignedIn) {
+                    pendingWelcomeAccount = liveAccount
+                }
+            }
+            authStateDetach = GoogleAuthManager.observeAuthState(application) { liveAccount ->
+                viewModelScope.launch(Dispatchers.Main.immediate) {
+                    onFirebaseAuthStateChanged(liveAccount)
                 }
             }
             writes.trySend(LocalWrite.SavePlanner(state, null, chatVersion))
@@ -512,6 +574,10 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
 
     private fun update(next: PlannerState, outcome: String? = null) {
         if (next != state) {
+            if (cookServeOverrides.isNotEmpty()) {
+                val staleKeys = cookServeOverrides.keys.filter { key -> next.plans[key] != state.plans[key] }
+                if (staleKeys.isNotEmpty()) cookServeOverrides = cookServeOverrides - staleKeys.toSet()
+            }
             if (assistantBusy || assistantProposal != null || revisingProposal != null || failedTurn != null) {
                 val reason = if (cloudAiEnabled && !next.security.cloudAiEnabled) {
                     "Đã tắt trợ lý AI trực tuyến. Bạn có thể gửi lại câu hỏi để tra cứu trên máy."
@@ -587,7 +653,7 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
         chatVersion++
 
         today = PlannerEngine.today()
-        now = System.currentTimeMillis()
+        now = clockMillis()
         cookServeOverrides = emptyMap()
         state = engine.ensureWeek(PlannerState(date = today), today)
         fridgeItems = emptyList()
@@ -607,13 +673,19 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
         appLocked = false
         appLockError = null
         appLockPolicy.reset()
+        bumpAuthEpoch()
+        activeSignInEpoch = null
         authBusy = false
+        authSigningOut = false
+        wipeInProgress = true
+        wipeInProgressFlag = true
         authError = null
         pendingWelcomeAccount = null
         showWelcome = true
         message = null
         localDataVersion++
-        writes.trySend(LocalWrite.Wipe)
+        dataVersionCounter = localDataVersion
+        writes.trySend(LocalWrite.Wipe(dataVersionCounter))
     }
     fun selectTab(next: Screen) {
         if (assistantVisible) finishAssistant(restoreRecipe = false)
@@ -622,14 +694,17 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
         if (next == Screen.COOK && screen != Screen.COOK) syncCookToToday()
         nav = nav.selectTab(next)
     }
-    private fun syncCookToToday() {
+    private fun rollOverDayIfNeeded(current: PlannerState): PlannerState {
         val currentDay = PlannerEngine.today()
-        now = System.currentTimeMillis()
-        var nextState = state
-        if (currentDay != today) {
-            today = currentDay
-            nextState = engine.ensureWeek(nextState, today)
-        }
+        if (currentDay == today) return current
+        val previousToday = today
+        today = currentDay
+        val ensured = engine.ensureWeek(current, today)
+        return if (ensured.date == previousToday) ensured.copy(date = today) else ensured
+    }
+    private fun syncCookToToday() {
+        now = clockMillis()
+        var nextState = rollOverDayIfNeeded(state)
         val targetMeal = PlannerEngine.currentMeal(clockTime(), nextState.profile)
         if (nextState.date != today || nextState.meal != targetMeal) {
             nextState = nextState.copy(date = today, meal = targetMeal)
@@ -637,30 +712,24 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
         if (nextState != state) update(nextState)
     }
     fun selectCookMeal(meal: Meal) {
-        val currentDay = PlannerEngine.today()
-        now = System.currentTimeMillis()
-        var nextState = state
-        if (currentDay != today) {
-            today = currentDay
-            nextState = engine.ensureWeek(nextState, today)
+        now = clockMillis()
+        var nextState = rollOverDayIfNeeded(state)
+        if (nextState.meal != meal) {
+            nextState = nextState.copy(meal = meal)
         }
-        if (nextState.date != today || nextState.meal != meal) {
-            update(nextState.copy(date = today, meal = meal))
-        }
+        if (nextState != state) update(nextState)
     }
     fun resetCookToToday() {
         syncCookToToday()
-        cookServeOverrides = cookServeOverrides - state.key
     }
     fun startCookingNow() {
         val currentMenu = menu
         if (currentMenu.isEmpty()) return
-        val clock = System.currentTimeMillis()
+        val clock = clockMillis()
         now = clock
-        val startMillis = (clock / 60_000L) * 60_000L
-        val serveMillis = startMillis + engine.minutes(currentMenu) * 60_000L
+        val serveMillis = clock + engine.minutes(currentMenu) * 60_000L
         cookServeOverrides = cookServeOverrides + (state.key to serveMillis)
-        message = "Đã tính lại lịch nấu từ ${PlannerEngine.time(startMillis)}, dự kiến dọn cơm lúc ${PlannerEngine.time(serveMillis)}."
+        message = "Đã tính lại lịch nấu từ ${PlannerEngine.time(clock)}, dự kiến dọn cơm lúc ${PlannerEngine.time(serveMillis)}."
     }
     fun clearCookTimeOverride() {
         if (state.key !in cookServeOverrides) return
@@ -1500,16 +1569,83 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
             checked = if (changedPeople) emptyMap() else state.checked))
         message = "Đã lưu thông tin gia đình và cập nhật định lượng."
     }
-    fun onGoogleSignInStarted() {
-        if (authBusy) return
-        authBusy = true
-        authError = null
+    private fun onFirebaseAuthStateChanged(liveAccount: AccountProfile?) {
+        if (wipeInProgress || authBusy || storage.unreadableEncryptedState) return
+        val welcomeCompleted = !showWelcome
+        val reconciled = AccountSessionLogic.reconcileLiveAccount(
+            state,
+            liveAccount,
+            welcomeSeen = welcomeCompleted,
+            firebaseAvailable = true,
+        )
+        if (reconciled != state) update(reconciled)
+        if (showWelcome && pendingWelcomeAccount == null && liveAccount != null && liveAccount.isSignedIn) {
+            pendingWelcomeAccount = liveAccount
+        }
     }
 
-    fun onGoogleSignInResult(result: AuthResult, fromWelcome: Boolean) {
+    /**
+     * Runs Google/Firebase sign-out in [viewModelScope] so Activity recreation (e.g. rotation)
+     * never drops the completion callback and leaves auth state stuck.
+     */
+    fun runSignOut(signOutAction: suspend () -> Unit, onDone: () -> Unit) {
+        val capturedEpoch = authEpoch
+        viewModelScope.launch {
+            val result = runCatching { signOutAction() }
+            withContext(NonCancellable + Dispatchers.Main.immediate) {
+                if (capturedEpoch != authEpoch) return@withContext
+                if (result.isSuccess) {
+                    onDone()
+                } else {
+                    authBusy = false
+                    authSigningOut = false
+                    message = "Chưa thể đăng xuất lúc này. Bạn hãy thử lại."
+                }
+            }
+        }
+    }
+
+    fun onGoogleSignInStarted(): Int? {
+        if (authBusy || wipeInProgress) return null
+        authBusy = true
+        authSigningOut = false
+        authError = null
+        val token = bumpAuthEpoch()
+        activeSignInEpoch = token
+        return token
+    }
+
+    fun onGoogleSignOutStarted(): Int? {
+        if (authBusy || wipeInProgress) return null
+        authBusy = true
+        authSigningOut = true
+        authError = null
+        val token = bumpAuthEpoch()
+        activeSignInEpoch = null
+        return token
+    }
+
+    fun onGoogleSignInResult(result: AuthResult, fromWelcome: Boolean, token: Int? = null) {
+        val expected = activeSignInEpoch
+        val stale = expected == null || expected != authEpoch || (token != null && token != expected)
+        if (stale) {
+            // Only clean up a stale Firebase session when no newer sign-in is active;
+            // the IO worker also re-checks authEpochCounter before signing out.
+            if (activeSignInEpoch == null && result is AuthResult.SignedIn && result.account.uid.isNotBlank() &&
+                result.account.uid != state.account.uid && result.account.uid != pendingWelcomeAccount?.uid
+            ) {
+                writes.trySend(LocalWrite.SignOutStaleAuth(result.account.uid, authEpochCounter))
+            }
+            return
+        }
+        activeSignInEpoch = null
         authBusy = false
+        authSigningOut = false
         val transition = AccountSessionLogic.applyAuthResult(state, result, fromWelcome)
         if (transition.state != state) update(transition.state)
+        if (result !is AuthResult.SignedIn && !state.account.isSignedIn && pendingWelcomeAccount == null) {
+            writes.trySend(LocalWrite.SignOutUnauthenticated(authEpochCounter))
+        }
         if (fromWelcome) {
             if (transition.pendingWelcomeAccount != null) {
                 pendingWelcomeAccount = transition.pendingWelcomeAccount
@@ -1521,8 +1657,12 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
         }
     }
 
-    fun cancelWelcomeSignIn() {
+    fun cancelWelcomeSignIn(token: Int? = null) {
+        if (token != null && token != authEpoch) return
+        bumpAuthEpoch()
+        activeSignInEpoch = null
         authBusy = false
+        authSigningOut = false
         authError = null
         pendingWelcomeAccount = null
         if (showWelcome && state.account.isSignedIn) {
@@ -1530,8 +1670,12 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
         }
     }
 
-    fun continueAsGuest() {
+    fun continueAsGuest(token: Int? = null) {
+        if (token != null && token != authEpoch) return
+        bumpAuthEpoch()
+        activeSignInEpoch = null
         authBusy = false
+        authSigningOut = false
         authError = null
         pendingWelcomeAccount = null
         val guestState = AccountSessionLogic.continueAsGuest(state)
@@ -1539,7 +1683,12 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
         finishWelcome()
     }
 
-    fun signOutAccount() {
+    fun signOutAccount(token: Int? = null) {
+        if (token != null && token != authEpoch) return
+        bumpAuthEpoch()
+        activeSignInEpoch = null
+        authBusy = false
+        authSigningOut = false
         val transition = AccountSessionLogic.signOut(state)
         if (transition.state != state) update(transition.state)
         pendingWelcomeAccount = null
@@ -1547,17 +1696,27 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
         message = transition.message
     }
 
-    /** Ends the first-run welcome; a family name and size are saved when the family set them up. */
+    /** Ends the first-run welcome; commits any pending Google account and family setup atomically. */
     fun finishWelcome(name: String? = null, people: Int? = null) {
-        if (name != null || people != null) {
-            val size = (people ?: state.profile.people).coerceIn(1, 12)
-            update(state.copy(profile = state.profile.copy(name = name?.trim()?.take(35)?.ifBlank { null } ?: state.profile.name, people = size),
-                checked = if (size != state.profile.people) emptyMap() else state.checked))
+        var next = state
+        pendingWelcomeAccount?.takeIf { it.isSignedIn }?.let { pending ->
+            next = next.copy(account = pending)
         }
+        if (name != null || people != null) {
+            val size = (people ?: next.profile.people).coerceIn(1, 12)
+            next = next.copy(
+                profile = next.profile.copy(
+                    name = name?.trim()?.take(35)?.ifBlank { null } ?: next.profile.name,
+                    people = size,
+                ),
+                checked = if (size != next.profile.people) emptyMap() else next.checked,
+            )
+        }
+        if (next != state) update(next)
         pendingWelcomeAccount = null
         authError = null
-        storage.markWelcomeSeen()
         showWelcome = false
+        writes.trySend(LocalWrite.MarkWelcomeSeen(dataVersionCounter))
     }
     fun saveReminder(time: LocalTime, enabled: Boolean) {
         cookServeOverrides = cookServeOverrides - state.key
@@ -1596,10 +1755,9 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
         update(state.copy(timers = state.timers - timer)); message = "Đã dừng hẹn giờ ${timer.label.lowercase(PlannerEngine.locale)}."
     }
     fun visibleTick() {
-        now = System.currentTimeMillis()
-        if (PlannerEngine.today() != today) {
-            today = PlannerEngine.today(); update(engine.ensureWeek(state, today))
-        }
+        now = clockMillis()
+        val rolled = rollOverDayIfNeeded(state)
+        if (rolled != state) update(rolled)
         val finished = state.timers.filter { it.end <= now }
         if (finished.isNotEmpty()) {
             update(state.copy(timers = state.timers - finished.toSet()))

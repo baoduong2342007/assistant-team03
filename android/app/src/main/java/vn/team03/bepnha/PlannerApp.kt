@@ -376,48 +376,6 @@ private data class SheetPresentation(val sessionId: Int, val content: PlannerShe
 
 @Composable fun TodayScreen(vm: PlannerViewModel) { TodayDashboard(vm) }
 
-@Composable fun MealOverview(vm: PlannerViewModel, modifier: Modifier = Modifier) {
-    val menu = vm.menu
-    if (menu.isEmpty()) return
-    val energy = PlannerEngine.caloriesLabel(vm.engine.calories(menu))
-    val duration = "${vm.engine.minutes(menu)} phút"
-    Surface(modifier.fillMaxWidth(), color = KitchenGreen, contentColor = Color.White, shape = MaterialTheme.shapes.extraLarge) {
-        Column {
-            KitchenContentTransition(menu, "meal photo", Modifier.fillMaxWidth().height(144.dp)) { recipes ->
-                MealPhoto(recipes, Modifier.fillMaxSize())
-            }
-            Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                BoxWithConstraints(Modifier.fillMaxWidth()) {
-                    val dividerColor = KitchenOnGreen.copy(alpha = 0.27f)
-                    if (maxWidth < 235.dp || LocalDensity.current.fontScale > 1.4f) {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            MealMetric("Năng lượng / người", energy)
-                            HorizontalDivider(color = dividerColor)
-                            MealMetric("Thời gian nấu", duration)
-                        }
-                    } else {
-                        Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                            MealMetric("Năng lượng / người", energy, Modifier.weight(1.2f))
-                            VerticalDivider(Modifier.fillMaxHeight(), color = dividerColor)
-                            MealMetric("Thời gian nấu", duration, Modifier.weight(1f))
-                        }
-                    }
-                }
-                Text(if (vm.state.meal.tray) "Ước tính cho 1 người ăn, chưa tính cơm trắng." else "Ước tính cho 1 phần ăn.", style = MaterialTheme.typography.bodySmall, color = KitchenOnGreen)
-            }
-        }
-    }
-}
-
-@Composable private fun MealMetric(label: String, value: String, modifier: Modifier = Modifier) {
-    Column(modifier) {
-        Text(label, style = MaterialTheme.typography.bodySmall, color = KitchenOnGreen)
-        KitchenContentTransition(value, "meal metric") { metric ->
-            Text(metric, style = MaterialTheme.typography.titleLarge)
-        }
-    }
-}
-
 @Composable fun RecipeCard(vm: PlannerViewModel, recipe: Recipe, index: Int? = null) {
     val openInteraction = remember { MutableInteractionSource() }
     val swapInteraction = remember { MutableInteractionSource() }

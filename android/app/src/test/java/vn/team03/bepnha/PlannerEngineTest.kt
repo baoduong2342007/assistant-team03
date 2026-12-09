@@ -423,6 +423,26 @@ class PlannerEngineTest {
         assertEquals(Meal.BREAKFAST, PlannerEngine.currentMeal(LocalTime.of(10, 0), laterProfile))
         assertEquals(Meal.LUNCH, PlannerEngine.currentMeal(LocalTime.of(10, 30), laterProfile))
         assertEquals(Meal.DINNER, PlannerEngine.currentMeal(LocalTime.of(16, 0), laterProfile))
+
+        // Closely spaced breakfast/lunch times should not skip breakfast at its exact configured minute.
+        val tightProfile = FamilyProfile(
+            breakfast = LocalTime.of(8, 0),
+            lunch = LocalTime.of(8, 1),
+            dinner = LocalTime.of(18, 30),
+        )
+        assertEquals(Meal.BREAKFAST, PlannerEngine.currentMeal(LocalTime.of(8, 0), tightProfile))
+        assertEquals(Meal.LUNCH, PlannerEngine.currentMeal(LocalTime.of(8, 1), tightProfile))
+
+        // Inverted meal times fall back to the full default boundaries so lunch window is never collapsed.
+        val invertedProfile = FamilyProfile(
+            breakfast = LocalTime.of(8, 0),
+            lunch = LocalTime.of(7, 0),
+            dinner = LocalTime.of(9, 0),
+        )
+        assertEquals(Meal.BREAKFAST, PlannerEngine.currentMeal(LocalTime.of(9, 29), invertedProfile))
+        assertEquals(Meal.LUNCH, PlannerEngine.currentMeal(LocalTime.of(9, 30), invertedProfile))
+        assertEquals(Meal.LUNCH, PlannerEngine.currentMeal(LocalTime.of(14, 29), invertedProfile))
+        assertEquals(Meal.DINNER, PlannerEngine.currentMeal(LocalTime.of(14, 30), invertedProfile))
     }
 
     @Test fun timelineSupportsCustomServeTimeAndMidnightRollover() {
