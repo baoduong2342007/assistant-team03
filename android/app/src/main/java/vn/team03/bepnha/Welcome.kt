@@ -51,9 +51,11 @@ private val FieldBackground = Color(0xFFF4F1EA)
     val cancelSignIn: () -> Unit = {
         setup = false
         if (vm.state.account.isSignedIn || vm.pendingWelcomeAccount != null) {
-            vm.stopSync()
-            vm.onGoogleSignInStarted()
-            actions.signOutGoogle { vm.cancelWelcomeSignIn() }
+            val token = vm.onGoogleSignOutStarted()
+            if (token != null) {
+                vm.stopSync()
+                actions.signOutGoogle { vm.cancelWelcomeSignIn(token) }
+            }
         } else {
             vm.cancelWelcomeSignIn()
         }
@@ -74,16 +76,22 @@ private val FieldBackground = Color(0xFFF4F1EA)
             } else {
                 WelcomeIntro(
                     busy = vm.authBusy,
+                    signingOut = vm.authSigningOut,
+                    loginEnabled = !vm.authBusy && !vm.wipeInProgress,
                     error = vm.authError,
                     onLogin = {
-                        vm.onGoogleSignInStarted()
-                        actions.signInWithGoogle { result -> vm.onGoogleSignInResult(result, fromWelcome = true) }
+                        val token = vm.onGoogleSignInStarted()
+                        if (token != null) {
+                            actions.signInWithGoogle { result -> vm.onGoogleSignInResult(result, fromWelcome = true, token = token) }
+                        }
                     },
                     onGuest = {
-                        if (vm.state.account.isSignedIn) {
-                            vm.stopSync()
-                            vm.onGoogleSignInStarted()
-                            actions.signOutGoogle { vm.continueAsGuest() }
+                        if (vm.state.account.isSignedIn || vm.pendingWelcomeAccount != null) {
+                            val token = vm.onGoogleSignOutStarted()
+                            if (token != null) {
+                                vm.stopSync()
+                                actions.signOutGoogle { vm.continueAsGuest(token) }
+                            }
                         } else {
                             vm.continueAsGuest()
                         }
@@ -102,6 +110,8 @@ private val FieldBackground = Color(0xFFF4F1EA)
 
 @Composable private fun WelcomeIntro(
     busy: Boolean,
+    signingOut: Boolean,
+    loginEnabled: Boolean,
     error: String?,
     onLogin: () -> Unit,
     onGuest: () -> Unit,
@@ -137,7 +147,7 @@ private val FieldBackground = Color(0xFFF4F1EA)
             }
             Button(
                 onClick = onLogin,
-                enabled = !busy,
+                enabled = loginEnabled,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = Color.White,
                     contentColor = KitchenGreen,
@@ -150,7 +160,7 @@ private val FieldBackground = Color(0xFFF4F1EA)
                 if (busy) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = KitchenGreen)
-                        Text("Đang đăng nhập…", style = MaterialTheme.typography.titleSmall)
+                        Text(if (signingOut) "Đang đăng xuất…" else "Đang đăng nhập…", style = MaterialTheme.typography.titleSmall)
                     }
                 } else {
                     Text("Đăng nhập", style = MaterialTheme.typography.titleSmall)

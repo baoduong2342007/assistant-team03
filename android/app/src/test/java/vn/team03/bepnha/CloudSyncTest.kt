@@ -103,6 +103,9 @@ class CloudSyncTest {
         var onChat: ((RemoteChat) -> Unit)? = null
         var fetches = 0
         var rejectPlanner = false
+        var failDelete = false
+        var holdPlannerWrites = false
+        val pendingPlannerCallbacks = mutableListOf<(Exception?) -> Unit>()
         override suspend fun fetch(uid: String): RemoteData { fetches++; return remote ?: throw java.io.IOException("offline") }
         override fun listen(uid: String, onPlanner: (Map<String, String>) -> Unit, onChat: (RemoteChat) -> Unit, onError: (Exception) -> Unit): AutoCloseable {
             this.onPlanner = onPlanner; this.onChat = onChat
@@ -110,10 +113,17 @@ class CloudSyncTest {
         }
         override fun writePlanner(uid: String, sections: Map<String, String>, onDone: (Exception?) -> Unit) {
             plannerWrites += sections
-            onDone(if (rejectPlanner) IllegalStateException("PERMISSION_DENIED") else null)
+            if (holdPlannerWrites) {
+                pendingPlannerCallbacks += onDone
+            } else {
+                onDone(if (rejectPlanner) IllegalStateException("PERMISSION_DENIED") else null)
+            }
         }
         override fun writeChat(uid: String, chat: RemoteChat, onDone: (Exception?) -> Unit) { chatWrites += chat; onDone(null) }
-        override suspend fun deleteAll(uid: String) { remote = RemoteData(null, null) }
+        override suspend fun deleteAll(uid: String) {
+            if (failDelete) throw java.io.IOException("offline")
+            remote = RemoteData(null, null)
+        }
     }
 
     private class MemoryStore : SyncBaseStore {
@@ -313,5 +323,113 @@ class CloudSyncTest {
         assertNull(store.base)
         assertNull(sync.uid)
         assertTrue(backend.remote!!.isEmpty)
+    }
+
+    @Test fun clearingChatBeforeSignOutOrTakeCloudDoesNotWipeNextAccountsChat() = runTest {
+        val backend = FakeBackend()
+        val host = FakeHost(edited(), chat = listOf(AssistantChatMessage("user", "cũ", id = "old", at = 500)))
+        val sync = controller(backend, host)
+        sync.bind("uid-1"); advanceUntilIdle()
+
+        host.chat = emptyList()
+        sync.onChatCleared(); advanceUntilIdle()
+        assertEquals(1_000L, backend.chatWrites.last().clearedAt)
+
+        // Sign out and also simulate clearing while signed out; neither may leak into uid-2.
+        sync.stop()
+        sync.onChatCleared()
+        backend.chatWrites.clear()
+
+        val otherChat = listOf(AssistantChatMessage("user", "Hôm nay ăn gì?", id = "b1", at = 500))
+        backend.remote = RemoteData(
+            SyncSections.sectionsOf(edited(), day),
+            RemoteChat(ChatStore.encode(otherChat), clearedAt = 0L),
+        )
+        host.state = AssistantTestCatalog.state()
+        host.chat = emptyList()
+        sync.bind("uid-2"); advanceUntilIdle()
+
+        assertEquals(listOf("b1"), host.chat.map { it.id })
+        assertTrue("stale localClearedAt must not wipe uid-2 cloud chat", backend.chatWrites.isEmpty())
+    }
+
+    @Test fun failedDeleteCloudPreservesStoredBase() = runTest {
+        val store = MemoryStore()
+        val cloud = edited()
+        val backend = FakeBackend(RemoteData(SyncSections.sectionsOf(cloud, day), null))
+        val host = FakeHost(cloud)
+        val sync = controller(backend, host, store)
+        sync.bind("uid-1"); advanceUntilIdle()
+        sync.resolveChoice(useCloud = true); advanceUntilIdle()
+        assertNotNull(store.base)
+
+        backend.failDelete = true
+        val thrown = runCatching { sync.deleteCloud("uid-1") }.exceptionOrNull()
+        assertNotNull(thrown)
+        assertNotNull("failed delete must keep stored base", store.base)
+
+        host.outcomes.clear()
+        sync.bind("uid-1"); advanceUntilIdle()
+        assertTrue("re-binding after failed delete must not trigger NEEDS_CHOICE", host.outcomes.isEmpty())
+        assertNotNull(backend.onPlanner)
+    }
+
+    @Test fun lateWriteCallbackAfterStopDoesNotOverwriteOffStatus() = runTest {
+        val backend = FakeBackend()
+        val host = FakeHost(edited())
+        val sync = controller(backend, host)
+        sync.bind("uid-1"); advanceUntilIdle()
+
+        backend.holdPlannerWrites = true
+        host.state = host.state.copy(favorites = host.state.favorites + recipeIds[7])
+        sync.onLocalChange()
+        advanceUntilIdle()
+        assertEquals(SyncStatus.Pending, sync.status)
+        assertEquals(1, backend.pendingPlannerCallbacks.size)
+
+        sync.stop()
+        assertEquals(SyncStatus.Off, sync.status)
+
+        // Late completion (or PERMISSION_DENIED after sign-out) must be ignored.
+        backend.pendingPlannerCallbacks.single()(IllegalStateException("PERMISSION_DENIED"))
+        assertEquals(SyncStatus.Off, sync.status)
+    }
+
+    @Test fun deferredWelcomeEmptyCloudDoesNotUploadUntilPromoted() = runTest {
+        val store = MemoryStore()
+        val backend = FakeBackend(RemoteData(null, null))
+        val host = FakeHost(AssistantTestCatalog.state())
+        val sync = controller(backend, host, store)
+
+        // Welcome sign-in peeks at cloud without uploading default profile.
+        sync.bind("uid-1", deferEmptyUpload = true); advanceUntilIdle()
+        assertTrue(backend.plannerWrites.isEmpty())
+        assertTrue(host.outcomes.isEmpty())
+        assertNull(store.base)
+        assertEquals(SyncStatus.Off, sync.status)
+
+        // Cancelling Welcome leaves cloud untouched.
+        sync.stop()
+        assertTrue(backend.plannerWrites.isEmpty())
+
+        // Signing in again and finishing Welcome promotes upload with the user's chosen profile.
+        sync.bind("uid-1", deferEmptyUpload = true); advanceUntilIdle()
+        assertTrue(backend.plannerWrites.isEmpty())
+        host.state = edited()
+        sync.bind("uid-1", deferEmptyUpload = false); advanceUntilIdle()
+        assertEquals(listOf(FirstSyncOutcome.UPLOADED), host.outcomes)
+        assertEquals(SyncSections.sectionsOf(host.state, day), backend.plannerWrites.single())
+    }
+
+    @Test fun deferredWelcomeWithExistingCloudTakesCloudImmediately() = runTest {
+        val cloud = edited()
+        val backend = FakeBackend(RemoteData(SyncSections.sectionsOf(cloud, day), null))
+        val host = FakeHost(AssistantTestCatalog.state())
+        val sync = controller(backend, host)
+
+        sync.bind("uid-1", deferEmptyUpload = true); advanceUntilIdle()
+        assertEquals(listOf(FirstSyncOutcome.TOOK_CLOUD), host.outcomes)
+        assertEquals(cloud.favorites, host.state.favorites)
+        assertEquals(cloud.profile, host.state.profile)
     }
 }

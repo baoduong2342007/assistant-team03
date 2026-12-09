@@ -125,9 +125,13 @@ class MainActivity : FragmentActivity() {
                 AppLockManager.authenticate(this, title, subtitle, onSuccess, onFailure)
             },
             signInWithGoogle = { onResult ->
+                val capturedEpoch = planner.currentAuthEpoch()
                 lifecycleScope.launch {
                     val result = try {
-                        GoogleAuthManager.signInWithGoogle(this@MainActivity)
+                        GoogleAuthManager.signInWithGoogle(
+                            this@MainActivity,
+                            shouldProceed = { planner.isAuthEpochActive(capturedEpoch) },
+                        )
                     } catch (cancelled: CancellationException) {
                         onResult(AuthResult.Cancelled)
                         throw cancelled
@@ -136,10 +140,10 @@ class MainActivity : FragmentActivity() {
                 }
             },
             signOutGoogle = { onDone ->
-                lifecycleScope.launch {
-                    GoogleAuthManager.signOut(applicationContext)
-                    onDone()
-                }
+                planner.runSignOut(
+                    signOutAction = { GoogleAuthManager.signOut(applicationContext) },
+                    onDone = onDone,
+                )
             },
         )
         if (planner.state.security.screenProtectionEnabled) window.setFlags(FLAG_SECURE, FLAG_SECURE)

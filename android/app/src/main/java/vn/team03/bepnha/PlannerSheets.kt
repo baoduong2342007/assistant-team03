@@ -351,7 +351,7 @@ import java.time.LocalTime
     val account = vm.state.account
     var confirmSignOut by rememberSaveable { mutableStateOf(false) }
     var confirmDeleteCloud by rememberSaveable { mutableStateOf(false) }
-    var signingOut by remember { mutableStateOf(false) }
+    val signingOut = vm.authSigningOut
 
     KitchenCard(Modifier.testTag("account-card")) {
         Row(
@@ -405,7 +405,7 @@ import java.time.LocalTime
             }
             OutlinedButton(
                 onClick = { confirmSignOut = true },
-                enabled = !signingOut && !vm.authBusy,
+                enabled = !signingOut && !vm.authBusy && !vm.wipeInProgress && !vm.syncDeleting,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag("account-sign-out"),
                 shape = RoundedCornerShape(12.dp),
                 border = BorderStroke(1.dp, DietConflictInk),
@@ -420,7 +420,7 @@ import java.time.LocalTime
             if (vm.syncStatus != SyncStatus.Off || vm.syncDeleting) {
                 TextButton(
                     onClick = { confirmDeleteCloud = true },
-                    enabled = !vm.syncDeleting && !signingOut,
+                    enabled = !vm.syncDeleting && !signingOut && !vm.authBusy && !vm.wipeInProgress,
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("account-delete-cloud"),
                 ) {
                     Text(
@@ -438,10 +438,12 @@ import java.time.LocalTime
             )
             KitchenButton(
                 onClick = {
-                    vm.onGoogleSignInStarted()
-                    actions.signInWithGoogle { result -> vm.onGoogleSignInResult(result, fromWelcome = false) }
+                    val token = vm.onGoogleSignInStarted()
+                    if (token != null) {
+                        actions.signInWithGoogle { result -> vm.onGoogleSignInResult(result, fromWelcome = false, token = token) }
+                    }
                 },
-                enabled = !vm.authBusy,
+                enabled = !vm.authBusy && !vm.wipeInProgress,
                 modifier = Modifier.fillMaxWidth().testTag("account-google-signin"),
             ) {
                 if (vm.authBusy) {
@@ -472,11 +474,10 @@ import java.time.LocalTime
                 TextButton(
                     onClick = {
                         confirmSignOut = false
-                        signingOut = true
-                        vm.stopSync()
-                        actions.signOutGoogle {
-                            signingOut = false
-                            vm.signOutAccount()
+                        val token = vm.onGoogleSignOutStarted()
+                        if (token != null) {
+                            vm.stopSync()
+                            actions.signOutGoogle { vm.signOutAccount(token) }
                         }
                     },
                     modifier = Modifier.heightIn(min = 48.dp),
@@ -503,10 +504,9 @@ import java.time.LocalTime
                     onClick = {
                         confirmDeleteCloud = false
                         vm.deleteCloudData {
-                            signingOut = true
-                            actions.signOutGoogle {
-                                signingOut = false
-                                vm.signOutAccount()
+                            val token = vm.onGoogleSignOutStarted()
+                            if (token != null) {
+                                actions.signOutGoogle { vm.signOutAccount(token) }
                             }
                         }
                     },
@@ -520,12 +520,13 @@ import java.time.LocalTime
 /** First sign-in on a phone that already has its own data while the account has data too. */
 @Composable fun SyncChoiceDialog(vm: PlannerViewModel) {
     if (!vm.syncNeedsChoice) return
+    val email = (vm.pendingWelcomeAccount ?: vm.state.account).email
     AlertDialog(
         onDismissRequest = {},
         title = { Text("Chọn dữ liệu để đồng bộ") },
         text = {
             Text(
-                "Máy này và tài khoản ${vm.state.account.email} đều đã có thực đơn, dị ứng hoặc trò chuyện riêng. Bạn muốn dùng bản nào trên mọi máy?",
+                "Máy này và tài khoản $email đều đã có thực đơn, dị ứng hoặc trò chuyện riêng. Bạn muốn dùng bản nào trên mọi máy?",
                 style = MaterialTheme.typography.bodyLarge,
             )
         },

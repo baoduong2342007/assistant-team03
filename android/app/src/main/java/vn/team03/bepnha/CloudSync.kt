@@ -1,6 +1,7 @@
 package vn.team03.bepnha
 
 import android.content.Context
+import android.util.Log
 import com.google.android.gms.tasks.Task
 import com.google.firebase.FirebaseApp
 import com.google.firebase.firestore.DocumentSnapshot
@@ -17,6 +18,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.json.JSONTokener
 import java.time.LocalDate
+import java.util.concurrent.Executors
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
@@ -167,17 +169,38 @@ internal class SyncController(
     private var bindJob: Job? = null
     private var pendingRemote: RemoteData? = null
     private var inFlight = 0
+    private var sessionId = 0L
+    private var deferEmptyUpload = false
+    private var deferredEmptyUid: String? = null
     var status: SyncStatus = SyncStatus.Off
         private set(value) { field = value; host.onStatus(value) }
 
-    /** Starts syncing [account]; a no-op when it is already bound. */
-    fun bind(account: String) {
-        if (uid == account && (listener != null || bindJob?.isActive == true || status == SyncStatus.NeedsChoice)) return
+    /**
+     * Starts syncing [account]; a no-op when it is already bound.
+     * When [deferEmptyUpload] is true (during WelcomeSetup), an empty cloud is not written to until [bind] is
+     * called again with `deferEmptyUpload = false` after Welcome finishes, so cancelling Welcome leaves the cloud clean.
+     */
+    fun bind(account: String, deferEmptyUpload: Boolean = false) {
+        if (uid == account) {
+            if (deferredEmptyUid == account && !deferEmptyUpload) {
+                this.deferEmptyUpload = false
+                deferredEmptyUid = null
+                status = SyncStatus.Connecting
+                startEmptyUpload(account)
+                return
+            }
+            if (listener != null || status == SyncStatus.NeedsChoice || deferredEmptyUid == account) return
+            if (bindJob?.isActive == true) {
+                if (!deferEmptyUpload) this.deferEmptyUpload = false
+                return
+            }
+        }
         stop()
         uid = account
+        this.deferEmptyUpload = deferEmptyUpload
         status = SyncStatus.Connecting
         val stored = baseStore.load()?.takeIf { it.uid == account }
-        if (stored != null) {
+        if (stored != null && !deferEmptyUpload) {
             base = stored
             startListening()
             scheduleFlush(0)
@@ -197,13 +220,22 @@ internal class SyncController(
         }
     }
 
+    private fun startEmptyUpload(account: String) {
+        base = SyncBase(account, emptyMap(), null, 0L).also(baseStore::save)
+        startListening()
+        scheduleFlush(0)
+        host.onFirstSync(FirstSyncOutcome.UPLOADED)
+    }
+
     private fun firstSync(account: String, remote: RemoteData) {
         when {
             remote.isEmpty -> {
-                base = SyncBase(account, emptyMap(), null, 0L).also(baseStore::save)
-                startListening()
-                scheduleFlush(0)
-                host.onFirstSync(FirstSyncOutcome.UPLOADED)
+                if (deferEmptyUpload) {
+                    deferredEmptyUid = account
+                    status = SyncStatus.Off
+                } else {
+                    startEmptyUpload(account)
+                }
             }
             host.localUnreadable || !SyncSections.hasUserData(host.state, host.chat) -> {
                 takeCloud(account, remote)
@@ -234,6 +266,9 @@ internal class SyncController(
     }
 
     private fun takeCloud(account: String, remote: RemoteData) {
+        deferEmptyUpload = false
+        deferredEmptyUid = null
+        localClearedAt = 0L
         val sections = remote.planner.orEmpty().mapNotNull { (k, v) -> SyncSections.canonicalSection(k, v)?.let { k to it } }.toMap()
         if (sections.isNotEmpty()) host.applyRemoteState(SyncSections.overlay(host.state, sections, engine, today()))
         val chat = remote.chat
@@ -262,6 +297,7 @@ internal class SyncController(
 
     /** This device cleared its chat: everything said until now is removed on every device. */
     fun onChatCleared() {
+        if (uid == null) return
         localClearedAt = clock()
         if (listener != null) scheduleFlush(0)
     }
@@ -306,9 +342,12 @@ internal class SyncController(
     }
 
     private fun write(send: ((Exception?) -> Unit) -> Unit, onRejected: () -> Unit) {
+        val activeSession = sessionId
+        val account = uid
         inFlight++
         status = SyncStatus.Pending
         send { error ->
+            if (sessionId != activeSession || uid != account) return@send
             inFlight = (inFlight - 1).coerceAtLeast(0)
             if (error != null) onRejected()
             status = when {
@@ -359,6 +398,10 @@ internal class SyncController(
         flushJob = null
         bindJob?.cancel(); bindJob = null
         listener?.close(); listener = null
+        sessionId++
+        localClearedAt = 0L
+        deferEmptyUpload = false
+        deferredEmptyUid = null
         pendingRemote = null
         uid = null
         inFlight = 0
@@ -372,10 +415,12 @@ internal class SyncController(
         baseStore.clear()
     }
 
-    /** Deletes the account's cloud copy; the caller signs out afterwards so nothing is uploaded again. */
+    /** Deletes the account's cloud copy; only forgets the local base after the server delete succeeds. */
     suspend fun deleteCloud(account: String) {
-        forget()
+        stop()
         backend.deleteAll(account)
+        base = null
+        baseStore.clear()
     }
 }
 
@@ -438,27 +483,63 @@ internal class FirestoreSyncBackend : SyncBackend {
     }
 }
 
-/** Encrypted on the device like the planner itself. */
+/** Encrypted on the device like the planner itself; writes run serially off the Main thread and never crash on Keystore errors. */
 internal class PrefsSyncBaseStore(context: Context, private val cipher: StorageCipher = LocalCipher.default()) : SyncBaseStore {
     private val preferences = context.getSharedPreferences("bep_nha_sync", Context.MODE_PRIVATE)
+    private val cacheLock = Any()
+    private var cacheLoaded = false
+    private var cached: SyncBase? = null
 
-    override fun load(): SyncBase? = synchronized(preferences) {
-        runCatching {
-            val json = JSONObject(checkNotNull(preferences.getString(KEY, null)?.let(cipher::decrypt)))
-            val sections = json.getJSONObject("sections").let { obj -> obj.keys().asSequence().associateWith { obj.getString(it) } }
-            SyncBase(json.getString("uid"), sections, if (json.isNull("chat")) null else json.getString("chat"), json.optLong("cleared_at"))
-        }.getOrNull()
+    override fun load(): SyncBase? = synchronized(cacheLock) {
+        if (cacheLoaded) return cached
+        val loaded = synchronized(preferences) {
+            runCatching {
+                val json = JSONObject(checkNotNull(preferences.getString(KEY, null)?.let(cipher::decrypt)))
+                val sections = json.getJSONObject("sections").let { obj -> obj.keys().asSequence().associateWith { obj.getString(it) } }
+                SyncBase(json.getString("uid"), sections, if (json.isNull("chat")) null else json.getString("chat"), json.optLong("cleared_at"))
+            }.getOrNull()
+        }
+        cached = loaded
+        cacheLoaded = true
+        loaded
     }
 
-    override fun save(base: SyncBase) = synchronized(preferences) {
-        val json = JSONObject().put("uid", base.uid).put("sections", JSONObject(base.sections))
-            .put("chat", base.chat ?: JSONObject.NULL).put("cleared_at", base.clearedAt)
-        preferences.edit().putString(KEY, cipher.encrypt(json.toString())).apply()
+    override fun save(base: SyncBase) {
+        synchronized(cacheLock) {
+            cached = base
+            cacheLoaded = true
+        }
+        val payload = JSONObject().put("uid", base.uid).put("sections", JSONObject(base.sections))
+            .put("chat", base.chat ?: JSONObject.NULL).put("cleared_at", base.clearedAt).toString()
+        io.execute {
+            synchronized(preferences) {
+                runCatching {
+                    preferences.edit().putString(KEY, cipher.encrypt(payload)).commit()
+                }.onFailure {
+                    if (BuildConfig.DEBUG) Log.w("BepNhaSync", "Could not persist sync base")
+                }
+            }
+        }
     }
 
-    override fun clear() = synchronized(preferences) { preferences.edit().clear().apply() }
+    override fun clear() {
+        synchronized(cacheLock) {
+            cached = null
+            cacheLoaded = true
+        }
+        io.execute {
+            synchronized(preferences) {
+                runCatching { preferences.edit().clear().commit() }
+            }
+        }
+    }
 
-    private companion object { const val KEY = "base_enc" }
+    private companion object {
+        const val KEY = "base_enc"
+        val io = Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, "bep-nha-sync-store").apply { isDaemon = true }
+        }
+    }
 }
 
 private suspend fun <T> Task<T>.await(): T = suspendCancellableCoroutine { continuation ->

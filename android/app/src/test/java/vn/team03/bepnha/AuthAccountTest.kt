@@ -1,5 +1,7 @@
 package vn.team03.bepnha
 
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
@@ -95,7 +97,8 @@ class AuthAccountTest {
             fromWelcome = true,
         )
 
-        assertEquals(account, transition.state.account)
+        // Welcome sign-in keeps persisted state as GUEST until WelcomeSetup completes.
+        assertFalse(transition.state.account.isSignedIn)
         assertEquals(account, transition.pendingWelcomeAccount)
         assertNull(transition.authError)
         assertNull(transition.message)
@@ -212,5 +215,69 @@ class AuthAccountTest {
         val account = AccountProfile(AuthMode.GOOGLE, "u", "u@gmail.com", longName)
         assertEquals(35, account.suggestedFamilyName.length)
         assertFalse(account.suggestedFamilyName.startsWith(" "))
+    }
+
+    @Test fun reconcileLiveAccountClearsStaleSessionAndSyncsMismatchedUid() {
+        val accountA = AccountProfile(AuthMode.GOOGLE, "uid-a", "a@gmail.com", "Nhà A")
+        val accountB = AccountProfile(AuthMode.GOOGLE, "uid-b", "b@gmail.com", "Nhà B")
+        val baseSignedIn = AssistantTestCatalog.state().copy(account = accountA)
+
+        // Without Firebase configured, persisted local account is left untouched.
+        assertEquals(
+            baseSignedIn,
+            AccountSessionLogic.reconcileLiveAccount(baseSignedIn, null, welcomeSeen = true, firebaseAvailable = false),
+        )
+
+        // When Firebase is available and has no live session, stale local Google account reverts to GUEST.
+        val cleared = AccountSessionLogic.reconcileLiveAccount(baseSignedIn, null, welcomeSeen = true, firebaseAvailable = true)
+        assertFalse(cleared.account.isSignedIn)
+        assertEquals(AuthMode.GUEST, cleared.account.mode)
+
+        // When Firebase is signed in as a different UID after onboarding, local account syncs to the live UID.
+        val synced = AccountSessionLogic.reconcileLiveAccount(baseSignedIn, accountB, welcomeSeen = true, firebaseAvailable = true)
+        assertEquals(accountB, synced.account)
+
+        // Before onboarding finishes, persisted state stays GUEST even if a live Firebase user exists.
+        val incomplete = AccountSessionLogic.reconcileLiveAccount(baseSignedIn, accountA, welcomeSeen = false, firebaseAvailable = true)
+        assertFalse(incomplete.account.isSignedIn)
+    }
+
+    @Test fun generateHashedNonceProducesDistinctSha256Hex() {
+        val first = GoogleAuthManager.generateHashedNonce()
+        val second = GoogleAuthManager.generateHashedNonce()
+        assertEquals(64, first.length)
+        assertTrue(first.all { it in '0'..'9' || it in 'a'..'f' })
+        assertNotEquals(first, second)
+    }
+
+    @Test fun serializedSignInAbortsStaleAttemptBeforeOverwritingNewerFirebaseUser() = runBlocking {
+        var currentFirebaseUid: String? = null
+        var currentEpoch = 1
+        val epochA = currentEpoch
+
+        // Simulate wipe + newer sign-in B completing before stale attempt A enters Firebase exchange.
+        currentEpoch = 2
+        val epochB = currentEpoch
+        val accountB = AccountProfile(AuthMode.GOOGLE, "uid-b", "b@gmail.com", "Nhà B")
+        val signedInB = GoogleAuthManager.runSerializedSignIn(shouldProceed = { epochB == currentEpoch }) {
+            currentFirebaseUid = accountB.uid
+            accountB
+        }
+        assertEquals(accountB, signedInB)
+        assertEquals("uid-b", currentFirebaseUid)
+
+        // Late credential from attempt A must abort inside the lock before touching Firebase.
+        var staleExchangeInvoked = false
+        val thrown = runCatching {
+            GoogleAuthManager.runSerializedSignIn(shouldProceed = { epochA == currentEpoch }) {
+                staleExchangeInvoked = true
+                currentFirebaseUid = "uid-a"
+                AccountProfile(AuthMode.GOOGLE, "uid-a", "a@gmail.com", "Nhà A")
+            }
+        }.exceptionOrNull()
+
+        assertTrue(thrown is CancellationException)
+        assertFalse(staleExchangeInvoked)
+        assertEquals("uid-b", currentFirebaseUid)
     }
 }

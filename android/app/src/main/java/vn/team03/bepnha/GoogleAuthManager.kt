@@ -20,10 +20,19 @@ import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseAuthException
 import com.google.firebase.auth.GoogleAuthProvider
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import java.io.IOException
+import java.security.MessageDigest
+import java.security.SecureRandom
+import kotlin.coroutines.coroutineContext
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
+import kotlin.coroutines.suspendCoroutine
 
 sealed interface AuthResult {
     data class SignedIn(val account: AccountProfile) : AuthResult
@@ -67,13 +76,22 @@ internal object AccountSessionLogic {
                     authError = if (fromWelcome) err else null,
                     message = if (fromWelcome) null else err,
                 )
+            } else if (fromWelcome) {
+                // Keep state.account as GUEST on disk until WelcomeSetup finishes, so killing the app mid-setup
+                // never persists an incomplete account transition.
+                AccountTransition(
+                    state = current,
+                    pendingWelcomeAccount = clean,
+                    authError = null,
+                    message = null,
+                )
             } else {
                 val updated = current.copy(account = clean)
                 AccountTransition(
                     state = updated,
-                    pendingWelcomeAccount = if (fromWelcome) clean else null,
+                    pendingWelcomeAccount = null,
                     authError = null,
-                    message = if (fromWelcome) null else "Đã đăng nhập bằng ${clean.email}.",
+                    message = "Đã đăng nhập bằng ${clean.email}.",
                 )
             }
         }
@@ -92,10 +110,34 @@ internal object AccountSessionLogic {
         state = current.copy(account = AccountProfile(mode = AuthMode.GUEST)),
         message = SIGNED_OUT_MESSAGE,
     )
+
+    /**
+     * Reconciles persisted account metadata with the live Firebase Auth session on startup.
+     * - When Firebase is unavailable in the build, leaves persisted state untouched.
+     * - When Firebase is available and has no signed-in user, clears any stale Google account.
+     * - When Firebase has a signed-in user and onboarding is complete, syncs UID/email/displayName.
+     * - When onboarding is incomplete, keeps persisted state as GUEST (caller may resume WelcomeSetup).
+     */
+    fun reconcileLiveAccount(
+        current: PlannerState,
+        liveAccount: AccountProfile?,
+        welcomeSeen: Boolean,
+        firebaseAvailable: Boolean,
+    ): PlannerState {
+        if (!firebaseAvailable) return current
+        if (liveAccount == null || !liveAccount.isSignedIn) {
+            return if (current.account.isSignedIn) continueAsGuest(current) else current
+        }
+        if (!welcomeSeen) {
+            return if (current.account.isSignedIn) continueAsGuest(current) else current
+        }
+        return if (current.account != liveAccount) current.copy(account = liveAccount) else current
+    }
 }
 
 object GoogleAuthManager : AuthGateway {
     private const val TAG = "BepNhaAuth"
+    private val firebaseMutex = Mutex()
     const val NOT_CONFIGURED_MESSAGE =
         "Chưa cấu hình đăng nhập Google trên bản cài này. Bạn có thể chọn Dùng thử ngay."
     const val NO_ACCOUNT_MESSAGE =
@@ -104,6 +146,16 @@ object GoogleAuthManager : AuthGateway {
         "Không có kết nối mạng để đăng nhập Google. Bạn hãy thử lại hoặc chọn Dùng thử ngay."
     const val GENERIC_ERROR_MESSAGE =
         "Chưa thể đăng nhập Google lúc này. Bạn hãy thử lại hoặc chọn Dùng thử ngay."
+
+    fun isFirebaseAvailable(context: Context): Boolean =
+        BuildConfig.FIREBASE_CONFIGURED &&
+            runCatching { FirebaseApp.getApps(context).isNotEmpty() }.getOrDefault(false) &&
+            runCatching { FirebaseApp.getInstance() }.isSuccess
+
+    internal fun generateHashedNonce(): String {
+        val raw = ByteArray(32).also { SecureRandom().nextBytes(it) }
+        return MessageDigest.getInstance("SHA-256").digest(raw).joinToString("") { "%02x".format(it) }
+    }
 
     @SuppressLint("DiscouragedApi")
     fun resolveWebClientId(context: Context): String {
@@ -115,8 +167,14 @@ object GoogleAuthManager : AuthGateway {
         return BuildConfig.GOOGLE_WEB_CLIENT_ID.trim()
     }
 
-    override suspend fun signInWithGoogle(activity: FragmentActivity): AuthResult {
-        if (!BuildConfig.FIREBASE_CONFIGURED || runCatching { FirebaseApp.getApps(activity).isEmpty() }.getOrDefault(true)) {
+    override suspend fun signInWithGoogle(activity: FragmentActivity): AuthResult =
+        signInWithGoogle(activity) { true }
+
+    suspend fun signInWithGoogle(
+        activity: FragmentActivity,
+        shouldProceed: () -> Boolean,
+    ): AuthResult {
+        if (!isFirebaseAvailable(activity)) {
             return AuthResult.Error(NOT_CONFIGURED_MESSAGE)
         }
         val webClientId = resolveWebClientId(activity)
@@ -124,7 +182,9 @@ object GoogleAuthManager : AuthGateway {
             return AuthResult.Error(NOT_CONFIGURED_MESSAGE)
         }
         return try {
-            val googleOption = GetSignInWithGoogleOption.Builder(webClientId).build()
+            val googleOption = GetSignInWithGoogleOption.Builder(webClientId)
+                .setNonce(generateHashedNonce())
+                .build()
             val request = GetCredentialRequest.Builder()
                 .addCredentialOption(googleOption)
                 .build()
@@ -134,7 +194,7 @@ object GoogleAuthManager : AuthGateway {
                 return AuthResult.Error(GENERIC_ERROR_MESSAGE)
             }
             val googleIdToken = GoogleIdTokenCredential.createFrom(credential.data)
-            val account = signInFirebase(googleIdToken.idToken)
+            val account = signInFirebase(googleIdToken.idToken, shouldProceed)
             AuthResult.SignedIn(account)
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -163,7 +223,50 @@ object GoogleAuthManager : AuthGateway {
     }
 
     override suspend fun signOut(context: Context) {
-        if (BuildConfig.FIREBASE_CONFIGURED && runCatching { FirebaseApp.getApps(context).isNotEmpty() }.getOrDefault(false)) {
+        withContext(NonCancellable) {
+            firebaseMutex.withLock {
+                signOutLocked(context)
+            }
+        }
+    }
+
+    /**
+     * Atomically verifies [isStillStale] under [firebaseMutex] before signing out [expectedUid],
+     * eliminating any TOCTOU window where a newer sign-in with the same UID could be signed out.
+     */
+    suspend fun signOutIfStale(context: Context, expectedUid: String, isStillStale: () -> Boolean) {
+        if (expectedUid.isBlank() || !isFirebaseAvailable(context)) return
+        withContext(NonCancellable) {
+            firebaseMutex.withLock {
+                if (!isStillStale()) return@withLock
+                val currentUid = runCatching { FirebaseAuth.getInstance().currentUser?.uid }.getOrNull()
+                if (currentUid == expectedUid) {
+                    signOutLocked(context)
+                }
+            }
+        }
+    }
+
+    /**
+     * Cleans up any leftover Firebase user under [firebaseMutex] when the app is confirmed
+     * to be in unauthenticated guest state (e.g. a second sign-in attempt was cancelled after
+     * an earlier abandoned attempt completed at Firebase).
+     */
+    suspend fun signOutIfUnauthenticated(context: Context, isStillUnauthenticated: () -> Boolean) {
+        if (!isFirebaseAvailable(context)) return
+        withContext(NonCancellable) {
+            firebaseMutex.withLock {
+                if (!isStillUnauthenticated()) return@withLock
+                val hasUser = runCatching { FirebaseAuth.getInstance().currentUser != null }.getOrDefault(false)
+                if (hasUser) {
+                    signOutLocked(context)
+                }
+            }
+        }
+    }
+
+    private suspend fun signOutLocked(context: Context) {
+        if (isFirebaseAvailable(context)) {
             runCatching { FirebaseAuth.getInstance().signOut() }
         }
         runCatching {
@@ -171,8 +274,35 @@ object GoogleAuthManager : AuthGateway {
         }
     }
 
+    /**
+     * Subscribes to Firebase Auth's AuthStateListener so startup reconciliation waits for
+     * FirebaseAuth to finish restoring its persisted session instead of reading a transient null.
+     * Returns a detach callback, or null when Firebase is unavailable in this build.
+     */
+    fun observeAuthState(context: Context, onChanged: (AccountProfile?) -> Unit): (() -> Unit)? {
+        if (!isFirebaseAvailable(context)) return null
+        val auth = runCatching { FirebaseAuth.getInstance() }.getOrNull() ?: return null
+        val listener = FirebaseAuth.AuthStateListener { firebaseAuth ->
+            val user = firebaseAuth.currentUser
+            val email = user?.email.orEmpty().trim().take(254)
+            val profile = if (user == null || email.isBlank()) {
+                null
+            } else {
+                AccountProfile(
+                    mode = AuthMode.GOOGLE,
+                    uid = user.uid.trim().take(128),
+                    email = email,
+                    displayName = user.displayName.orEmpty().trim().take(80),
+                )
+            }
+            onChanged(profile)
+        }
+        auth.addAuthStateListener(listener)
+        return { runCatching { auth.removeAuthStateListener(listener) } }
+    }
+
     override fun currentSignedInAccount(context: Context): AccountProfile? {
-        if (!BuildConfig.FIREBASE_CONFIGURED || runCatching { FirebaseApp.getApps(context).isEmpty() }.getOrDefault(true)) {
+        if (!isFirebaseAvailable(context)) {
             return null
         }
         val user = runCatching { FirebaseAuth.getInstance().currentUser }.getOrNull() ?: return null
@@ -205,28 +335,58 @@ object GoogleAuthManager : AuthGateway {
         else -> GENERIC_ERROR_MESSAGE
     }
 
-    private suspend fun signInFirebase(idToken: String): AccountProfile = suspendCancellableCoroutine { cont ->
-        val credential = GoogleAuthProvider.getCredential(idToken, null)
-        FirebaseAuth.getInstance().signInWithCredential(credential)
-            .addOnSuccessListener { result ->
-                val user = result.user
-                val email = user?.email.orEmpty().trim().take(254)
-                if (user == null || email.isBlank()) {
-                    if (cont.isActive) {
-                        cont.resumeWithException(IllegalStateException("Missing Gmail user info"))
-                    }
-                } else {
-                    val account = AccountProfile(
-                        mode = AuthMode.GOOGLE,
-                        uid = user.uid.trim().take(128),
-                        email = email,
-                        displayName = user.displayName.orEmpty().trim().take(80),
-                    )
-                    if (cont.isActive) cont.resume(account)
+    /**
+     * Serializes Firebase sign-in under [firebaseMutex], re-checking both caller liveness and
+     * [shouldProceed] inside the lock immediately before issuing the Firebase exchange so a stale
+     * credential can never overwrite a newer FirebaseAuth.currentUser.
+     */
+    internal suspend fun <T> runSerializedSignIn(
+        shouldProceed: () -> Boolean,
+        exchange: suspend () -> T,
+    ): T {
+        val callerContext = coroutineContext
+        firebaseMutex.lock()
+        val result = try {
+            withContext(NonCancellable) {
+                if (!callerContext.isActive || !shouldProceed()) {
+                    throw CancellationException("Stale Google sign-in aborted before Firebase exchange")
                 }
+                exchange()
             }
-            .addOnFailureListener { error ->
-                if (cont.isActive) cont.resumeWithException(error)
-            }
+        } finally {
+            firebaseMutex.unlock()
+        }
+        callerContext.ensureActive()
+        return result
     }
+
+    private suspend fun signInFirebase(idToken: String, shouldProceed: () -> Boolean): AccountProfile =
+        runSerializedSignIn(shouldProceed) {
+            suspendCoroutine { cont ->
+                val credential = GoogleAuthProvider.getCredential(idToken, null)
+                FirebaseAuth.getInstance().signInWithCredential(credential)
+                    .addOnSuccessListener { result ->
+                        val user = result.user
+                        val email = user?.email.orEmpty().trim().take(254)
+                        if (user == null || email.isBlank()) {
+                            cont.resumeWithException(IllegalStateException("Missing Gmail user info"))
+                        } else {
+                            cont.resume(
+                                AccountProfile(
+                                    mode = AuthMode.GOOGLE,
+                                    uid = user.uid.trim().take(128),
+                                    email = email,
+                                    displayName = user.displayName.orEmpty().trim().take(80),
+                                ),
+                            )
+                        }
+                    }
+                    .addOnFailureListener { error ->
+                        cont.resumeWithException(error)
+                    }
+                    .addOnCanceledListener {
+                        cont.resumeWithException(CancellationException("Firebase sign-in cancelled"))
+                    }
+            }
+        }
 }
