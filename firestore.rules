@@ -1,0 +1,16 @@
+rules_version = '2';
+
+// Bep Nha multi-device sync: each signed-in family can only read and write its own two documents.
+// Layout (see android/app/src/main/java/vn/team03/bepnha/CloudSync.kt):
+//   users/{uid}/sync/planner  one JSON string field per section + updatedAt, schema
+//   users/{uid}/sync/chat     messages (JSON string), clearedAt, updatedAt, schema
+// Firestore itself caps each document at 1 MiB; the app prunes history older than 30 days.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /users/{uid}/sync/{doc} {
+      allow read, write: if request.auth != null
+        && request.auth.uid == uid
+        && doc in ['planner', 'chat'];
+    }
+  }
+}

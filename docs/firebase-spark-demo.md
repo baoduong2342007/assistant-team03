@@ -50,6 +50,27 @@ Chức năng **Đăng nhập bằng Gmail** sử dụng `firebase-auth` kết h�
    - (Tùy chọn dự phòng) Bạn cũng có thể truyền `-PgoogleWebClientId=<WEB_CLIENT_ID>` cho Gradle nếu muốn ghi đè Web Client ID.
    - Sau khi đặt file, chạy lại `.\gradlew.bat assembleDebug` để `BuildConfig.FIREBASE_CONFIGURED` trở thành `true` và cài lại APK lên máy ảo/điện thoại (máy cần có Google Play Services và ít nhất 1 tài khoản Gmail đã đăng nhập).
 
+## Đồng bộ nhiều máy (Cloud Firestore)
+
+Khi đăng nhập Gmail, `CloudSync.kt` đồng bộ dữ liệu của gia đình qua Cloud Firestore (database `(default)`, vị trí `asia-southeast1`, gói Spark):
+
+- `users/{uid}/sync/planner`: mỗi mục là một field chuỗi JSON cùng định dạng với bộ nhớ trên máy — `profile, plans, checked, done, favorites, reminders, shopMeals, shopping, voice, diet, extras` — cộng `updatedAt`, `schema`. Lịch sử cũ hơn 30 ngày không được gửi lên.
+- `users/{uid}/sync/chat`: `messages` (30 tin gần nhất), `clearedAt`. Xóa trò chuyện ở một máy sẽ xóa ở mọi máy.
+- **Chỉ ở từng máy:** ngày/bữa đang xem, đồng hồ hẹn giờ đang chạy, cài đặt bảo mật (khóa app, chặn chụp màn hình, AI trực tuyến, ẩn thông tin cá nhân) và thông tin tài khoản. Lịch báo thức được mỗi máy tự đặt lại từ dữ liệu đồng bộ.
+- Ghi theo từng mục (debounce 1,5 giây); hai máy sửa hai mục khác nhau không đè nhau, cùng một mục thì bản ghi sau thắng. Mất mạng thì SDK xếp hàng và gửi lại khi có mạng.
+- Lần đầu đăng nhập: tài khoản trống → đưa dữ liệu máy lên; máy còn mới → lấy từ tài khoản; cả hai đều có dữ liệu → hỏi người dùng chọn.
+- Đăng xuất chỉ dừng đồng bộ, dữ liệu trên máy giữ nguyên. Thẻ Tài khoản có nút xóa bản đồng bộ trên tài khoản (rồi đăng xuất).
+
+Rules nằm trong `firestore.rules` (mỗi uid chỉ đọc/ghi được 2 document của chính mình). Triển khai bằng Console → Firestore → Rules, hoặc:
+
+```powershell
+npx -y firebase-tools@latest deploy --only firestore:rules --project bep-nha-dev
+```
+
+Với database vừa tạo, lần deploy đầu có thể báo `HTTP Error: 400 ... rulesets` vì project chưa có release `cloud.firestore`. Khi đó publish rules một lần trong Console (Firestore → Rules → Publish) rồi chạy lại lệnh trên; từ lần sau CLI chạy bình thường.
+
+Sau khi kiểm tra chạy ổn, bật Console → App Check → APIs → **Cloud Firestore** → Enforce (thiết bị debug dùng chung debug token với AI Logic).
+
 ## App Check và thiết bị nội bộ
 
 `BepNhaApplication` cài Debug Provider trước khi tạo AI Logic. AI dùng limited-use App Check token. Enforcement của Firebase AI Logic phải là **Enforced** trong Firebase Console → App Check → APIs. Đây là bản debug cho thiết bị nội bộ; bản release hiện dùng xử lý cục bộ và chưa chuẩn bị chứng thực cho phát hành công khai. Vì vậy không bắt buộc đăng ký provider Play Integrity: menu **Manage debug tokens** dùng được cả khi app còn "Unregistered".

@@ -99,6 +99,7 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
         private set(value) {
             historyState = value
             writes.trySend(LocalWrite.SaveChat(ChatStore.keep(value, unansweredMessageIds.toSet()), chatVersion))
+            sync?.onLocalChange()
         }
     private var questionState by mutableStateOf(savedState.get<String>("assistant-draft").orEmpty())
     var assistantQuestion: String
@@ -365,7 +366,86 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
         voice.speak("Chào ${VoiceSettings.clean(addressAs)}, mình là trợ lý Bếp Nhà. Hôm nay mình nấu gì nhé?")
     }
 
+    // ---- Multi-device sync (Firestore, only while signed in with Google) ----
+    internal var syncStatus by mutableStateOf<SyncStatus>(SyncStatus.Off); private set
+    /** The phone and the account both hold data on first sign-in: the family picks which one to keep. */
+    var syncNeedsChoice by mutableStateOf(false); private set
+    var syncDeleting by mutableStateOf(false); private set
+    private val syncHost = object : SyncController.Host {
+        override val state: PlannerState get() = this@PlannerViewModel.state
+        override val chat: List<AssistantChatMessage> get() = assistantHistory
+        override val localUnreadable: Boolean get() = storage.unreadableEncryptedState
+        override fun applyRemoteState(next: PlannerState) { if (next != this@PlannerViewModel.state) update(next) }
+        override fun applyRemoteChat(messages: List<AssistantChatMessage>) { if (messages != assistantHistory) assistantHistory = messages }
+        override fun onStatus(status: SyncStatus) { syncStatus = status }
+        override fun onFirstSync(outcome: FirstSyncOutcome) {
+            when (outcome) {
+                FirstSyncOutcome.NEEDS_CHOICE -> syncNeedsChoice = true
+                FirstSyncOutcome.TOOK_CLOUD -> {
+                    if (showWelcome) finishWelcome()
+                    message = "Đã tải thực đơn và cài đặt từ tài khoản của bạn."
+                }
+                FirstSyncOutcome.UPLOADED -> message = "Đã bật đồng bộ: dữ liệu trên máy này được lưu vào tài khoản."
+            }
+        }
+    }
+    private val sync: SyncController? by lazy {
+        if (!FirestoreSyncBackend.available(application)) null
+        else SyncController(viewModelScope, FirestoreSyncBackend(), PrefsSyncBaseStore(application), engine, syncHost, today = { today })
+    }
+
+    /** Starts syncing when Firebase has a signed-in user that matches the account shown in the app. */
+    private fun bindSyncIfSignedIn() {
+        val account = state.account.takeIf { it.isSignedIn } ?: return
+        val live = GoogleAuthManager.currentSignedInAccount(getApplication()) ?: return
+        if (live.uid == account.uid && account.uid.isNotBlank()) sync?.bind(account.uid)
+    }
+
+    fun resolveSyncChoice(useCloud: Boolean) {
+        syncNeedsChoice = false
+        sync?.resolveChoice(useCloud)
+        if (showWelcome) finishWelcome()
+        message = if (useCloud) "Đã dùng dữ liệu trên tài khoản cho máy này." else "Đã đưa dữ liệu máy này lên tài khoản."
+    }
+
+    /** Stop syncing before Firebase signs out, so pending changes are sent with the user's credentials. */
+    fun stopSync() {
+        syncNeedsChoice = false
+        sync?.stop()
+    }
+
+    /** Deletes the account's cloud copy; [onDeleted] then signs out so nothing is uploaded again. */
+    fun deleteCloudData(onDeleted: () -> Unit) {
+        val uid = state.account.uid.takeIf { state.account.isSignedIn && it.isNotBlank() } ?: return
+        val controller = sync ?: return
+        if (syncDeleting) return
+        syncDeleting = true
+        viewModelScope.launch {
+            val result = runCatching { controller.deleteCloud(uid) }
+            syncDeleting = false
+            if (result.isSuccess) {
+                message = "Đã xóa dữ liệu đồng bộ trên tài khoản. Dữ liệu trên máy này vẫn giữ nguyên."
+                onDeleted()
+            } else {
+                message = "Chưa xóa được dữ liệu trên tài khoản. Bạn hãy kiểm tra mạng rồi thử lại."
+                bindSyncIfSignedIn()
+            }
+        }
+    }
+
+    val syncStatusText: String?
+        get() = when (val status = syncStatus) {
+            SyncStatus.Off -> null
+            SyncStatus.Connecting -> "Đang kết nối đồng bộ…"
+            SyncStatus.Waiting -> "Đang chờ có mạng để đồng bộ"
+            SyncStatus.Pending -> "Đang lưu lên tài khoản…"
+            SyncStatus.NeedsChoice -> "Chờ bạn chọn dữ liệu để đồng bộ"
+            is SyncStatus.Synced -> "Đã đồng bộ lúc ${PlannerEngine.time(status.at)}"
+            is SyncStatus.Failed -> "Chưa đồng bộ được. Bạn hãy thử lại sau."
+        }
+
     override fun onCleared() {
+        sync?.stop()
         liveController?.stop()
         liveController = null
         voiceController?.release()
@@ -449,6 +529,7 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
             }
             writes.trySend(LocalWrite.SavePlanner(state, null, chatVersion))
         }
+        bindSyncIfSignedIn()
         // Compute fridge tray suggestions off the Main thread; only recompute when relevant inputs change.
         viewModelScope.launch {
             snapshotFlow { FridgeQuery(fridgeItems, fridgeMeal, state.date, state.diet, state.profile.people) }
@@ -500,6 +581,7 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
         lastMenuChanges = emptyList()
         greetedFor = null
         historyState = emptyList()
+        sync?.onChatCleared()
         voiceController?.stopSpeaking()
         message = "Đã xóa lịch sử trò chuyện."
     }
@@ -527,6 +609,7 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
         }
         state = next
         writes.trySend(LocalWrite.SavePlanner(next, outcome, chatVersion))
+        sync?.onLocalChange()
     }
 
     fun onAppBackgrounded() {
@@ -569,6 +652,8 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
     }
 
     fun wipeAllLocalData() {
+        syncNeedsChoice = false
+        sync?.forget()
         exitCookAlong()
         invalidateTurn("")
         finishAssistant(restoreRecipe = false)
@@ -1510,6 +1595,7 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
         authBusy = false
         val transition = AccountSessionLogic.applyAuthResult(state, result, fromWelcome)
         if (transition.state != state) update(transition.state)
+        if (transition.state.account.isSignedIn) bindSyncIfSignedIn()
         if (fromWelcome) {
             if (transition.pendingWelcomeAccount != null) {
                 pendingWelcomeAccount = transition.pendingWelcomeAccount
@@ -1522,6 +1608,7 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
     }
 
     fun cancelWelcomeSignIn() {
+        stopSync()
         authBusy = false
         authError = null
         pendingWelcomeAccount = null
@@ -1531,6 +1618,7 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
     }
 
     fun continueAsGuest() {
+        stopSync()
         authBusy = false
         authError = null
         pendingWelcomeAccount = null
@@ -1540,6 +1628,7 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
     }
 
     fun signOutAccount() {
+        stopSync()
         val transition = AccountSessionLogic.signOut(state)
         if (transition.state != state) update(transition.state)
         pendingWelcomeAccount = null

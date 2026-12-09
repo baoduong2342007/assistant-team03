@@ -75,7 +75,7 @@ class PlannerStorage(
             val json = if (hasEncryptedState) {
                 checkNotNull(preferences.getString(STATE_ENC, null)?.let(cipher::decrypt))
             } else legacy ?: "{}"
-            parse(JSONObject(json), today).also {
+            plannerStateFrom(JSONObject(json), engine, today).also {
                 // Keep the legacy value available if encryption fails during the upgrade.
                 if (legacy != null) runCatching { write(legacy) }
             }
@@ -86,7 +86,42 @@ class PlannerStorage(
         }
     }
 
-    private fun parse(root: JSONObject, today: LocalDate): PlannerState {
+    fun save(state: PlannerState) {
+        val root = plannerStateJson(state)
+        // Called on the ViewModel's serial IO worker, so confirmed state survives process termination.
+        synchronized(preferences) { write(root.toString()) }
+    }
+
+    private fun write(json: String) {
+        check(preferences.edit().putString(STATE_ENC, cipher.encrypt(json)).remove(STATE).commit()) {
+            "Could not save planner state"
+        }
+        unreadableEncryptedState = false
+    }
+
+    fun clearAll() = synchronized(preferences) {
+        check(preferences.edit().clear().commit()) { "Could not clear planner state" }
+        unreadableEncryptedState = false
+    }
+
+    companion object {
+        /** Separate from the planner state so clearing a plan never replays the welcome. */
+        const val WELCOME_PREFS = "bep_nha_welcome"
+        private const val STATE = "state"
+        private const val STATE_ENC = "state_enc"
+        fun alarmJson(alarms: List<NativeAlarm>): String = JSONArray().apply {
+            alarms.forEach { alarm -> put(JSONObject().put("id", alarm.id).put("at", alarm.at)
+                .put("title", alarm.title).put("body", alarm.body).put("date", alarm.date.toString())
+                .put("meal", alarm.meal.value).put("timer", alarm.timer).put("kind", alarm.kind.value)) }
+        }.toString()
+    }
+}
+
+/**
+ * Defensive parse of a stored (or synced) planner payload. Shared by local storage and cloud sync so both validate
+ * exactly the same way; the result is always passed through [PlannerEngine.ensureWeek].
+ */
+internal fun plannerStateFrom(root: JSONObject, engine: PlannerEngine, today: LocalDate): PlannerState {
         val profile = root.optJSONObject("profile") ?: JSONObject()
         fun safeTime(key: String, default: String) = runCatching { LocalTime.parse(profile.optString(key, default)) }
             .getOrDefault(LocalTime.parse(default))
@@ -138,11 +173,12 @@ class PlannerStorage(
             root.optJSONObject("done").stringLists().mapValues { it.value.toSet() },
             root.optJSONArray("favorites")?.strings()?.filter { it in engine.recipes }?.toSet().orEmpty(),
             root.optJSONArray("reminders")?.strings()?.toSet().orEmpty(), timers, shopMeals, shopping, voice, diet, extras, security, account), today)
-    }
+}
 
-    fun save(state: PlannerState) {
+/** The stored planner payload; keys double as the cloud sync section names (see [SyncSections]). */
+internal fun plannerStateJson(state: PlannerState): JSONObject {
         val profile = state.profile
-        val root = JSONObject().put("profile", JSONObject().put("name", profile.name).put("people", profile.people)
+        return JSONObject().put("profile", JSONObject().put("name", profile.name).put("people", profile.people)
             .put("lunch", profile.lunch.toString()).put("dinner", profile.dinner.toString())
             .put("breakfast", profile.breakfast.toString()))
             .put("date", state.date.toString()).put("meal", state.meal.value)
@@ -167,33 +203,6 @@ class PlannerStorage(
                     items.forEach { put(JSONObject().put("name", it.name).put("amount", it.amount).put("unit", it.unit).put("group", it.group)) }
                 }) }
             })
-        // Called on the ViewModel's serial IO worker, so confirmed state survives process termination.
-        synchronized(preferences) { write(root.toString()) }
-    }
-
-    private fun write(json: String) {
-        check(preferences.edit().putString(STATE_ENC, cipher.encrypt(json)).remove(STATE).commit()) {
-            "Could not save planner state"
-        }
-        unreadableEncryptedState = false
-    }
-
-    fun clearAll() = synchronized(preferences) {
-        check(preferences.edit().clear().commit()) { "Could not clear planner state" }
-        unreadableEncryptedState = false
-    }
-
-    companion object {
-        /** Separate from the planner state so clearing a plan never replays the welcome. */
-        const val WELCOME_PREFS = "bep_nha_welcome"
-        private const val STATE = "state"
-        private const val STATE_ENC = "state_enc"
-        fun alarmJson(alarms: List<NativeAlarm>): String = JSONArray().apply {
-            alarms.forEach { alarm -> put(JSONObject().put("id", alarm.id).put("at", alarm.at)
-                .put("title", alarm.title).put("body", alarm.body).put("date", alarm.date.toString())
-                .put("meal", alarm.meal.value).put("timer", alarm.timer).put("kind", alarm.kind.value)) }
-        }.toString()
-    }
 }
 
 /** Shared by storage and unit tests. Never added to AssistantGateway snapshots. */

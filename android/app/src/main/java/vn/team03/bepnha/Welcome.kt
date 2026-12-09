@@ -51,6 +51,7 @@ private val FieldBackground = Color(0xFFF4F1EA)
     val cancelSignIn: () -> Unit = {
         setup = false
         if (vm.state.account.isSignedIn || vm.pendingWelcomeAccount != null) {
+            vm.stopSync()
             vm.onGoogleSignInStarted()
             actions.signOutGoogle { vm.cancelWelcomeSignIn() }
         } else {
@@ -80,6 +81,7 @@ private val FieldBackground = Color(0xFFF4F1EA)
                     },
                     onGuest = {
                         if (vm.state.account.isSignedIn) {
+                            vm.stopSync()
                             vm.onGoogleSignInStarted()
                             actions.signOutGoogle { vm.continueAsGuest() }
                         } else {
