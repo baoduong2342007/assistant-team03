@@ -62,7 +62,9 @@ class PlannerStorage(
         }
         welcome.getBoolean("seen", false)
     }
-    fun markWelcomeSeen() { welcome.edit().putBoolean("seen", true).apply() }
+    fun markWelcomeSeen(): Boolean = synchronized(preferences) {
+        welcome.edit().putBoolean("seen", true).commit()
+    }
     fun resetWelcome() = synchronized(preferences) {
         check(welcome.edit().putBoolean("seen", false).commit()) { "Could not reset welcome state" }
     }

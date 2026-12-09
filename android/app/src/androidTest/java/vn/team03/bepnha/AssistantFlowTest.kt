@@ -455,11 +455,24 @@ class AssistantFlowTest {
     }
 
     @Test fun openingChatDoesNotResetTodayScrollPosition() {
-        val lastId = vm().menu.last().id
-        compose.onNodeWithTag("today-list").performScrollToNode(hasTestTag("open-$lastId"))
-        compose.onNodeWithTag("open-$lastId").assertIsDisplayed()
+        val lastDiscoverId = vm().engine.recipes.values
+            .filterNot { vm().assessRecipe(it).blocked }
+            .take(6)
+            .last()
+            .id
+        compose.onNodeWithTag("today-list").performScrollToNode(hasTestTag("discover-$lastDiscoverId"))
+        val topBefore = compose.onNodeWithTag("discover-$lastDiscoverId")
+            .assertIsDisplayed()
+            .fetchSemanticsNode()
+            .boundsInRoot
+            .top
         compose.onNodeWithTag("ask-assistant").performClick()
         compose.onNodeWithContentDescription("Quay lại").performClick()
-        compose.onNodeWithTag("open-$lastId").assertIsDisplayed()
+        val topAfter = compose.onNodeWithTag("discover-$lastDiscoverId")
+            .assertIsDisplayed()
+            .fetchSemanticsNode()
+            .boundsInRoot
+            .top
+        assertEquals(topBefore, topAfter, 2f)
     }
 }

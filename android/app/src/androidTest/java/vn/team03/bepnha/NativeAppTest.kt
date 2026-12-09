@@ -87,8 +87,10 @@ class NativeAppTest {
 
     @Test fun cookTabResetsToTodaySwitchesMealsAndSupportsLateCooking() {
         val vm = ViewModelProvider(compose.activity)[PlannerViewModel::class.java]
+        val lateEveningMillis = PlannerEngine.today().atTime(19, 18).atZone(PlannerEngine.zone).toInstant().toEpochMilli()
         compose.runOnIdle {
-            vm.clockTime = { LocalTime.of(19, 18) }
+            vm.clockMillis = { lateEveningMillis }
+            vm.visibleTick()
             vm.selectDate(PlannerEngine.today().plusDays(3))
             vm.selectMeal(Meal.LUNCH)
         }
@@ -110,11 +112,27 @@ class NativeAppTest {
         compose.runOnIdle { assertEquals(Meal.DINNER, vm.state.meal) }
         compose.onNodeWithTag("cook-serve-time").assertTextContains("18:30", substring = true)
 
-        compose.runOnIdle { vm.startCookingNow() }
+        compose.onNodeWithTag("cook-late-banner").assertIsDisplayed()
+        compose.onNodeWithTag("cook-start-now").performClick()
         compose.onNodeWithTag("cook-override-banner").assertIsDisplayed()
         compose.onNodeWithTag("cook-reset-time").performClick()
         compose.onNodeWithTag("cook-override-banner").assertDoesNotExist()
         compose.onNodeWithTag("cook-serve-time").assertTextContains("18:30", substring = true)
+
+        // Switching meals while viewing a future date on Cook keeps that date until "Về hôm nay" is tapped.
+        val futureDate = PlannerEngine.today().plusDays(2)
+        compose.runOnIdle { vm.selectDate(futureDate) }
+        compose.onNodeWithTag("cook-reset-today").assertIsDisplayed()
+        compose.onNodeWithTag("cook-meal-lunch").performClick()
+        compose.runOnIdle {
+            assertEquals(futureDate, vm.state.date)
+            assertEquals(Meal.LUNCH, vm.state.meal)
+        }
+        compose.onNodeWithTag("cook-reset-today").performClick()
+        compose.runOnIdle {
+            assertEquals(PlannerEngine.today(), vm.state.date)
+            assertEquals(Meal.DINNER, vm.state.meal)
+        }
         capture("native-demo-cook-meals.png")
     }
 

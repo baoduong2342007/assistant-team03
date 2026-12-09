@@ -53,14 +53,15 @@ class PlannerEngine(
             val breakfastMin = profile.breakfast.hour * 60 + profile.breakfast.minute
             val lunchMin = profile.lunch.hour * 60 + profile.lunch.minute
             val dinnerMin = profile.dinner.hour * 60 + profile.dinner.minute
-            val breakfastEndMin = if (breakfastMin < lunchMin) {
-                minOf(breakfastMin + 180, lunchMin - 120).takeIf { it in (breakfastMin + 1) until lunchMin }
-                    ?: ((breakfastMin + lunchMin) / 2)
-            } else 9 * 60 + 30
-            val lunchEndMin = if (lunchMin < dinnerMin) {
-                minOf(lunchMin + 180, dinnerMin - 120).takeIf { it in (lunchMin + 1) until dinnerMin }
-                    ?: ((lunchMin + dinnerMin) / 2)
-            } else 14 * 60 + 30
+            val (breakfastEndMin, lunchEndMin) = if (breakfastMin < lunchMin && lunchMin < dinnerMin) {
+                val bEnd = minOf(breakfastMin + 180, lunchMin - 120).takeIf { it in (breakfastMin + 1) until lunchMin }
+                    ?: ((breakfastMin + lunchMin + 1) / 2)
+                val lEnd = minOf(lunchMin + 180, dinnerMin - 120).takeIf { it in (lunchMin + 1) until dinnerMin }
+                    ?: ((lunchMin + dinnerMin + 1) / 2)
+                bEnd to lEnd
+            } else {
+                (9 * 60 + 30) to (14 * 60 + 30)
+            }
             val nowMin = now.hour * 60 + now.minute
             return when {
                 nowMin < breakfastEndMin -> Meal.BREAKFAST

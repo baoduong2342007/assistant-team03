@@ -350,7 +350,7 @@ import java.time.LocalTime
 @Composable private fun AccountCard(vm: PlannerViewModel, actions: NativeActions) {
     val account = vm.state.account
     var confirmSignOut by rememberSaveable { mutableStateOf(false) }
-    var signingOut by remember { mutableStateOf(false) }
+    val signingOut = vm.authSigningOut
 
     KitchenCard(Modifier.testTag("account-card")) {
         Row(
@@ -391,7 +391,7 @@ import java.time.LocalTime
             }
             OutlinedButton(
                 onClick = { confirmSignOut = true },
-                enabled = !signingOut && !vm.authBusy,
+                enabled = !signingOut && !vm.authBusy && !vm.wipeInProgress,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag("account-sign-out"),
                 shape = RoundedCornerShape(12.dp),
                 border = BorderStroke(1.dp, DietConflictInk),
@@ -411,10 +411,12 @@ import java.time.LocalTime
             )
             KitchenButton(
                 onClick = {
-                    vm.onGoogleSignInStarted()
-                    actions.signInWithGoogle { result -> vm.onGoogleSignInResult(result, fromWelcome = false) }
+                    val token = vm.onGoogleSignInStarted()
+                    if (token != null) {
+                        actions.signInWithGoogle { result -> vm.onGoogleSignInResult(result, fromWelcome = false, token = token) }
+                    }
                 },
-                enabled = !vm.authBusy,
+                enabled = !vm.authBusy && !vm.wipeInProgress,
                 modifier = Modifier.fillMaxWidth().testTag("account-google-signin"),
             ) {
                 if (vm.authBusy) {
@@ -445,10 +447,9 @@ import java.time.LocalTime
                 TextButton(
                     onClick = {
                         confirmSignOut = false
-                        signingOut = true
-                        actions.signOutGoogle {
-                            signingOut = false
-                            vm.signOutAccount()
+                        val token = vm.onGoogleSignOutStarted()
+                        if (token != null) {
+                            actions.signOutGoogle { vm.signOutAccount(token) }
                         }
                     },
                     modifier = Modifier.heightIn(min = 48.dp),
