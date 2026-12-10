@@ -33,7 +33,7 @@ object AgentTools {
         "type" to ToolParam("enum", values = AssistantActionType.entries.map { it.name }),
         "date" to ToolParam("string", "Ngày YYYY-MM-DD; bỏ trống để dùng bữa đang chọn"),
         "meal" to ToolParam("enum", values = Meal.entries.map { it.value }),
-        "screen" to ToolParam("enum", values = Screen.entries.map { it.name }),
+        "screen" to ToolParam("enum", "navigate: màn hình cần mở. Muốn được đọc hoặc hướng dẫn từng bước nấu thì dùng type start_cook_along, không navigate COOK", values = Screen.entries.map { it.name }),
         "recipe_id" to ToolParam("string", "ID công thức lấy từ catalog hoặc search_recipes"),
         "index" to ToolParam("integer", "Bữa sáng: 0. Bữa trưa và tối: 0=món mặn, 1=món canh, 2=món rau"),
         "people" to ToolParam("integer", "Số người từ 1 đến 12"),
