@@ -363,8 +363,16 @@ class AssistantService(
     /** High-precision checks on the user's own words, sent back once as advice to the model. */
     private fun advise(actions: List<AssistantAction>, question: String, history: List<AssistantChatMessage>): String? {
         val swaps = actions.filter { it.type == AssistantActionType.swap_recipe }
-        if (swaps.isEmpty() || swaps.map { it.date to it.meal }.distinct().size != 1) return null
+        if (swaps.isEmpty()) return null
         val request = "${rules.previousQuestion(history)} $question"
+        // "Mai muốn ăn canh chua cá": one named dish, no meal given. Ask lunch or dinner instead of changing both.
+        if (rules.mentionedMeals(question).isEmpty() && rules.mentionedMeals(rules.previousQuestion(history)).isEmpty()) {
+            val named = rules.requestedRecipes(request).values.toSet()
+            swaps.groupBy { it.recipeId }.entries.firstOrNull { (id, list) -> id in named && list.map { it.date to it.meal }.distinct().size > 1 }?.let {
+                return "Người dùng chưa nói bữa nào cho món ${engine.recipes[it.key]?.name}. Đừng đổi món vào nhiều bữa; hãy hỏi lại bằng văn bản là bữa trưa hay bữa tối."
+            }
+        }
+        if (swaps.map { it.date to it.meal }.distinct().size != 1) return null
         val text = MealPlanning.normalize(request)
         fun slot(index: Int?) = if (swaps.first().meal.tray) RecipeKind.trayKinds[requireNotNull(index)].label.lowercase()
             else RecipeKind.BREAKFAST.label.lowercase()

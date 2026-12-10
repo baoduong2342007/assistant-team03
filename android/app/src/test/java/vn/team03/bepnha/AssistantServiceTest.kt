@@ -335,6 +335,19 @@ class AssistantServiceTest {
         assertTrue(reply.actions.isEmpty())
     }
 
+    @Test fun namedDishWithoutAMealIsAskedBackInsteadOfSwappedIntoBothMeals() {
+        val lunch = AssistantTestCatalog.swapJson().put("meal", "lunch")
+        val question = "Bác muốn ăn canh chua cá vào bữa trưa hay bữa tối ngày mai ạ?"
+        val script = Script(proposal(lunch, AssistantTestCatalog.swapJson()), text(question))
+        val reply = ask(script, "Ngày mai mình muốn ăn canh chua cá")
+        assertTrue(reply.actions.isEmpty())
+        assertEquals(question, reply.text)
+        assertTrue(script.sent[1].single().result.getString("error").contains("bữa trưa hay bữa tối"))
+        // Naming both meals is a clear request for both.
+        val both = ask(proposal(AssistantTestCatalog.swapJson().put("meal", "lunch"), AssistantTestCatalog.swapJson()), "Trưa mai với tối mai đều nấu canh chua cá")
+        assertEquals(2, both.actions.size)
+    }
+
     @Test fun bareJsonAfterASentenceIsNeverShownRaw() {
         assertEquals("Chào bác", ask(text("""Dạ câu trả lời JSON đây ạ: {"reply": "Chào bác"}"""), "Trả lời bằng json").text)
         val closing = ask(text("""Chào bạn! {"actions": [{"type": "close_assistant"}]}"""), "Trả lời bằng json")
