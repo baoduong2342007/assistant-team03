@@ -60,7 +60,8 @@ class AssistantService(
         const val MODEL_HISTORY_CHAR_LIMIT = 600
         const val GAVE_UP = "Mình chưa làm được yêu cầu này. Bạn nói rõ hơn ngày, bữa hoặc món giúp mình nhé."
         const val UNSURE = "Mình chưa chắc đã hiểu đúng món bạn muốn đổi hay giữ. Bạn nói lại giúp mình món và bữa nhé."
-        const val MEDICAL_ADVICE = "Với bệnh lý, bạn nên hỏi bác sĩ hoặc chuyên gia dinh dưỡng để biết chế độ ăn phù hợp cho từng người nhé."
+        const val WEEK_PLAN_PROPOSAL = "Mình đề xuất thực đơn cả tuần từ hôm nay, bạn xem và xác nhận nhé."
+        const val MEDICAL_ADVICE ="Với bệnh lý, bạn nên hỏi bác sĩ hoặc chuyên gia dinh dưỡng để biết chế độ ăn phù hợp cho từng người nhé."
         /** Health conditions people name in chat, accent-free. Food preferences ("ít đường") are not on this list. */
         private val medicalCondition = Regex(
             """\b(?:tieu duong|dai thao duong|huyet ap|cao huyet ap|suy than|benh than|gout|gut|mo mau|cholesterol|""" +
@@ -197,7 +198,7 @@ class AssistantService(
                 val text = reply.text?.trim().orEmpty()
                 if (text.isEmpty() || text.length > 8000) throw AssistantFailure(AssistantFailureKind.INVALID)
                 logPerf("chat_turn", rounds, clock() - turnStart, payloadChars, tools)
-                val data = ModelText.structured(text) ?: return AssistantReply(text, emptyList())
+                val data = ModelText.structured(text) ?: return weekPlanFallback(question, history, state, today) ?: AssistantReply(text, emptyList())
                 return written(data, question, history, context, state, today)
             }
             if (reply.calls.size > MAX_CALLS_PER_REPLY) throw AssistantFailure(AssistantFailureKind.INVALID)
@@ -392,6 +393,18 @@ class AssistantService(
         return advice to notes
     }
 
+    /**
+     * "Lên thực đơn cả tuần": the model sometimes answers "đã lên thực đơn rồi" in text without calling plan_meals,
+     * so nothing changes. For an unambiguous whole-week request the app plans the week itself, exactly as plan_meals
+     * would (constraints from the user's words included); the family still confirms the proposal.
+     */
+    private fun weekPlanFallback(question: String, history: List<AssistantChatMessage>, state: PlannerState, today: LocalDate): AssistantReply? {
+        if (!rules.isWholeWeekPlanRequest(question)) return null
+        val args = JSONObject().put("from", today.toString()).put("to", today.plusDays(6).toString())
+        val actions = runCatching { planMeals(args, question, history, state, today) }.getOrNull()?.takeIf { it.isNotEmpty() } ?: return null
+        return AssistantReply(WEEK_PLAN_PROPOSAL, actions)
+    }
+
     /** High-precision checks on the user's own words, sent back once as advice to the model. */
     private fun advise(actions: List<AssistantAction>, question: String, history: List<AssistantChatMessage>): String? {
         val swaps = actions.filter { it.type == AssistantActionType.swap_recipe }
@@ -405,6 +418,16 @@ class AssistantService(
             }
         }
         if (swaps.map { it.date to it.meal }.distinct().size != 1) return null
+        // "Đổi món mặn tối nay thành phở bò": a dish we do not have. Suggest in words, never swap in something else.
+        rules.unknownRequestedDish(question)?.let { unknown ->
+            val asked = MealPlanning.normalize(question)
+            val choseCatalogDish = Regex("""\b(?:hay|hoac)\b""").containsMatchIn(asked) && swaps.any { swap ->
+                engine.recipes[swap.recipeId]?.let { Regex("""\b${Regex.escape(MealPlanning.normalize(it.name))}\b""").containsMatchIn(asked) } == true
+            }
+            if (!choseCatalogDish) return "Món \"$unknown\" người dùng gọi không có trong catalog. Đừng tạo swap_recipe hay tự đổi sang món khác " +
+                "(để danh sách actions rỗng); chỉ trả lời bằng văn bản rằng nhà mình chưa có món đó, gợi ý 1–2 món gần giống có trong catalog " +
+                "và hỏi người dùng muốn chọn món nào."
+        }
         val text = MealPlanning.normalize(request)
         fun slot(index: Int?) = if (swaps.first().meal.tray) RecipeKind.trayKinds[requireNotNull(index)].label.lowercase()
             else RecipeKind.BREAKFAST.label.lowercase()

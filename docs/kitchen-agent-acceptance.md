@@ -85,6 +85,8 @@ Nguyên nhân và cách sửa:
 
 `AgentEvalTest` sau khi sửa: **20/23 đạt**. Ba câu fail (`pantry-only`, `app-cook-along`, `clarify-meal`) cũng fail khi chạy lại trên code trước khi sửa, do model chọn sai thao tác (ví dụ mở tab Vào bếp thay vì bắt đầu "Nấu cùng tôi"), không phải do thay đổi về thời gian chờ.
 
+Ghi nhận ngày 11/12/2026, sau các lượt sửa prompt và kiểm tra trong app: `AgentEvalTest` **23/23 đạt** (chạy cả bộ với `-e evalPauseMs 20000`). Những chỗ model hay làm sai được app tự chặn, có unit test riêng: câu về bệnh luôn có lời khuyên hỏi bác sĩ (`withMedicalAdvice`); "mở <màn hình>" luôn có nút (`withRequestedScreen`); món không có trong kho thì không tự đổi sang món khác (`unknownRequestedDish` trong `advise`); "lên thực đơn cả tuần" mà model chỉ trả lời bằng chữ thì app tự lập đề xuất để người dùng xác nhận (`weekPlanFallback`).
+
 ## 3. Kịch bản thủ công trên điện thoại
 
 Dùng chữ hệ thống 200% và bật TalkBack ít nhất một lần.

@@ -52,6 +52,15 @@ class AssistantServiceTest {
         assertTrue(question.actions.isEmpty())
     }
 
+    @Test fun weekPlanClaimedInTextIsPlannedByTheApp() {
+        val reply = ask(AssistantModelReply(text = "Dạ, cháu đã lên thực đơn cả tuần rồi ạ."), "Lên thực đơn cả tuần cho nhà mình")
+        assertEquals(AssistantService.WEEK_PLAN_PROPOSAL, reply.text)
+        val swaps = reply.actions.filter { it.type == AssistantActionType.swap_recipe }
+        assertTrue(swaps.isNotEmpty() && swaps.all { it.date in day..day.plusDays(6) })
+        // Other text-only answers stay as the model wrote them.
+        assertEquals("Bạn muốn trưa hay tối?", ask(AssistantModelReply(text = "Bạn muốn trưa hay tối?"), "Ngày mai mình muốn ăn canh chua cá").text)
+    }
+
     @Test fun foodPreferenceWithoutConditionGetsNoMedicalNote() {
         val reply = ask(AssistantModelReply(text = "Mình sẽ ưu tiên món ít đường nhé."), "Nhà mình thích ăn ít đường")
         assertFalse(reply.text.contains(AssistantService.MEDICAL_ADVICE))
