@@ -35,6 +35,28 @@ class AssistantServiceTest {
         return state
     }
 
+    @Test fun healthConditionReplyAlwaysPointsToADoctor() {
+        val missing = ask(AssistantModelReply(text = "Bà nên ăn ít đường. Bạn có muốn bật ưu tiên ít đường không?"), "Bà nhà mình bị tiểu đường")
+        assertTrue(missing.text, missing.text.endsWith(AssistantService.MEDICAL_ADVICE))
+        assertTrue(missing.text.startsWith("Bà nên ăn ít đường."))
+
+        val present = "Bạn nên hỏi bác sĩ về mục tiêu đường huyết. Bạn có muốn bật ưu tiên ít đường không?"
+        assertEquals(present, ask(AssistantModelReply(text = present), "Ông bị cao huyết áp").text)
+    }
+
+    @Test fun plainRequestToOpenAScreenAlwaysGetsItsButton() {
+        val reply = ask(AssistantModelReply(text = "Bấm Mở Đi chợ để xem danh sách nguyên liệu nhé."), "Mở danh sách đi chợ")
+        assertEquals(listOf(Screen.SHOPPING), reply.actions.filter { it.type == AssistantActionType.navigate }.map { it.screen })
+        // A question about shopping is answered in chat, without adding a jump.
+        val question = ask(AssistantModelReply(text = "Bạn cần mua thịt ba chỉ và rau muống."), "Tôi đi chợ cần mua gì?")
+        assertTrue(question.actions.isEmpty())
+    }
+
+    @Test fun foodPreferenceWithoutConditionGetsNoMedicalNote() {
+        val reply = ask(AssistantModelReply(text = "Mình sẽ ưu tiên món ít đường nhé."), "Nhà mình thích ăn ít đường")
+        assertFalse(reply.text.contains(AssistantService.MEDICAL_ADVICE))
+    }
+
     @Test fun cloudSuggestionUsesLocalRankingAndDoesNotMutateState() {
         val before = AssistantTestCatalog.state()
         val reply = ask(suggestions("thịt heo", "rau muống"), "Tủ lạnh có thịt heo, rau muống. Tối mai nấu gì?")

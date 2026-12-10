@@ -60,6 +60,37 @@ class AssistantService(
         const val MODEL_HISTORY_CHAR_LIMIT = 600
         const val GAVE_UP = "Mình chưa làm được yêu cầu này. Bạn nói rõ hơn ngày, bữa hoặc món giúp mình nhé."
         const val UNSURE = "Mình chưa chắc đã hiểu đúng món bạn muốn đổi hay giữ. Bạn nói lại giúp mình món và bữa nhé."
+        const val MEDICAL_ADVICE = "Với bệnh lý, bạn nên hỏi bác sĩ hoặc chuyên gia dinh dưỡng để biết chế độ ăn phù hợp cho từng người nhé."
+        /** Health conditions people name in chat, accent-free. Food preferences ("ít đường") are not on this list. */
+        private val medicalCondition = Regex(
+            """\b(?:tieu duong|dai thao duong|huyet ap|cao huyet ap|suy than|benh than|gout|gut|mo mau|cholesterol|""" +
+                """benh tim|tim mach|da day|trao nguoc|ung thu|beo phi|mang thai|co thai|thai ky)\b""",
+        )
+        private val mentionsDoctor = Regex("""\b(?:bac si|chuyen gia)\b""")
+
+        /**
+         * A reply about a health condition must point to a doctor. The system prompt asks for it, but the model
+         * sometimes leaves it out, so the app adds one sentence when it is missing.
+         */
+        internal fun withMedicalAdvice(question: String, reply: AssistantReply): AssistantReply {
+            if (!medicalCondition.containsMatchIn(MealPlanning.normalize(question))) return reply
+            if (mentionsDoctor.containsMatchIn(MealPlanning.normalize(reply.text))) return reply
+            val text = reply.text.trimEnd()
+            return reply.copy(text = if (text.isEmpty()) MEDICAL_ADVICE else "$text\n\n$MEDICAL_ADVICE")
+        }
+
+        /**
+         * "Mở danh sách đi chợ" must leave a way to get there. The model sometimes only writes "bấm Mở Đi chợ" without
+         * the navigate action that makes that button; when the user's own words plainly asked for exactly one screen
+         * and the reply offers no way out of the chat, the app adds it.
+         */
+        internal fun withRequestedScreen(question: String, reply: AssistantReply, state: PlannerState): AssistantReply {
+            if (reply.actions.any(AssistantLinks::leavesChat)) return reply
+            val asked = Screen.entries.map { screen -> AssistantAction(AssistantActionType.navigate, state.date, state.meal, screen = screen) }
+                .filter { AssistantLinks.requested(question, it) }
+            return asked.singleOrNull()?.let { reply.copy(actions = reply.actions + it) } ?: reply
+        }
+
         fun streamablePreview(accumulated: String): String? {
             val preview = accumulated.trimStart()
             return preview.takeUnless {
@@ -98,7 +129,8 @@ class AssistantService(
         }
         return try {
             withTimeoutOrNull(turnTimeoutMillis) {
-                agent(provider, question, recent, context, state, security.piiRedactionEnabled, onProgress)
+                val reply = agent(provider, question, recent, context, state, security.piiRedactionEnabled, onProgress)
+                withMedicalAdvice(question, withRequestedScreen(question, reply, state))
             }
                 ?: localTurn(question, recent, context, AssistantFailureKind.TIMEOUT) { state }
         } catch (e: CancellationException) { throw e
