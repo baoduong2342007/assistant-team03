@@ -22,6 +22,8 @@ enum class Screen(val title: String) {
 
     val isTopLevel: Boolean get() = this == TODAY || this == PLAN || this == SHOPPING || this == COOK
     val isDetail: Boolean get() = !isTopLevel
+    /** "Hôm nay" holds three sub-tabs: discover, shopping and cooking share one bottom-bar entry and one header. */
+    val isTodayHub: Boolean get() = this == TODAY || this == SHOPPING || this == COOK
 }
 enum class AskTab(val title: String) { FRIDGE("Tủ lạnh"), CHAT("Trò chuyện"), TIMER("Hẹn giờ") }
 data class Ingredient(val name: String, val amount: Double, val unit: String, val group: String) {

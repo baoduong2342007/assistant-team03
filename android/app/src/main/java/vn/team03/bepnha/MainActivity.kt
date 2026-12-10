@@ -151,7 +151,7 @@ class MainActivity : FragmentActivity() {
         setContent {
             BepNhaTheme {
                 val darkHeader = !planner.appLocked &&
-                    (planner.showWelcome || (planner.screen == Screen.TODAY && !planner.todayBrowsing && !planner.assistantVisible && planner.cookAlong == null))
+                    (planner.showWelcome || (planner.screen.isTodayHub && !planner.todayBrowsing && !planner.assistantVisible && planner.cookAlong == null))
                 val screenProtectionEnabled = planner.state.security.screenProtectionEnabled
                 // Matches the top bar's color fade on Android versions that paint the status bar separately.
                 val statusBarColor by androidx.compose.animation.animateColorAsState(

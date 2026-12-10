@@ -17,6 +17,12 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class AgentUiTest {
     private val compose = createAndroidComposeRule<MainActivity>()
+
+    /** Shopping and cooking are sub-tabs of "Hôm nay": open that page first when another tab is showing. */
+    private fun openTodayTab(tag: String) {
+        if (compose.onAllNodesWithTag(tag).fetchSemanticsNodes().isEmpty()) compose.onNodeWithTag("tab-today").performClick()
+        compose.onNodeWithTag(tag).performClick()
+    }
     private val reset = object : ExternalResource() {
         override fun before() {
             val context = InstrumentationRegistry.getInstrumentation().targetContext
@@ -30,7 +36,7 @@ class AgentUiTest {
     private fun vm() = ViewModelProvider(compose.activity)[PlannerViewModel::class.java]
 
     @Test fun cookAlongStepsForwardAndBackAndMarksTasksDone() {
-        compose.onNodeWithTag("tab-cook").performClick()
+        openTodayTab("tab-cook")
         compose.onNodeWithTag("start-cook-along").performClick()
         compose.onNodeWithTag("cook-along").assertIsDisplayed()
         compose.onNodeWithTag("cook-step-count").assertTextContains("Bước 1 /", substring = true)

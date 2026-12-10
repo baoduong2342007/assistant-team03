@@ -108,10 +108,13 @@ import kotlinx.coroutines.isActive
     }
     val cooking = vm.cookAlong != null
     val todayBrowsing = !cooking && !vm.assistantVisible && vm.screen == Screen.TODAY && vm.todayBrowsing
+    // Shopping and cooking are sub-tabs of "Hôm nay": the three share one page, so switching between them
+    // animates inside TodayHub instead of sliding the whole screen.
+    val inTodayHub = !cooking && !vm.assistantVisible && vm.screen.isTodayHub
     val page = when {
         cooking -> PlannerPage.Cooking
         vm.assistantVisible -> PlannerPage.Chat
-        else -> PlannerPage.ScreenPage(vm.screen)
+        else -> vm.screen.page
     }
     val activeSheet = vm.sheet?.let { SheetPresentation(vm.sheetSessionId, it) }
     var closingSheet by remember(page, vm.notificationVersion) {
@@ -126,6 +129,10 @@ import kotlinx.coroutines.isActive
         keyboard?.hide()
         vm.back()
     }
+    // Back from "Đi chợ" or "Vào bếp" returns to the "Khám phá" sub-tab of the same page.
+    BackHandler(enabled = inTodayHub && vm.screen != Screen.TODAY && shownSheet == null && !imeOpen && !menu.value) {
+        vm.back()
+    }
     KitchenFrame(
         title = when {
             cooking -> "Nấu cùng tôi"
@@ -135,8 +142,9 @@ import kotlinx.coroutines.isActive
             else -> vm.screen.title
         },
         selected = vm.screen,
-        homeName = if (!cooking && !vm.assistantVisible && vm.screen == Screen.TODAY && !todayBrowsing) vm.state.profile.name else null,
+        homeName = if (inTodayHub && !todayBrowsing) vm.state.profile.name else null,
         homeMeal = vm.currentTimeMeal.title,
+        headerExtra = if (inTodayHub && !todayBrowsing) ({ TodayHubTabs(vm.screen, vm::selectTab) }) else null,
         assistant = vm.assistantVisible || cooking,
         showBack = cooking || vm.assistantVisible || todayBrowsing || vm.screen.isDetail,
         hideNavigation = imeOpen,
@@ -155,10 +163,8 @@ import kotlinx.coroutines.isActive
                 PlannerPage.Cooking -> CookAlongScreen(vm, active)
                 PlannerPage.Chat -> AssistantScreen(vm, active)
                 is PlannerPage.ScreenPage -> when (destination.screen) {
-                    Screen.TODAY -> TodayScreen(vm)
+                    Screen.TODAY, Screen.SHOPPING, Screen.COOK -> TodayHub(vm, actions)
                     Screen.PLAN -> WeekScreen(vm)
-                    Screen.SHOPPING -> ShoppingScreen(vm, actions)
-                    Screen.COOK -> CookScreen(vm, actions)
                     Screen.ASK -> AskScreen(vm, actions)
                     Screen.FAMILY -> FamilyScreen(vm, actions)
                     Screen.FAVORITES -> FavoritesScreen(vm)
@@ -223,6 +229,8 @@ private data class TopBarContent(val showBack: Boolean, val homeName: String?, v
 @Composable fun KitchenFrame(
     title: String, selected: Screen = Screen.TODAY, assistant: Boolean = false, homeName: String? = null, homeMeal: String = "bữa ăn",
     showBack: Boolean = false, hideNavigation: Boolean = false, timer: KitchenTimerUi? = null,
+    /** Drawn under the home greeting inside the green header, e.g. the "Hôm nay" sub-tabs. */
+    headerExtra: (@Composable () -> Unit)? = null,
     onBack: () -> Unit = {}, onTab: (Screen) -> Unit = {}, onAssistant: () -> Unit = {},
     onPantry: () -> Unit = {}, onFamily: () -> Unit = {}, onReminder: () -> Unit = {}, onFavorites: () -> Unit = {},
     onCancelTimer: () -> Unit = {}, extraTimers: (@Composable () -> Unit)? = null, snackbarHost: @Composable () -> Unit = {},
@@ -244,7 +252,8 @@ private data class TopBarContent(val showBack: Boolean, val homeName: String?, v
             if (!compactKeyboard) Surface(color = headerColor, contentColor = contentColorFor(headerColorTarget),
                 // Home: the dashboard draws the header's rounded bottom behind its search card.
                 shape = RoundedCornerShape(0.dp)) {
-                Row(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 8.dp, vertical = 8.dp),
+                Column(Modifier.fillMaxWidth().statusBarsPadding()) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     // Cross-fade only when the header changes shape (greeting ↔ title, back button shown or hidden);
                     // a plain title change keeps the same content.
@@ -303,6 +312,13 @@ private data class TopBarContent(val showBack: Boolean, val homeName: String?, v
                                 modifier = Modifier.heightIn(min = 56.dp))
                         }
                     }
+                }
+                KitchenReveal(visible = headerExtra != null, label = "header extra") {
+                    // Keeps drawing the last content while it collapses away (a plain holder, not state).
+                    val last = remember { arrayOfNulls<@Composable () -> Unit>(1) }
+                    if (headerExtra != null) last[0] = headerExtra
+                    last[0]?.invoke()
+                }
                 }
             }
         },

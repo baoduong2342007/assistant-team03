@@ -44,6 +44,12 @@ class CookLiveUiTest {
     }
 
     private val compose = createAndroidComposeRule<MainActivity>()
+
+    /** Shopping and cooking are sub-tabs of "Hôm nay": open that page first when another tab is showing. */
+    private fun openTodayTab(tag: String) {
+        if (compose.onAllNodesWithTag(tag).fetchSemanticsNodes().isEmpty()) compose.onNodeWithTag("tab-today").performClick()
+        compose.onNodeWithTag(tag).performClick()
+    }
     private val reset = object : ExternalResource() {
         override fun before() {
             val context = InstrumentationRegistry.getInstrumentation().targetContext
@@ -59,7 +65,7 @@ class CookLiveUiTest {
 
     /** Opens the cook-along and a (fake) Live session. */
     private fun startTalking() {
-        compose.onNodeWithTag("tab-cook").performClick()
+        openTodayTab("tab-cook")
         compose.onNodeWithTag("start-cook-along").performClick()
         compose.runOnIdle {
             vm().cookLiveAllowed = true
@@ -136,7 +142,7 @@ class CookLiveUiTest {
 
     @Test fun aQuotaFailureSwitchesTheMicrophoneToShortCommands() {
         engine.failWith = AssistantFailure(AssistantFailureKind.QUOTA)
-        compose.onNodeWithTag("tab-cook").performClick()
+        openTodayTab("tab-cook")
         compose.onNodeWithTag("start-cook-along").performClick()
         compose.runOnIdle {
             vm().cookLiveAllowed = true
@@ -154,7 +160,7 @@ class CookLiveUiTest {
 
     @Test fun buttonsPressedWhileConnectingAreReadOnceConnected() {
         engine.gate = CompletableDeferred()
-        compose.onNodeWithTag("tab-cook").performClick()
+        openTodayTab("tab-cook")
         compose.onNodeWithTag("start-cook-along").performClick()
         compose.runOnIdle {
             vm().cookLiveAllowed = true

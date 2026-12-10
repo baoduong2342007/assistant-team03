@@ -1938,9 +1938,12 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
     internal fun backDestination(): PlannerPage? = when {
         sheet != null -> null
         cookAlong != null && assistantVisible -> PlannerPage.Chat
-        cookAlong != null || assistantVisible -> PlannerPage.ScreenPage(screen)
+        cookAlong != null || assistantVisible -> screen.page
         screen == Screen.TODAY && todayBrowsing -> null
-        else -> nav.backTarget()?.let(PlannerPage::ScreenPage)
+        else -> nav.backTarget()?.let { target ->
+            // Moving between "Hôm nay" sub-tabs stays on one page; a plain BackHandler switches the sub-tab.
+            if (screen.isTodayHub && target.isTodayHub) null else target.page
+        }
     }
     fun back(): Boolean {
         if (sheet != null) { dismissSheet(); return true }
