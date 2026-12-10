@@ -117,6 +117,7 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
         private set(value) {
             historyState = value
             writes.trySend(LocalWrite.SaveChat(ChatStore.keep(value, unansweredMessageIds.toSet()), chatVersion))
+            sync?.onLocalChange()
         }
     private var questionState by mutableStateOf(savedState.get<String>("assistant-draft").orEmpty())
     var assistantQuestion: String
@@ -386,7 +387,92 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
         voice.speak("Chào ${VoiceSettings.clean(addressAs)}, mình là trợ lý Bếp Nhà. Hôm nay mình nấu gì nhé?")
     }
 
+    // ---- Multi-device sync (Firestore, only while signed in with Google) ----
+    internal var syncStatus by mutableStateOf<SyncStatus>(SyncStatus.Off); private set
+    /** The phone and the account both hold data on first sign-in: the family picks which one to keep. */
+    var syncNeedsChoice by mutableStateOf(false); private set
+    var syncDeleting by mutableStateOf(false); private set
+    private val syncHost = object : SyncController.Host {
+        override val state: PlannerState get() = this@PlannerViewModel.state
+        override val chat: List<AssistantChatMessage> get() = assistantHistory
+        override val localUnreadable: Boolean get() = storage.unreadableEncryptedState
+        override fun applyRemoteState(next: PlannerState) { if (next != this@PlannerViewModel.state) update(next) }
+        override fun applyRemoteChat(messages: List<AssistantChatMessage>) { if (messages != assistantHistory) assistantHistory = messages }
+        override fun onStatus(status: SyncStatus) { syncStatus = status }
+        override fun onFirstSync(outcome: FirstSyncOutcome) {
+            when (outcome) {
+                FirstSyncOutcome.NEEDS_CHOICE -> syncNeedsChoice = true
+                FirstSyncOutcome.TOOK_CLOUD -> {
+                    if (showWelcome) finishWelcome(bindSync = false)
+                    message = "Đã tải thực đơn và cài đặt từ tài khoản của bạn."
+                }
+                FirstSyncOutcome.UPLOADED -> message = "Đã bật đồng bộ: dữ liệu trên máy này được lưu vào tài khoản."
+            }
+        }
+    }
+    private val sync: SyncController? by lazy {
+        if (!FirestoreSyncBackend.available(application)) null
+        else SyncController(viewModelScope, FirestoreSyncBackend(), PrefsSyncBaseStore(application), engine, syncHost, today = { today })
+    }
+
+    /** Starts syncing when Firebase has a signed-in user that matches the account shown in the app. */
+    private fun bindSyncIfSignedIn() {
+        val signedIn = state.account.takeIf { it.isSignedIn }
+        val pending = if (showWelcome) pendingWelcomeAccount?.takeIf { it.isSignedIn } else null
+        val target = signedIn ?: pending ?: return
+        val live = GoogleAuthManager.currentSignedInAccount(getApplication()) ?: return
+        if (live.uid == target.uid && target.uid.isNotBlank()) {
+            sync?.bind(target.uid, deferEmptyUpload = (signedIn == null))
+        }
+    }
+
+    fun resolveSyncChoice(useCloud: Boolean) {
+        syncNeedsChoice = false
+        if (showWelcome) finishWelcome(bindSync = false)
+        sync?.resolveChoice(useCloud)
+        message = if (useCloud) "Đã dùng dữ liệu trên tài khoản cho máy này." else "Đã đưa dữ liệu máy này lên tài khoản."
+    }
+
+    /** Stop syncing before Firebase signs out, so pending changes are sent with the user's credentials. */
+    fun stopSync() {
+        syncNeedsChoice = false
+        sync?.stop()
+    }
+
+    /** Deletes the account's cloud copy; [onDeleted] then signs out so nothing is uploaded again. */
+    fun deleteCloudData(onDeleted: () -> Unit) {
+        if (syncDeleting || authBusy || wipeInProgress) return
+        val uid = state.account.uid.takeIf { state.account.isSignedIn && it.isNotBlank() } ?: return
+        val controller = sync ?: return
+        val capturedEpoch = authEpoch
+        syncDeleting = true
+        viewModelScope.launch {
+            val result = runCatching { controller.deleteCloud(uid) }
+            syncDeleting = false
+            if (capturedEpoch != authEpoch || wipeInProgress) return@launch
+            if (result.isSuccess) {
+                message = "Đã xóa dữ liệu đồng bộ trên tài khoản. Dữ liệu trên máy này vẫn giữ nguyên."
+                onDeleted()
+            } else {
+                message = "Chưa xóa được dữ liệu trên tài khoản. Bạn hãy kiểm tra mạng rồi thử lại."
+                bindSyncIfSignedIn()
+            }
+        }
+    }
+
+    val syncStatusText: String?
+        get() = when (val status = syncStatus) {
+            SyncStatus.Off -> null
+            SyncStatus.Connecting -> "Đang kết nối đồng bộ…"
+            SyncStatus.Waiting -> "Đang chờ có mạng để đồng bộ"
+            SyncStatus.Pending -> "Đang lưu lên tài khoản…"
+            SyncStatus.NeedsChoice -> "Chờ bạn chọn dữ liệu để đồng bộ"
+            is SyncStatus.Synced -> "Đã đồng bộ lúc ${PlannerEngine.time(status.at)}"
+            is SyncStatus.Failed -> "Chưa đồng bộ được. Bạn hãy thử lại sau."
+        }
+
     override fun onCleared() {
+        sync?.stop()
         authStateDetach?.invoke()
         authStateDetach = null
         liveController?.stop()
@@ -511,6 +597,7 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
             }
             writes.trySend(LocalWrite.SavePlanner(state, null, chatVersion))
         }
+        bindSyncIfSignedIn()
         // Compute fridge tray suggestions off the Main thread; only recompute when relevant inputs change.
         viewModelScope.launch {
             snapshotFlow { FridgeQuery(fridgeItems, fridgeMeal, state.date, state.diet, state.profile.people) }
@@ -562,6 +649,7 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
         lastMenuChanges = emptyList()
         greetedFor = null
         historyState = emptyList()
+        sync?.onChatCleared()
         voiceController?.stopSpeaking()
         message = "Đã xóa lịch sử trò chuyện."
     }
@@ -593,6 +681,7 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
         }
         state = next
         writes.trySend(LocalWrite.SavePlanner(next, outcome, chatVersion))
+        sync?.onLocalChange()
     }
 
     fun onAppBackgrounded() {
@@ -635,6 +724,8 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
     }
 
     fun wipeAllLocalData() {
+        syncNeedsChoice = false
+        sync?.forget()
         exitCookAlong()
         invalidateTurn("")
         finishAssistant(restoreRecipe = false)
@@ -1570,7 +1661,7 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
         message = "Đã lưu thông tin gia đình và cập nhật định lượng."
     }
     private fun onFirebaseAuthStateChanged(liveAccount: AccountProfile?) {
-        if (wipeInProgress || authBusy || storage.unreadableEncryptedState) return
+        if (wipeInProgress || authBusy || syncDeleting || storage.unreadableEncryptedState) return
         val welcomeCompleted = !showWelcome
         val reconciled = AccountSessionLogic.reconcileLiveAccount(
             state,
@@ -1581,6 +1672,11 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
         if (reconciled != state) update(reconciled)
         if (showWelcome && pendingWelcomeAccount == null && liveAccount != null && liveAccount.isSignedIn) {
             pendingWelcomeAccount = liveAccount
+        }
+        if (state.account.isSignedIn || (showWelcome && pendingWelcomeAccount?.isSignedIn == true)) {
+            bindSyncIfSignedIn()
+        } else {
+            stopSync()
         }
     }
 
@@ -1606,7 +1702,7 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
     }
 
     fun onGoogleSignInStarted(): Int? {
-        if (authBusy || wipeInProgress) return null
+        if (authBusy || wipeInProgress || syncDeleting) return null
         authBusy = true
         authSigningOut = false
         authError = null
@@ -1616,7 +1712,7 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
     }
 
     fun onGoogleSignOutStarted(): Int? {
-        if (authBusy || wipeInProgress) return null
+        if (authBusy || wipeInProgress || syncDeleting) return null
         authBusy = true
         authSigningOut = true
         authError = null
@@ -1655,10 +1751,14 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
             authError = null
             transition.message?.let { message = it }
         }
+        if (result is AuthResult.SignedIn && (transition.state.account.isSignedIn || transition.pendingWelcomeAccount?.isSignedIn == true)) {
+            bindSyncIfSignedIn()
+        }
     }
 
     fun cancelWelcomeSignIn(token: Int? = null) {
         if (token != null && token != authEpoch) return
+        stopSync()
         bumpAuthEpoch()
         activeSignInEpoch = null
         authBusy = false
@@ -1672,6 +1772,7 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
 
     fun continueAsGuest(token: Int? = null) {
         if (token != null && token != authEpoch) return
+        stopSync()
         bumpAuthEpoch()
         activeSignInEpoch = null
         authBusy = false
@@ -1680,11 +1781,12 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
         pendingWelcomeAccount = null
         val guestState = AccountSessionLogic.continueAsGuest(state)
         if (guestState != state) update(guestState)
-        finishWelcome()
+        finishWelcome(bindSync = false)
     }
 
     fun signOutAccount(token: Int? = null) {
         if (token != null && token != authEpoch) return
+        stopSync()
         bumpAuthEpoch()
         activeSignInEpoch = null
         authBusy = false
@@ -1697,7 +1799,7 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
     }
 
     /** Ends the first-run welcome; commits any pending Google account and family setup atomically. */
-    fun finishWelcome(name: String? = null, people: Int? = null) {
+    fun finishWelcome(name: String? = null, people: Int? = null, bindSync: Boolean = true) {
         var next = state
         pendingWelcomeAccount?.takeIf { it.isSignedIn }?.let { pending ->
             next = next.copy(account = pending)
@@ -1717,6 +1819,7 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
         authError = null
         showWelcome = false
         writes.trySend(LocalWrite.MarkWelcomeSeen(dataVersionCounter))
+        if (bindSync && state.account.isSignedIn) bindSyncIfSignedIn()
     }
     fun saveReminder(time: LocalTime, enabled: Boolean) {
         cookServeOverrides = cookServeOverrides - state.key

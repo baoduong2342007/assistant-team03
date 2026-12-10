@@ -53,6 +53,7 @@ private val FieldBackground = Color(0xFFF4F1EA)
         if (vm.state.account.isSignedIn || vm.pendingWelcomeAccount != null) {
             val token = vm.onGoogleSignOutStarted()
             if (token != null) {
+                vm.stopSync()
                 actions.signOutGoogle { vm.cancelWelcomeSignIn(token) }
             }
         } else {
@@ -88,6 +89,7 @@ private val FieldBackground = Color(0xFFF4F1EA)
                         if (vm.state.account.isSignedIn || vm.pendingWelcomeAccount != null) {
                             val token = vm.onGoogleSignOutStarted()
                             if (token != null) {
+                                vm.stopSync()
                                 actions.signOutGoogle { vm.continueAsGuest(token) }
                             }
                         } else {

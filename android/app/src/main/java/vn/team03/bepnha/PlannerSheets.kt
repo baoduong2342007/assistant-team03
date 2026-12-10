@@ -350,6 +350,7 @@ import java.time.LocalTime
 @Composable private fun AccountCard(vm: PlannerViewModel, actions: NativeActions) {
     val account = vm.state.account
     var confirmSignOut by rememberSaveable { mutableStateOf(false) }
+    var confirmDeleteCloud by rememberSaveable { mutableStateOf(false) }
     val signingOut = vm.authSigningOut
 
     KitchenCard(Modifier.testTag("account-card")) {
@@ -389,9 +390,22 @@ import java.time.LocalTime
                     )
                 }
             }
+            Text(
+                "Thực đơn, gia đình, dị ứng, món đã lưu, đồ đi chợ và trò chuyện được đồng bộ với tài khoản này trên mọi máy bạn đăng nhập.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = KitchenMuted,
+            )
+            vm.syncStatusText?.let { status ->
+                Text(
+                    status,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = if (vm.syncStatus is SyncStatus.Failed) DietConflictInk else KitchenGreen,
+                    modifier = Modifier.testTag("account-sync-status"),
+                )
+            }
             OutlinedButton(
                 onClick = { confirmSignOut = true },
-                enabled = !signingOut && !vm.authBusy && !vm.wipeInProgress,
+                enabled = !signingOut && !vm.authBusy && !vm.wipeInProgress && !vm.syncDeleting,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag("account-sign-out"),
                 shape = RoundedCornerShape(12.dp),
                 border = BorderStroke(1.dp, DietConflictInk),
@@ -403,9 +417,22 @@ import java.time.LocalTime
                     textAlign = TextAlign.Center,
                 )
             }
+            if (vm.syncStatus != SyncStatus.Off || vm.syncDeleting) {
+                TextButton(
+                    onClick = { confirmDeleteCloud = true },
+                    enabled = !vm.syncDeleting && !signingOut && !vm.authBusy && !vm.wipeInProgress,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("account-delete-cloud"),
+                ) {
+                    Text(
+                        if (vm.syncDeleting) "Đang xóa dữ liệu trên tài khoản…" else "Xóa dữ liệu đồng bộ trên tài khoản",
+                        color = DietConflictInk,
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
+            }
         } else {
             Text(
-                "Đăng nhập bằng Gmail để gắn hồ sơ gia đình của bạn. Thực đơn hiện tại trên máy vẫn được giữ nguyên.",
+                "Đăng nhập bằng Gmail để đồng bộ thực đơn, dị ứng, món đã lưu và trò chuyện giữa các máy. Thực đơn hiện tại trên máy vẫn được giữ nguyên.",
                 style = MaterialTheme.typography.bodyLarge,
                 color = KitchenMuted,
             )
@@ -436,7 +463,7 @@ import java.time.LocalTime
             title = { Text("Đăng xuất tài khoản?") },
             text = {
                 Text(
-                    "Tài khoản ${account.email} sẽ được đăng xuất. Thực đơn, dị ứng và món đã lưu trên máy vẫn được giữ nguyên ở chế độ dùng thử.",
+                    "Tài khoản ${account.email} sẽ được đăng xuất và máy này ngừng đồng bộ. Thực đơn, dị ứng và món đã lưu trên máy vẫn được giữ nguyên ở chế độ dùng thử; dữ liệu trên tài khoản không bị xóa.",
                     style = MaterialTheme.typography.bodyLarge,
                 )
             },
@@ -449,6 +476,7 @@ import java.time.LocalTime
                         confirmSignOut = false
                         val token = vm.onGoogleSignOutStarted()
                         if (token != null) {
+                            vm.stopSync()
                             actions.signOutGoogle { vm.signOutAccount(token) }
                         }
                     },
@@ -457,6 +485,60 @@ import java.time.LocalTime
             },
         )
     }
+
+    if (confirmDeleteCloud) {
+        AlertDialog(
+            onDismissRequest = { confirmDeleteCloud = false },
+            title = { Text("Xóa dữ liệu trên tài khoản?") },
+            text = {
+                Text(
+                    "Bản đồng bộ của ${account.email} sẽ bị xóa vĩnh viễn khỏi máy chủ và không khôi phục được. Máy này sẽ đăng xuất; dữ liệu trên máy này vẫn giữ nguyên. Nếu máy khác vẫn đăng nhập tài khoản này, hãy đăng xuất ở máy đó để dữ liệu không được gửi lại.",
+                    style = MaterialTheme.typography.bodyLarge,
+                )
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDeleteCloud = false }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Hủy") }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmDeleteCloud = false
+                        vm.deleteCloudData {
+                            val token = vm.onGoogleSignOutStarted()
+                            if (token != null) {
+                                actions.signOutGoogle { vm.signOutAccount(token) }
+                            }
+                        }
+                    },
+                    modifier = Modifier.heightIn(min = 48.dp).testTag("account-delete-cloud-confirm"),
+                ) { Text("Xóa vĩnh viễn", color = DietConflictInk) }
+            },
+        )
+    }
+}
+
+/** First sign-in on a phone that already has its own data while the account has data too. */
+@Composable fun SyncChoiceDialog(vm: PlannerViewModel) {
+    if (!vm.syncNeedsChoice) return
+    val email = (vm.pendingWelcomeAccount ?: vm.state.account).email
+    AlertDialog(
+        onDismissRequest = {},
+        title = { Text("Chọn dữ liệu để đồng bộ") },
+        text = {
+            Text(
+                "Máy này và tài khoản $email đều đã có thực đơn, dị ứng hoặc trò chuyện riêng. Bạn muốn dùng bản nào trên mọi máy?",
+                style = MaterialTheme.typography.bodyLarge,
+            )
+        },
+        dismissButton = {
+            TextButton(onClick = { vm.resolveSyncChoice(useCloud = false) },
+                modifier = Modifier.heightIn(min = 48.dp).testTag("sync-choice-local")) { Text("Đưa dữ liệu máy này lên") }
+        },
+        confirmButton = {
+            TextButton(onClick = { vm.resolveSyncChoice(useCloud = true) },
+                modifier = Modifier.heightIn(min = 48.dp).testTag("sync-choice-cloud")) { Text("Dùng dữ liệu trên tài khoản") }
+        },
+    )
 }
 
 @Composable private fun SecurityPrivacyCard(vm: PlannerViewModel, actions: NativeActions) {
@@ -546,7 +628,13 @@ import java.time.LocalTime
         AlertDialog(
             onDismissRequest = { confirmClearChat = false },
             title = { Text("Xóa lịch sử trò chuyện?") },
-            text = { Text("Các tin nhắn sẽ bị xóa khỏi máy.", style = MaterialTheme.typography.bodyLarge) },
+            text = {
+                Text(
+                    if (vm.state.account.isSignedIn) "Các tin nhắn sẽ bị xóa khỏi máy này và mọi máy đăng nhập ${vm.state.account.email}."
+                    else "Các tin nhắn sẽ bị xóa khỏi máy.",
+                    style = MaterialTheme.typography.bodyLarge,
+                )
+            },
             dismissButton = {
                 TextButton(onClick = { confirmClearChat = false }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Hủy") }
             },
@@ -567,7 +655,8 @@ import java.time.LocalTime
             text = {
                 Text(
                     if (finalStep) "Toàn bộ dữ liệu của Bếp Nhà trên máy này sẽ bị xóa vĩnh viễn. Bạn có chắc muốn xóa?"
-                    else "Thao tác này sẽ xóa hồ sơ gia đình, thông tin dị ứng, lịch sử trò chuyện, nhắc nhở, món đã lưu và các dữ liệu khác của Bếp Nhà trên máy này.",
+                    else "Thao tác này sẽ xóa hồ sơ gia đình, thông tin dị ứng, lịch sử trò chuyện, nhắc nhở, món đã lưu và các dữ liệu khác của Bếp Nhà trên máy này." +
+                        if (vm.state.account.isSignedIn) " Bản đồng bộ trên tài khoản ${vm.state.account.email} vẫn được giữ; đăng nhập lại để lấy về." else "",
                     style = MaterialTheme.typography.bodyLarge,
                 )
             },

@@ -71,6 +71,7 @@ import kotlinx.coroutines.isActive
         )
         return
     }
+    SyncChoiceDialog(vm)
     if (vm.showWelcome) { WelcomeFlow(vm, actions); return }
     key(vm.localDataVersion) { UnlockedPlannerApp(vm, actions) }
 }
