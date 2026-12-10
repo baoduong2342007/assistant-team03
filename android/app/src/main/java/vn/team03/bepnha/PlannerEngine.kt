@@ -41,6 +41,8 @@ class PlannerEngine(
         const val PANTRY = "Gia vị & đồ khô"
         const val MAX_TIMERS = 4
         const val SHOPPING_ITEMS = 6
+        /** Timeline step keys for cooking each dish of a meal, in the order of the meal's recipe ids. */
+        private val COOKED_STEPS = listOf("main", "soup", "veg")
         fun key(date: LocalDate, meal: Meal) = "$date|${meal.value}"
         fun shopKey(date: LocalDate) = "$date|shop"
         fun mealOf(key: String) = Meal.from(key.substringAfter('|', ""))
@@ -89,26 +91,32 @@ class PlannerEngine(
         fun words(text: String): String = normalize(text).replace("[^a-z0-9]+".toRegex(), " ").trim()
         private fun hasWord(text: String, phrase: String) = Regex("(^| )${Regex.escape(phrase)}( |$)").containsMatchIn(text)
 
-        /** Everyday names people type for what is in the fridge, mapped to ingredient names in the recipes. */
-        private val aliases: Map<String, List<String>> = buildMap {
+        /**
+         * Everyday names people type, mapped to ingredient names in the recipes. Written with Vietnamese marks so
+         * search can tell "cá" from "cà"; the fridge matcher uses the accent-free view in [aliases].
+         */
+        internal val searchSynonyms: Map<String, List<String>> = buildMap {
             fun alias(vararg names: String, to: List<String>) = names.forEach { put(it, to) }
-            alias("thit heo", "thit lon", "heo", "thit", "thit nac", to = listOf("thit heo", "thit ba chi"))
-            alias("thit bam", "thit xay", to = listOf("thit heo bam"))
-            alias("ga", "thit ga", "uc ga", "dui ga", to = listOf("thit ga"))
-            alias("ca", "ca basa", "ca phi le", to = listOf("ca basa"))
-            alias("trung", "trung ga", "hot ga", to = listOf("trung ga"))
-            alias("dau hu", "dau phu", "tau hu", to = listOf("dau hu"))
-            alias("rau", "rau xanh", to = listOf("rau muong", "cai xanh", "bap cai", "bong cai xanh"))
-            alias("cai", "rau cai", to = listOf("cai xanh", "bap cai"))
-            alias("bi", "bi ngo", to = listOf("bi do"))
-            alias("bong cai", "sup lo", "sup lo xanh", to = listOf("bong cai xanh"))
-            alias("pho", "banh pho", to = listOf("banh pho"))
-            alias("nep", "gao nep", "xoi", to = listOf("gao nep"))
-            alias("mi", "mi goi", "mi trung", to = listOf("mi trung"))
-            alias("com", "com nguoi", "com thua", "gao", to = listOf("gao"))
-            alias("dua chuot", to = listOf("dua leo"))
-            alias("khom", "trai thom", to = listOf("thom"))
+            alias("thịt heo", "thịt lợn", "heo", "thịt", "thịt nạc", to = listOf("thịt heo", "thịt ba chỉ"))
+            alias("thịt bằm", "thịt xay", to = listOf("thịt heo bằm"))
+            alias("gà", "thịt gà", "ức gà", "đùi gà", to = listOf("thịt gà"))
+            alias("cá", "cá basa", "cá phi lê", to = listOf("cá basa"))
+            alias("trứng", "trứng gà", "hột gà", to = listOf("trứng gà"))
+            alias("đậu hũ", "đậu phụ", "tàu hũ", to = listOf("đậu hũ"))
+            alias("rau", "rau xanh", to = listOf("rau muống", "cải xanh", "bắp cải", "bông cải xanh"))
+            alias("cải", "rau cải", to = listOf("cải xanh", "bắp cải"))
+            alias("bí", "bí ngô", to = listOf("bí đỏ"))
+            alias("bông cải", "súp lơ", "súp lơ xanh", to = listOf("bông cải xanh"))
+            alias("phở", "bánh phở", to = listOf("bánh phở"))
+            alias("nếp", "gạo nếp", "xôi", to = listOf("gạo nếp"))
+            alias("mì", "mì gói", "mì trứng", to = listOf("mì trứng"))
+            alias("cơm", "cơm nguội", "cơm thừa", "gạo", to = listOf("gạo"))
+            alias("dưa chuột", to = listOf("dưa leo"))
+            alias("khóm", "trái thơm", to = listOf("thơm"))
         }
+        /** Accent-free view of [searchSynonyms] for fridge items, which people often type without marks. */
+        private val aliases: Map<String, List<String>> =
+            searchSynonyms.entries.associate { (name, targets) -> words(name) to targets.map(::words) }
         private val fillerWords = setOf("it", "chut", "mot", "con", "cai", "qua", "trai", "goi", "hop", "kg", "g", "gam",
             "lang", "nua", "thoi", "thi", "a", "nhe", "nha", "voi", "va", "them", "minh", "toi")
     }
@@ -118,15 +126,29 @@ class PlannerEngine(
     private val combinationsSet: Set<List<String>> = combinations.toSet()
     private val recipeNameWords: Map<String, String> = recipes.mapValues { (_, r) -> words(r.name) }
     private val recipeIngredientWords: Map<String, List<String>> = recipes.mapValues { (_, r) -> r.ingredients.map { words(it.name) } }
-    private val recipeSearchBlob: Map<String, String> = recipes.mapValues { (id, _) ->
-        recipeNameWords.getValue(id) + " " + recipeIngredientWords.getValue(id).joinToString(" ")
-    }
     private val knownNames: Set<String> = (recipeNameWords.values + recipeIngredientWords.values.flatten()).toSet()
 
-    fun matchesSearch(recipeId: String, queryWords: List<String>): Boolean {
-        if (queryWords.isEmpty()) return true
-        val blob = recipeSearchBlob[recipeId] ?: return false
-        return queryWords.all { it in blob }
+    /** Ranked free-text search over dish and ingredient names, shared by the home search bar and the assistant. */
+    val search: RecipeSearch = RecipeSearch(recipes.values, searchSynonyms)
+
+    /**
+     * How many times each recipe was cooked in the last [days] days, counted from the cooking steps the family
+     * ticked off. A tray's "main", "soup" and "veg" steps belong to its first, second and third dish, the same order
+     * [timeline] builds them in; a breakfast's "main" step belongs to its one dish.
+     */
+    fun cookCounts(state: PlannerState, today: LocalDate, days: Long = SyncSections.HISTORY_DAYS): Map<String, Int> {
+        val from = today.minusDays(days)
+        val counts = mutableMapOf<String, Int>()
+        state.plans.forEach { (key, ids) ->
+            val date = runCatching { LocalDate.parse(key.substringBefore('|')) }.getOrNull() ?: return@forEach
+            if (date < from || date > today) return@forEach
+            val done = state.done[key].orEmpty()
+            COOKED_STEPS.forEachIndexed { index, step ->
+                val id = ids.getOrNull(index)
+                if (id != null && step in done) counts[id] = (counts[id] ?: 0) + 1
+            }
+        }
+        return counts
     }
 
     val meals: List<Meal> = if (breakfasts.isEmpty()) listOf(Meal.LUNCH, Meal.DINNER) else Meal.entries

@@ -97,7 +97,9 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
     val todayCategory: String? get() = todayCategoryState
     private var todayShowAllState by mutableStateOf(savedState.get<Boolean>("today-show-all") ?: false)
     val todayShowAll: Boolean get() = todayShowAllState
-    val todayBrowsing: Boolean get() = todayShowAllState || todayQueryState.isNotBlank() || todayCategoryState != null
+    /** Set when the user focuses or types in the home search bar; clearing the text keeps the search page open. */
+    private var todaySearchingState by mutableStateOf(savedState.get<Boolean>("today-searching") ?: false)
+    val todayBrowsing: Boolean get() = todayShowAllState || todaySearchingState || todayQueryState.isNotBlank() || todayCategoryState != null
     val todayBrowseTitle: String
         get() = RecipeKind.entries.firstOrNull { it.name == todayCategoryState }?.label
             ?: if (todayShowAllState) "Tất cả công thức" else "Tìm công thức"
@@ -833,7 +835,14 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
         if (next == Screen.TODAY) exitTodayBrowse()
         nav = nav.navigate(next)
     }
-    fun updateTodayQuery(value: String) { todayQuery = value }
+    fun updateTodayQuery(value: String) {
+        todayQuery = value
+        if (value.isNotBlank()) startTodaySearch()
+    }
+    fun startTodaySearch() {
+        todaySearchingState = true
+        savedState["today-searching"] = true
+    }
     fun selectTodayCategory(kind: String?) {
         if (kind == null) {
             browseAllRecipes()
@@ -854,6 +863,8 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
         savedState["today-category"] = null
         todayShowAllState = false
         savedState["today-show-all"] = false
+        todaySearchingState = false
+        savedState["today-searching"] = false
     }
     fun setPlanWeek(week: Boolean) {
         planWeekMode = week

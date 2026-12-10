@@ -22,6 +22,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.res.imageResource
@@ -152,13 +153,18 @@ class MainActivity : FragmentActivity() {
                 val darkHeader = !planner.appLocked &&
                     (planner.showWelcome || (planner.screen == Screen.TODAY && !planner.todayBrowsing && !planner.assistantVisible && planner.cookAlong == null))
                 val screenProtectionEnabled = planner.state.security.screenProtectionEnabled
+                // Matches the top bar's color fade on Android versions that paint the status bar separately.
+                val statusBarColor by androidx.compose.animation.animateColorAsState(
+                    if (darkHeader) KitchenGreen else KitchenPaper,
+                    androidx.compose.animation.core.tween(240, easing = KitchenFastEase), label = "status bar",
+                )
                 SideEffect {
                     if (screenProtectionEnabled) window.setFlags(FLAG_SECURE, FLAG_SECURE)
                     else window.clearFlags(FLAG_SECURE)
                     androidx.core.view.WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars = !darkHeader
                     if (Build.VERSION.SDK_INT < 35) {
                         @Suppress("DEPRECATION")
-                        window.statusBarColor = if (darkHeader) KitchenGreen.toArgb() else paper
+                        window.statusBarColor = statusBarColor.toArgb()
                     }
                 }
                 val mealPhoto = ImageBitmap.imageResource(R.drawable.family_meal)
