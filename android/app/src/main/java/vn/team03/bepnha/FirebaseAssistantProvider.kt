@@ -6,7 +6,11 @@ import com.google.firebase.ai.Chat
 import com.google.firebase.ai.ai
 import com.google.firebase.ai.type.*
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.withTimeout
@@ -44,10 +48,22 @@ class FirebaseAssistantProvider(
         )
     }
 
+    @Volatile private var warmedAt = 0L
+
+    /**
+     * Called when the chat opens, while the user is still typing. Besides the App Check token, one tiny
+     * countTokens request opens the connection to the model: measured on the emulator, the first question
+     * otherwise waited ~4.3 s for its first words against ~1.6 s once warm.
+     */
     suspend fun warmUp() {
         if (BuildConfig.DEBUG && BuildConfig.FIREBASE_CONFIGURED) {
             model
             runCatching { FirebaseCalls.checkAppToken() }
+            // Idle connections close after a while, so warm again when the chat reopens later.
+            if (System.currentTimeMillis() - warmedAt > WARM_CONNECTION_MS) runCatching {
+                withTimeout(WARM_UP_TIMEOUT_MS) { model.countTokens("Xin chào") }
+                warmedAt = System.currentTimeMillis()
+            }
         }
     }
 
@@ -103,34 +119,14 @@ class FirebaseAssistantProvider(
             val started = System.currentTimeMillis()
             return withTimeout(BuildConfig.ASSISTANT_TIMEOUT_MS) {
                 val appCheckMs = if (firstRound) FirebaseCalls.checkAppToken() else 0L
-                val (payloadChars, stream) = send()
-                val textBuilder = StringBuilder()
-                val calls = mutableListOf<AssistantToolCall>()
-                var lastFinishReason: FinishReason? = null
-                var ttftMs: Long? = null
-                stream.collect { chunk ->
-                    if (ttftMs == null) ttftMs = System.currentTimeMillis() - started
-                    require(chunk.candidates.size <= 1)
-                    chunk.candidates.firstOrNull()?.finishReason?.let { lastFinishReason = it }
-                    for (call in chunk.functionCalls) {
-                        require(calls.size < AssistantService.MAX_CALLS_PER_REPLY)
-                        val args = call.args.entries.joinToString(",", "{", "}") { (key, value) -> "${JSONObject.quote(key)}:$value" }
-                        require(args.length <= 100_000)
-                        calls += AssistantToolCall(call.name, JSONObject(args), call.id)
-                    }
-                    val text = chunk.text
-                    if (!text.isNullOrEmpty()) {
-                        textBuilder.append(text)
-                        if (calls.isEmpty()) {
-                            AssistantService.streamablePreview(textBuilder.toString())?.let {
-                                onProgress(AssistantProgress.StreamingText(it))
-                            }
-                        }
-                    }
+                // A first call that sends nothing back for a while has usually stalled on the server: start over
+                // once on a fresh chat instead of waiting out the whole timeout. Later rounds carry tool results
+                // that belong to their chat, so they are never resent.
+                val first = if (firstRound) replyWithin(started, appCheckMs, send, onProgress, FIRST_CHUNK_TIMEOUT_MS) else null
+                first ?: run {
+                    if (firstRound && BuildConfig.DEBUG) android.util.Log.d("BepNhaAI", "AI stream stalled: no reply after ${FIRST_CHUNK_TIMEOUT_MS} ms, retrying once")
+                    requireNotNull(replyWithin(started, appCheckMs, send, onProgress, firstChunkLimitMs = null))
                 }
-                require(lastFinishReason == FinishReason.STOP)
-                if (BuildConfig.DEBUG) android.util.Log.d("BepNhaAI", "AI stream finished: app_check_ms=$appCheckMs payload_chars=$payloadChars ttft_ms=${ttftMs ?: -1} total_ms=${System.currentTimeMillis() - started} calls=${calls.size}")
-                AssistantModelReply(textBuilder.toString().takeIf { it.isNotEmpty() }, calls)
             }
         } catch (_: TimeoutCancellationException) { throw AssistantFailure(AssistantFailureKind.TIMEOUT)
         } catch (e: CancellationException) { throw e
@@ -142,7 +138,78 @@ class FirebaseAssistantProvider(
         }
     }
 
+    /**
+     * Streams one model reply. With [firstChunkLimitMs], returns null when nothing arrives in time (the stream is
+     * cancelled); once the first chunk arrives the reply may take as long as the overall timeout allows.
+     */
+    private suspend fun replyWithin(
+        started: Long,
+        appCheckMs: Long,
+        send: () -> Pair<Int, Flow<GenerateContentResponse>>,
+        onProgress: (AssistantProgress) -> Unit,
+        firstChunkLimitMs: Long?,
+    ): AssistantModelReply? = try {
+        streamReply(started, appCheckMs, send, onProgress, firstChunkLimitMs)
+    } catch (_: StalledStream) {
+        null
+    }
+
+    private suspend fun streamReply(
+        started: Long,
+        appCheckMs: Long,
+        send: () -> Pair<Int, Flow<GenerateContentResponse>>,
+        onProgress: (AssistantProgress) -> Unit,
+        firstChunkLimitMs: Long?,
+    ): AssistantModelReply = coroutineScope {
+        val attemptStarted = System.currentTimeMillis()
+        val (payloadChars, stream) = send()
+        val textBuilder = StringBuilder()
+        val calls = mutableListOf<AssistantToolCall>()
+        var lastFinishReason: FinishReason? = null
+        var ttftMs: Long? = null
+        val firstChunk = CompletableDeferred<Unit>()
+        // Failing (not cancelling) the child cancels the stream and makes coroutineScope throw StalledStream.
+        val watchdog = firstChunkLimitMs?.let { limit ->
+            launch { delay(limit); if (!firstChunk.isCompleted) throw StalledStream() }
+        }
+        try {
+            stream.collect { chunk ->
+                if (ttftMs == null) { ttftMs = System.currentTimeMillis() - started; firstChunk.complete(Unit); watchdog?.cancel() }
+                require(chunk.candidates.size <= 1)
+                chunk.candidates.firstOrNull()?.finishReason?.let { lastFinishReason = it }
+                for (call in chunk.functionCalls) {
+                    require(calls.size < AssistantService.MAX_CALLS_PER_REPLY)
+                    val args = call.args.entries.joinToString(",", "{", "}") { (key, value) -> "${JSONObject.quote(key)}:$value" }
+                    require(args.length <= 100_000)
+                    calls += AssistantToolCall(call.name, JSONObject(args), call.id)
+                }
+                val text = chunk.text
+                if (!text.isNullOrEmpty()) {
+                    textBuilder.append(text)
+                    if (calls.isEmpty()) {
+                        AssistantService.streamablePreview(textBuilder.toString())?.let {
+                            onProgress(AssistantProgress.StreamingText(it))
+                        }
+                    }
+                }
+            }
+        } finally {
+            watchdog?.cancel()
+        }
+        require(lastFinishReason == FinishReason.STOP)
+        if (BuildConfig.DEBUG) android.util.Log.d("BepNhaAI", "AI stream finished: app_check_ms=$appCheckMs payload_chars=$payloadChars ttft_ms=${ttftMs ?: -1} total_ms=${System.currentTimeMillis() - started} attempt_ms=${System.currentTimeMillis() - attemptStarted} calls=${calls.size}")
+        AssistantModelReply(textBuilder.toString().takeIf { it.isNotEmpty() }, calls)
+    }
+
+    /** Thrown by the first-chunk watchdog; never leaves [replyWithin]. */
+    private class StalledStream : Exception("model stream stalled before its first chunk")
+
     companion object {
+        /** No first chunk by then on the first call: retry once on a fresh chat. Normal first chunks take 1–5 s. */
+        private const val FIRST_CHUNK_TIMEOUT_MS = 8_000L
+        private const val WARM_UP_TIMEOUT_MS = 10_000L
+        private const val WARM_CONNECTION_MS = 60_000L
+
         internal fun declarations(): List<FunctionDeclaration> = AgentTools.specs.map { spec ->
             FunctionDeclaration(spec.name, spec.description, spec.parameters.mapValues { schema(it.value) }, spec.optional)
         }
