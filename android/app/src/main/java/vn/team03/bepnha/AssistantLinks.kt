@@ -65,10 +65,17 @@ object AssistantLinks {
             else Normalizer.normalize(text.lowercase(PlannerEngine.locale), Normalizer.Form.NFC).replace(NON_WORD, " ").trim()
         fun phrase(text: String) = Regex.escape(form(text))
         fun any(phrases: List<String>) = phrases.joinToString("|", "(?:", ")") { phrase(it) }
-        fun has(pattern: String) = Regex(" (?:$pattern) ").containsMatchIn(words)
+        fun has(pattern: String): Boolean {
+            val regex = Regex(" (?:$pattern) ")
+            return regex.findAll(words).any { match ->
+                val before = PlannerEngine.words(words.substring(0, match.range.first))
+                !NEGATION_BEFORE.containsMatchIn(before)
+            }
+        }
     }
 
     private val NON_WORD = Regex("[^\\p{L}\\p{N}]+")
+    private val NEGATION_BEFORE = Regex("""(?:^| )(?:dung|khoi|khong|thoi)(?: [a-z0-9]+){0,2}$""")
     // Short words that also mean something else ("tôi", "về", "sáng", "vào") are not verbs here, so
     // "tôi đi chợ mua gì", "hỏi về thực đơn" or "vào bếp lúc mấy giờ" are not requests.
     private val OPEN = listOf("mở", "mở ra", "chuyển sang", "chuyển qua", "chuyển tới", "chuyển đến", "qua", "đi tới", "đi đến")

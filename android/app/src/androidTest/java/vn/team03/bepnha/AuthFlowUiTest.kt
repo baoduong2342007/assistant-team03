@@ -149,12 +149,48 @@ class AuthFlowUiTest {
         compose.onNodeWithTag("family-list").performScrollToNode(hasTestTag("account-sign-out"))
         compose.onNodeWithTag("account-sign-out").assertIsDisplayed().performClick()
         compose.onNodeWithText("Đăng xuất tài khoản?").assertIsDisplayed()
-        compose.onNode(hasText("Đăng xuất") and hasClickAction() and !hasTestTag("account-sign-out")).performClick()
+        compose.onNodeWithTag("account-sign-out-confirm").performClick()
+        compose.onNodeWithTag("family-list").performScrollToNode(hasTestTag("account-card"))
         compose.onNodeWithTag("account-status").assertTextEquals("Đang dùng thử (Khách)")
         compose.runOnIdle {
             assertEquals(1, signOutCount)
             assertFalse(vm.state.account.isSignedIn)
         }
+    }
+
+    @Test fun guestCanSignInWithEmailFromFamilyScreen() {
+        val vm = PlannerViewModel(app, SavedStateHandle())
+        val emailAccount = AccountProfile(AuthMode.EMAIL, "uid-email-family", "nha@example.com", "", emailVerified = false)
+        var attempts = 0
+        setAppContent(vm, fakeActions(onEmail = { _, _, _, done ->
+            attempts++
+            if (attempts == 1) done(AuthResult.Error(GoogleAuthManager.mapEmailAuthError("ERROR_INVALID_CREDENTIAL")))
+            else done(AuthResult.SignedIn(emailAccount))
+        }))
+
+        // Enter as guest and open Family -> AccountCard.
+        compose.onNodeWithTag("welcome-guest").performScrollTo().performClick()
+        compose.onNodeWithTag("home-greeting").assertIsDisplayed()
+        compose.onNodeWithTag("more-menu").performClick()
+        compose.onNodeWithContentDescription("Thông tin gia đình").performClick()
+        compose.onNodeWithTag("family-list").performScrollToNode(hasTestTag("account-email-signin"))
+        compose.onNodeWithTag("account-email-signin").performClick()
+
+        // Modal opens without Guest/Google buttons; wrong password shows inline error inside modal.
+        compose.onNodeWithTag("auth-close").assertIsDisplayed()
+        compose.onNodeWithTag("welcome-guest").assertDoesNotExist()
+        compose.onNodeWithTag("auth-email").performTextInput("nha@example.com")
+        compose.onNodeWithTag("auth-password").performTextInput("sai-mat-khau")
+        compose.onNodeWithTag("auth-submit").performScrollTo().performClick()
+        compose.onNodeWithTag("welcome-auth-error").assertIsDisplayed()
+
+        // Retry succeeds, closes the modal, and shows signed-in email status on AccountCard.
+        compose.onNodeWithTag("auth-submit").performScrollTo().performClick()
+        compose.onNodeWithTag("auth-close").assertDoesNotExist()
+        compose.onNodeWithTag("family-list").performScrollToNode(hasTestTag("account-card"))
+        compose.onNodeWithTag("account-status").assertTextEquals("Đã đăng nhập bằng email")
+        compose.onNodeWithTag("account-email").assertTextEquals("nha@example.com")
+        compose.runOnIdle { assertEquals(emailAccount, vm.state.account) }
     }
 
     @Test fun staleSignInCallbackAfterWipeIsIgnoredEvenWhenNewerSignInStartsWithSameUid() {

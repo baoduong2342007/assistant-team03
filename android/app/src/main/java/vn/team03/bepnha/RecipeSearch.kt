@@ -2,8 +2,10 @@ package vn.team03.bepnha
 
 import java.text.Normalizer
 
-/** A recipe that matched a search, with how well it matched (higher is better). */
-data class RecipeMatch(val recipe: Recipe, val score: Int)
+/** A recipe that matched a search, with text [relevance] and total [score] (including personal bonus; higher is better). */
+data class RecipeMatch(val recipe: Recipe, val score: Int, val relevance: Int = score) {
+    val personalBonus: Int get() = score - relevance
+}
 
 /**
  * Light personal signals that nudge the order of search results. They only add a few points to recipes that
@@ -39,7 +41,8 @@ class RecipeSearch(recipes: Collection<Recipe>, synonyms: Map<String, List<Strin
         recipe.id to Entry(recipe, tokens(recipe.name), recipe.ingredients.map { tokens(it.name) })
     }
     private val synonymList: List<Synonym> = synonyms.map { (key, targets) -> Synonym(tokens(key), targets.map(::tokens)) }
-        .filter { it.key.size in 1..MAX_SYNONYM_WORDS }
+        .filter { it.key.isNotEmpty() }
+    private val maxSynonymWords: Int = synonymList.maxOfOrNull { it.key.size } ?: 0
 
     /**
      * Ranks [candidates] for [query]. A recipe must match every query word. With [prefixLastWord], the last word
@@ -54,7 +57,7 @@ class RecipeSearch(recipes: Collection<Recipe>, synonyms: Map<String, List<Strin
         personal: SearchPersonalization? = null,
     ): List<RecipeMatch> {
         val words = tokens(query)
-        if (words.isEmpty()) return candidates.map { RecipeMatch(it, bonus(it, personal)) }.sortedByDescending { it.score }
+        if (words.isEmpty()) return candidates.map { RecipeMatch(it, score = bonus(it, personal), relevance = 0) }.sortedByDescending { it.score }
         val strict = rank(words, candidates, prefixLastWord, ignoreMarks = false, personal)
         if (strict.isNotEmpty() || words.none { it.marked != it.plain }) return strict
         return rank(words, candidates, prefixLastWord, ignoreMarks = true, personal)
@@ -86,7 +89,7 @@ class RecipeSearch(recipes: Collection<Recipe>, synonyms: Map<String, List<Strin
                 }
             }
             if (words.size > 1 && containsPhrase(entry.name, words, ignoreMarks)) total += PHRASE_IN_NAME
-            RecipeMatch(recipe, total + bonus(recipe, personal))
+            RecipeMatch(recipe, score = total + bonus(recipe, personal), relevance = total)
         }.sortedByDescending { it.score }
     }
 
@@ -109,8 +112,7 @@ class RecipeSearch(recipes: Collection<Recipe>, synonyms: Map<String, List<Strin
         val result = mutableListOf<QueryUnit>()
         var index = 0
         while (index < words.size) {
-            val found = (MAX_SYNONYM_WORDS downTo 1).firstNotNullOfOrNull { size ->
-                if (index + size > words.size) return@firstNotNullOfOrNull null
+            val found = (minOf(maxSynonymWords, words.size - index) downTo 1).firstNotNullOfOrNull { size ->
                 val window = words.subList(index, index + size)
                 val targets = synonymList.filter { synonym ->
                     synonym.key.size == size && window.indices.all { match(window[it], synonym.key[it], false, ignoreMarks) == EXACT }
@@ -170,7 +172,6 @@ class RecipeSearch(recipes: Collection<Recipe>, synonyms: Map<String, List<Strin
         private const val PHRASE_IN_NAME = 4
         /** Makes a direct match of a multi-word synonym fail as a whole when one of its words is missing. */
         private const val MISSING = -1_000
-        private const val MAX_SYNONYM_WORDS = 2
 
         private const val FAVORITE_BONUS = 2
         private const val COOKED_BONUS = 1

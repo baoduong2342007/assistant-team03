@@ -50,6 +50,13 @@ class AssistantServiceTest {
         // A question about shopping is answered in chat, without adding a jump.
         val question = ask(AssistantModelReply(text = "Bạn cần mua thịt ba chỉ và rau muống."), "Tôi đi chợ cần mua gì?")
         assertTrue(question.actions.isEmpty())
+        // A negated request must not force a screen jump.
+        val negated = ask(AssistantModelReply(text = "Dạ mình không mở nhé."), "Đừng mở danh sách đi chợ")
+        assertTrue(negated.actions.isEmpty())
+        // A suggest_meals reply must never get a navigate action appended (actions must stay empty when suggestions are present).
+        val suggested = ask(suggestions("thịt heo", "rau muống"), "Tủ lạnh có thịt heo, rau muống. Gợi ý mâm tối mai rồi mở thực đơn")
+        assertTrue(suggested.suggestions.isNotEmpty())
+        assertTrue(suggested.actions.isEmpty())
     }
 
     @Test fun weekPlanClaimedInTextIsPlannedByTheApp() {
@@ -59,6 +66,29 @@ class AssistantServiceTest {
         assertTrue(swaps.isNotEmpty() && swaps.all { it.date in day..day.plusDays(6) })
         // Other text-only answers stay as the model wrote them.
         assertEquals("Bạn muốn trưa hay tối?", ask(AssistantModelReply(text = "Bạn muốn trưa hay tối?"), "Ngày mai mình muốn ăn canh chua cá").text)
+        // Medical safety replies and clarifying questions must never be overwritten by weekPlanFallback.
+        val medicalText = "Bạn nên hỏi bác sĩ trước. Bạn muốn bật ưu tiên ít đường không?"
+        val medical = ask(AssistantModelReply(text = medicalText), "Lên thực đơn cả tuần cho nhà có bà bị tiểu đường")
+        assertEquals(medicalText, medical.text)
+        assertTrue(medical.actions.isEmpty())
+        val clarify = ask(AssistantModelReply(text = "Nhà mình muốn ưu tiên món ít dầu mỡ hay món mềm?"), "Lên thực đơn cả tuần cho nhà mình")
+        assertTrue(clarify.actions.isEmpty())
+        // Constrained whole-week requests are not silently planned without their time/cost/diet constraints.
+        val fastText = "Mình sẽ ưu tiên món nhanh nhé."
+        val constrained = ask(AssistantModelReply(text = fastText), "Lên thực đơn cả tuần, nấu nhanh dưới 30 phút")
+        assertEquals(fastText, constrained.text)
+        assertTrue(constrained.actions.isEmpty())
+    }
+
+    @Test fun offlineFallbackStillAppliesMedicalAdviceAndOpenScreenGuards() = runBlocking {
+        val service = AssistantService(engine, null)
+        val medical = service.ask("Bà nhà mình bị tiểu đường", emptyList(), AssistantTestCatalog.context())
+        assertEquals(AssistantSource.LOCAL, medical.source)
+        assertTrue(medical.text, medical.text.contains(AssistantService.MEDICAL_ADVICE))
+
+        val open = service.ask("Mở danh sách đi chợ", emptyList(), AssistantTestCatalog.context())
+        assertEquals(AssistantSource.LOCAL, open.source)
+        assertEquals(listOf(Screen.SHOPPING), open.actions.filter { it.type == AssistantActionType.navigate }.map { it.screen })
     }
 
     @Test fun foodPreferenceWithoutConditionGetsNoMedicalNote() {

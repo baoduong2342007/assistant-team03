@@ -43,6 +43,22 @@ class EmailAccountTest {
         // Google results still come back as Google.
         val google = AccountProfile(mode = AuthMode.GOOGLE, uid = "g1", email = "g@gmail.com")
         assertEquals(AuthMode.GOOGLE, AccountSessionLogic.applyAuthResult(state, AuthResult.SignedIn(google), false).state.account.mode)
+        // Family screen email modal (fromWelcome = false, inlineError = true) shows errors inline and signs in directly.
+        val modalError = AccountSessionLogic.applyAuthResult(state, AuthResult.Error("Email hoặc mật khẩu chưa đúng."), fromWelcome = false, inlineError = true)
+        assertEquals("Email hoặc mật khẩu chưa đúng.", modalError.authError)
+        assertNull(modalError.message)
+        val modalSignedIn = AccountSessionLogic.applyAuthResult(state, AuthResult.SignedIn(email), fromWelcome = false, inlineError = true)
+        assertEquals(email, modalSignedIn.state.account)
+        assertNull(modalSignedIn.pendingWelcomeAccount)
+        assertNull(modalSignedIn.authError)
+    }
+
+    @Test fun refreshResultCarriesErrorsSeparatelyFromUnverifiedProfile() {
+        val error: AccountRefreshResult = AccountRefreshResult.Error(GoogleAuthManager.EMAIL_NETWORK_MESSAGE)
+        assertTrue(error is AccountRefreshResult.Error)
+        assertEquals(GoogleAuthManager.EMAIL_NETWORK_MESSAGE, (error as AccountRefreshResult.Error).message)
+        val loaded: AccountRefreshResult = AccountRefreshResult.Loaded(email)
+        assertEquals(email, (loaded as AccountRefreshResult.Loaded).profile)
     }
 
     @Test fun emailErrorsAreExplainedInVietnameseWithoutRevealingAccounts() {

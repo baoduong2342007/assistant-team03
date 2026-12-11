@@ -43,6 +43,11 @@ sealed interface AuthResult {
     data class Error(val message: String) : AuthResult
 }
 
+sealed interface AccountRefreshResult {
+    data class Loaded(val profile: AccountProfile?) : AccountRefreshResult
+    data class Error(val message: String) : AccountRefreshResult
+}
+
 interface AuthGateway {
     suspend fun signInWithGoogle(activity: FragmentActivity): AuthResult
     suspend fun signOut(context: Context)
@@ -64,6 +69,7 @@ internal object AccountSessionLogic {
         current: PlannerState,
         result: AuthResult,
         fromWelcome: Boolean,
+        inlineError: Boolean = fromWelcome,
     ): AccountTransition = when (result) {
         is AuthResult.SignedIn -> {
             val clean = result.account.copy(
@@ -76,8 +82,8 @@ internal object AccountSessionLogic {
                 val err = GoogleAuthManager.GENERIC_ERROR_MESSAGE
                 AccountTransition(
                     state = current,
-                    authError = if (fromWelcome) err else null,
-                    message = if (fromWelcome) null else err,
+                    authError = if (inlineError) err else null,
+                    message = if (inlineError) null else err,
                 )
             } else if (fromWelcome) {
                 // Keep state.account as GUEST on disk until WelcomeSetup finishes, so killing the app mid-setup
@@ -101,8 +107,8 @@ internal object AccountSessionLogic {
         AuthResult.Cancelled -> AccountTransition(state = current)
         is AuthResult.Error -> AccountTransition(
             state = current,
-            authError = if (fromWelcome) result.message else null,
-            message = if (fromWelcome) null else result.message,
+            authError = if (inlineError) result.message else null,
+            message = if (inlineError) null else result.message,
         )
     }
 
@@ -324,12 +330,16 @@ object GoogleAuthManager : AuthGateway {
             }
         }
 
-    /** Creates an email account, then sends the verification email without blocking the sign-in. */
+    /** Creates an email account, then dispatches the verification email without blocking the sign-in. */
     suspend fun signUpWithEmail(context: Context, email: String, password: String, shouldProceed: () -> Boolean): AuthResult =
         emailAuth(context) {
             runSerializedSignIn(shouldProceed) {
                 FirebaseAuth.getInstance().createUserWithEmailAndPassword(email.trim(), password).awaitTask().user
-            }?.also { user -> runCatching { user.sendEmailVerification().awaitTask() } }
+            }?.also { user ->
+                user.sendEmailVerification().addOnFailureListener { error ->
+                    if (BuildConfig.DEBUG) Log.w(TAG, "Verification email dispatch failed: ${error.javaClass.simpleName}")
+                }
+            }
         }
 
     /**
@@ -356,12 +366,19 @@ object GoogleAuthManager : AuthGateway {
         } catch (error: Exception) { emailErrorMessage(error) }
     }
 
-    /** Reloads the signed-in user, so a verification done in the mail app shows up. */
-    suspend fun refreshAccount(context: Context): AccountProfile? {
-        if (!isFirebaseAvailable(context)) return null
-        val user = FirebaseAuth.getInstance().currentUser ?: return null
-        runCatching { user.reload().awaitTask() }
-        return FirebaseAuth.getInstance().currentUser?.let(::profileOf)
+    /** Reloads the signed-in user, so a verification done in the mail app shows up; surfaces network/auth errors. */
+    suspend fun refreshAccount(context: Context): AccountRefreshResult {
+        if (!isFirebaseAvailable(context)) return AccountRefreshResult.Error(EMAIL_NOT_CONFIGURED_MESSAGE)
+        val user = FirebaseAuth.getInstance().currentUser ?: return AccountRefreshResult.Loaded(null)
+        return try {
+            user.reload().awaitTask()
+            AccountRefreshResult.Loaded(FirebaseAuth.getInstance().currentUser?.let(::profileOf))
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            if (BuildConfig.DEBUG) Log.w(TAG, "Account reload failed: ${(error as? FirebaseAuthException)?.errorCode ?: error.javaClass.simpleName}")
+            AccountRefreshResult.Error(emailErrorMessage(error))
+        }
     }
 
     private suspend fun emailAuth(context: Context, exchange: suspend () -> FirebaseUser?): AuthResult {

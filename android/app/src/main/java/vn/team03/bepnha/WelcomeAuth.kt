@@ -33,6 +33,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Email
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material3.*
@@ -94,32 +95,51 @@ private enum class AuthMethod { NONE, EMAIL, GOOGLE }
 @Composable fun WelcomeAuth(
     vm: PlannerViewModel,
     actions: NativeActions,
-    onGoogle: () -> Unit,
-    onGuest: () -> Unit,
+    onGoogle: () -> Unit = {},
+    onGuest: () -> Unit = {},
+    fromWelcome: Boolean = true,
+    showGoogle: Boolean = true,
+    showGuest: Boolean = true,
+    onClose: (() -> Unit)? = null,
 ) {
     var page by rememberSaveable { mutableStateOf(AuthPage.LOGIN) }
     var email by rememberSaveable { mutableStateOf("") }
     var method by rememberSaveable { mutableStateOf(AuthMethod.NONE) }
-    if (!vm.authBusy && method != AuthMethod.NONE) method = AuthMethod.NONE
-    BackHandler(enabled = page == AuthPage.FORGOT || page == AuthPage.SENT) {
-        page = if (page == AuthPage.SENT) AuthPage.FORGOT else AuthPage.LOGIN
-    }
+    LaunchedEffect(vm.authBusy) { if (!vm.authBusy && method != AuthMethod.NONE) method = AuthMethod.NONE }
     // A sign-in error belongs to the step that produced it; moving to another tab or step clears it.
     val go: (AuthPage) -> Unit = { next ->
-        if (next != page) vm.clearAuthError()
-        page = next
+        if (!vm.authBusy) {
+            if (next != page) vm.clearAuthError()
+            page = next
+        }
+    }
+    BackHandler(enabled = !vm.authBusy && (page == AuthPage.FORGOT || page == AuthPage.SENT)) {
+        go(if (page == AuthPage.SENT) AuthPage.FORGOT else AuthPage.LOGIN)
     }
     val submitEmail: (Boolean, String) -> Unit = { signUp, password ->
         val token = vm.onGoogleSignInStarted()
         if (token != null) {
             method = AuthMethod.EMAIL
-            actions.emailAuth(signUp, email.trim(), password) { result -> vm.onGoogleSignInResult(result, fromWelcome = true, token = token) }
+            actions.emailAuth(signUp, email.trim(), password) { result ->
+                vm.onGoogleSignInResult(result, fromWelcome = fromWelcome, token = token, inlineError = true)
+            }
         }
     }
-    Column(Modifier.fillMaxSize()) {
+    Column(Modifier.fillMaxSize().background(if (onClose != null) KitchenGreen else Color.Transparent)) {
         // The family-meal photo behind stays visible as a short header, like the family setup step.
-        Box(Modifier.fillMaxWidth().height(if (page == AuthPage.LOGIN || page == AuthPage.SIGNUP) 168.dp else 96.dp)
-            .background(KitchenGreen.copy(alpha = 0.6f)).statusBarsPadding()) {
+        val headerHeight = if (onClose != null) 96.dp else if (page == AuthPage.LOGIN || page == AuthPage.SIGNUP) 168.dp else 96.dp
+        Box(Modifier.fillMaxWidth().height(headerHeight)
+            .background(if (onClose != null) KitchenGreen else KitchenGreen.copy(alpha = 0.6f)).statusBarsPadding()) {
+            if (onClose != null) {
+                IconButton(
+                    onClick = { if (!vm.authBusy) onClose() },
+                    enabled = !vm.authBusy,
+                    modifier = Modifier.align(Alignment.CenterStart).padding(start = 8.dp).testTag("auth-close"),
+                    colors = IconButtonDefaults.iconButtonColors(containerColor = Color.Black.copy(alpha = 0.22f), contentColor = Color.White),
+                ) {
+                    Icon(Icons.Outlined.Close, "Đóng", Modifier.size(20.dp))
+                }
+            }
             Row(Modifier.align(Alignment.Center), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Box(Modifier.size(40.dp).background(Color.White, CircleShape), contentAlignment = Alignment.Center) {
                     KitchenIcon(KitchenGlyph.BOWL, Modifier.size(22.dp), KitchenGreen)
@@ -147,7 +167,7 @@ private enum class AuthMethod { NONE, EMAIL, GOOGLE }
                         AuthPage.SENT -> SentPage(email, actions, onBack = { go(AuthPage.FORGOT) }, onDone = { go(AuthPage.LOGIN) })
                         else -> {
                             // The tab bar stays put; only the form below slides, towards the tab that was picked.
-                            AuthTabs(page == AuthPage.SIGNUP, go)
+                            AuthTabs(page == AuthPage.SIGNUP, enabled = !vm.authBusy, go)
                             AnimatedContent(
                                 targetState = page == AuthPage.SIGNUP,
                                 transitionSpec = {
@@ -165,6 +185,7 @@ private enum class AuthMethod { NONE, EMAIL, GOOGLE }
                                     CredentialsPage(
                                         vm = vm, signUp = signUp, email = email, onEmail = { email = it },
                                         emailBusy = method == AuthMethod.EMAIL, googleBusy = method == AuthMethod.GOOGLE,
+                                        showGoogle = showGoogle, showGuest = showGuest,
                                         onTab = go,
                                         onSubmit = { password -> submitEmail(signUp, password) },
                                         onForgot = { go(AuthPage.FORGOT) },
@@ -188,14 +209,17 @@ private enum class AuthMethod { NONE, EMAIL, GOOGLE }
     onEmail: (String) -> Unit,
     emailBusy: Boolean,
     googleBusy: Boolean,
+    showGoogle: Boolean,
+    showGuest: Boolean,
     onTab: (AuthPage) -> Unit,
     onSubmit: (String) -> Unit,
     onForgot: () -> Unit,
     onGoogle: () -> Unit,
     onGuest: () -> Unit,
 ) {
-    var password by rememberSaveable(signUp) { mutableStateOf("") }
-    var confirm by rememberSaveable(signUp) { mutableStateOf("") }
+    // Keep plaintext passwords in process memory only — never serialize them to SavedInstanceState Bundle.
+    var password by remember(signUp) { mutableStateOf("") }
+    var confirm by remember(signUp) { mutableStateOf("") }
     var tried by rememberSaveable(signUp) { mutableStateOf(false) }
     val focus = LocalFocusManager.current
     val busy = vm.authBusy
@@ -242,8 +266,8 @@ private enum class AuthMethod { NONE, EMAIL, GOOGLE }
             KeyboardType.Password, ImeAction.Done, password = true, tag = "auth-confirm") { submit() }
     } else {
         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
-            TextButton(onClick = onForgot, modifier = Modifier.heightIn(min = 48.dp).testTag("auth-forgot")) {
-                Text("Quên mật khẩu?", color = KitchenGreen, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+            TextButton(onClick = onForgot, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp).testTag("auth-forgot")) {
+                Text("Quên mật khẩu?", color = if (busy) TabInactive else KitchenGreen, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
             }
         }
     }
@@ -251,7 +275,7 @@ private enum class AuthMethod { NONE, EMAIL, GOOGLE }
         Spacer(Modifier.height(12.dp))
         AuthBanner(message, tag = "welcome-auth-error")
         if (signUp && message.contains("đã có tài khoản")) {
-            TextButton(onClick = { onTab(AuthPage.LOGIN) }, modifier = Modifier.heightIn(min = 48.dp)) {
+            TextButton(onClick = { onTab(AuthPage.LOGIN) }, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)) {
                 Text("Chuyển sang Đăng nhập", color = KitchenGreen, fontWeight = FontWeight.SemiBold)
             }
         }
@@ -259,55 +283,61 @@ private enum class AuthMethod { NONE, EMAIL, GOOGLE }
     Spacer(Modifier.height(if (signUp) 24.dp else 12.dp))
     PrimaryAuthButton(if (signUp) "Tạo tài khoản" else "Đăng nhập", busy = emailBusy, enabled = !busy && !vm.wipeInProgress,
         busyText = if (signUp) "Đang tạo tài khoản…" else "Đang đăng nhập…", tag = "auth-submit", onClick = submit)
-    Spacer(Modifier.height(28.dp))
-    Row(Modifier.fillMaxWidth().padding(horizontal = 40.dp), verticalAlignment = Alignment.CenterVertically) {
-        HorizontalDivider(Modifier.weight(1f), thickness = 1.5.dp, color = FieldBorder)
-        Text("hoặc", Modifier.padding(horizontal = 16.dp), color = TabInactive, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
-        HorizontalDivider(Modifier.weight(1f), thickness = 1.5.dp, color = FieldBorder)
+    if (showGoogle || showGuest) {
+        Spacer(Modifier.height(28.dp))
+        Row(Modifier.fillMaxWidth().padding(horizontal = 40.dp), verticalAlignment = Alignment.CenterVertically) {
+            HorizontalDivider(Modifier.weight(1f), thickness = 1.5.dp, color = FieldBorder)
+            Text("hoặc", Modifier.padding(horizontal = 16.dp), color = TabInactive, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+            HorizontalDivider(Modifier.weight(1f), thickness = 1.5.dp, color = FieldBorder)
+        }
+        Spacer(Modifier.height(24.dp))
     }
-    Spacer(Modifier.height(24.dp))
-    OutlinedButton(
-        onClick = onGoogle,
-        enabled = !busy && !vm.wipeInProgress,
-        shape = FieldShape,
-        border = BorderStroke(2.dp, FieldBorder),
-        colors = ButtonDefaults.outlinedButtonColors(contentColor = KitchenInk),
-        modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag("welcome-login"),
-    ) {
-        if (googleBusy) {
-            CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = KitchenGreen)
-            Spacer(Modifier.width(10.dp))
-            Text(if (vm.authSigningOut) "Đang đăng xuất…" else "Đang đăng nhập…", fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
-        } else {
-            // The template draws its 24dp Google mark from a padded image; this keeps the same visible size.
-            Box(Modifier.size(24.dp).clip(RoundedCornerShape(2.dp)), contentAlignment = Alignment.Center) {
-                Image(painterResource(R.drawable.ic_google), null, Modifier.requiredSize(27.7.dp))
+    if (showGoogle) {
+        OutlinedButton(
+            onClick = onGoogle,
+            enabled = !busy && !vm.wipeInProgress,
+            shape = FieldShape,
+            border = BorderStroke(2.dp, FieldBorder),
+            colors = ButtonDefaults.outlinedButtonColors(contentColor = KitchenInk),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag("welcome-login"),
+        ) {
+            if (googleBusy) {
+                CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = KitchenGreen)
+                Spacer(Modifier.width(10.dp))
+                Text(if (vm.authSigningOut) "Đang đăng xuất…" else "Đang đăng nhập…", fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+            } else {
+                // The template draws its 24dp Google mark from a padded image; this keeps the same visible size.
+                Box(Modifier.size(24.dp).clip(RoundedCornerShape(2.dp)), contentAlignment = Alignment.Center) {
+                    Image(painterResource(R.drawable.ic_google), null, Modifier.requiredSize(27.7.dp))
+                }
+                Spacer(Modifier.width(10.dp))
+                Text("Tiếp tục với Google", fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
             }
-            Spacer(Modifier.width(10.dp))
-            Text("Tiếp tục với Google", fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
         }
     }
-    Spacer(Modifier.height(16.dp))
-    // Right under Google and outlined the same way, so it reads as something to tap, not a caption.
-    OutlinedButton(
-        onClick = onGuest,
-        enabled = !busy,
-        shape = FieldShape,
-        border = BorderStroke(2.dp, FieldBorder),
-        colors = ButtonDefaults.outlinedButtonColors(contentColor = KitchenInk),
-        modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag("welcome-guest"),
-    ) {
-        Icon(Icons.Outlined.Person, null, Modifier.size(22.dp), tint = KitchenMuted)
-        Spacer(Modifier.width(10.dp))
-        Text("Dùng thử không cần tài khoản", fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+    if (showGuest) {
+        if (showGoogle) Spacer(Modifier.height(16.dp))
+        // Right under Google and outlined the same way, so it reads as something to tap, not a caption.
+        OutlinedButton(
+            onClick = onGuest,
+            enabled = !busy,
+            shape = FieldShape,
+            border = BorderStroke(2.dp, FieldBorder),
+            colors = ButtonDefaults.outlinedButtonColors(contentColor = KitchenInk),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag("welcome-guest"),
+        ) {
+            Icon(Icons.Outlined.Person, null, Modifier.size(22.dp), tint = KitchenMuted)
+            Spacer(Modifier.width(10.dp))
+            Text("Dùng thử không cần tài khoản", fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+        }
     }
     Spacer(Modifier.height(24.dp))
     val switchText = buildAnnotatedString {
         withStyle(SpanStyle(color = KitchenMuted)) { append(if (signUp) "Đã có tài khoản? " else "Chưa có tài khoản? ") }
-        withStyle(SpanStyle(color = KitchenGreen)) { append(if (signUp) "Đăng nhập" else "Đăng ký") }
+        withStyle(SpanStyle(color = if (busy) TabInactive else KitchenGreen)) { append(if (signUp) "Đăng nhập" else "Đăng ký") }
     }
     Text(switchText, Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
-        .clickable(role = Role.Button) { onTab(if (signUp) AuthPage.LOGIN else AuthPage.SIGNUP) }
+        .clickable(enabled = !busy, role = Role.Button) { onTab(if (signUp) AuthPage.LOGIN else AuthPage.SIGNUP) }
         .heightIn(min = 48.dp).wrapContentHeight().testTag("auth-switch"),
         textAlign = TextAlign.Center, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
 }
@@ -352,7 +382,7 @@ internal object PasswordRules {
 }
 
 /** "Đăng nhập | Đăng ký": the active tab is green and underlined, as in the template. */
-@Composable private fun AuthTabs(signUp: Boolean, onTab: (AuthPage) -> Unit) {
+@Composable private fun AuthTabs(signUp: Boolean, enabled: Boolean, onTab: (AuthPage) -> Unit) {
     val motion = rememberMotionEnabled()
     val indicator by animateFloatAsState(if (signUp) 1f else 0f, if (motion) tween(220, easing = KitchenFastEase) else tween(0), label = "auth tab")
     Row(Modifier.fillMaxWidth().selectableGroup().drawBehind {
@@ -364,7 +394,7 @@ internal object PasswordRules {
         listOf(AuthPage.LOGIN to "Đăng nhập", AuthPage.SIGNUP to "Đăng ký").forEach { (tab, label) ->
             val active = (tab == AuthPage.SIGNUP) == signUp
             val color by animateColorAsState(if (active) KitchenGreen else TabInactive, tween(180), label = "auth tab text")
-            Box(Modifier.weight(1f).heightIn(min = 52.dp).selectable(active, role = Role.Tab) { onTab(tab) }
+            Box(Modifier.weight(1f).heightIn(min = 52.dp).selectable(active, enabled = enabled, role = Role.Tab) { onTab(tab) }
                 .testTag(if (tab == AuthPage.LOGIN) "auth-tab-login" else "auth-tab-signup"), contentAlignment = Alignment.Center) {
                 Text(label, color = color, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
             }
@@ -411,8 +441,12 @@ internal object PasswordRules {
                         field()
                     }
                     if (password) IconButton(onClick = { visible = !visible }, modifier = Modifier.size(48.dp)) {
-                        Icon(painterResource(R.drawable.ic_eye_crossed), if (visible) "Ẩn mật khẩu" else "Hiện mật khẩu", Modifier.size(20.dp),
-                            tint = if (visible) KitchenGreen else Color(0xFFB5B5B5))
+                        Icon(
+                            painterResource(if (visible) R.drawable.ic_eye else R.drawable.ic_eye_crossed),
+                            if (visible) "Ẩn mật khẩu" else "Hiện mật khẩu",
+                            Modifier.size(20.dp),
+                            tint = if (visible) KitchenGreen else Color(0xFFB5B5B5),
+                        )
                     }
                 }
             },
@@ -463,6 +497,8 @@ internal object PasswordRules {
     var tried by rememberSaveable { mutableStateOf(false) }
     var sending by remember { mutableStateOf(false) }
     var failure by rememberSaveable { mutableStateOf<String?>(null) }
+    var alive by remember { mutableStateOf(true) }
+    DisposableEffect(Unit) { onDispose { alive = false } }
     val focus = LocalFocusManager.current
     val valid = Patterns.EMAIL_ADDRESS.matcher(email.trim()).matches()
     val send = {
@@ -472,6 +508,7 @@ internal object PasswordRules {
             sending = true
             failure = null
             actions.sendPasswordReset(email.trim()) { error ->
+                if (!alive) return@sendPasswordReset
                 sending = false
                 if (error == null) onSent() else failure = error
             }
@@ -492,6 +529,8 @@ internal object PasswordRules {
     var wait by rememberSaveable { mutableIntStateOf(RESEND_SECONDS) }
     var resending by remember { mutableStateOf(false) }
     var note by rememberSaveable { mutableStateOf<String?>(null) }
+    var alive by remember { mutableStateOf(true) }
+    DisposableEffect(Unit) { onDispose { alive = false } }
     LaunchedEffect(wait) { if (wait > 0) { delay(1_000); wait-- } }
     StepHeader("Kiểm tra email", "", onBack)
     // Same wording whether or not the address has an account, so the screen never reveals who is registered.
@@ -520,6 +559,7 @@ internal object PasswordRules {
             onClick = {
                 resending = true
                 actions.sendPasswordReset(email.trim()) { error ->
+                    if (!alive) return@sendPasswordReset
                     resending = false
                     note = error ?: "Đã gửi lại. Bạn xem cả mục Thư rác nhé."
                     if (error == null) wait = RESEND_SECONDS

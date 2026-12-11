@@ -37,6 +37,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import java.time.LocalDate
 import java.time.LocalTime
 
@@ -363,7 +365,7 @@ import java.time.LocalTime
                     modifier = Modifier.heightIn(min = 48.dp).testTag("account-verify-resend"),
                 ) { Text(if (sending) "Đang gửi…" else "Gửi lại thư") }
                 TextButton(
-                    onClick = { checking = true; actions.refreshAccount { profile -> checking = false; vm.onAccountRefreshed(profile) } },
+                    onClick = { checking = true; actions.refreshAccount { result -> checking = false; vm.onAccountRefreshed(result) } },
                     enabled = !checking,
                     modifier = Modifier.heightIn(min = 48.dp).testTag("account-verify-check"),
                 ) { Text(if (checking) "Đang kiểm tra…" else "Tôi đã xác minh") }
@@ -376,7 +378,11 @@ import java.time.LocalTime
     val account = vm.state.account
     var confirmSignOut by rememberSaveable { mutableStateOf(false) }
     var confirmDeleteCloud by rememberSaveable { mutableStateOf(false) }
+    var showEmailAuth by rememberSaveable { mutableStateOf(false) }
     val signingOut = vm.authSigningOut
+    LaunchedEffect(account.isSignedIn) {
+        if (account.isSignedIn && showEmailAuth) showEmailAuth = false
+    }
 
     KitchenCard(Modifier.testTag("account-card")) {
         Row(
@@ -462,7 +468,7 @@ import java.time.LocalTime
             }
         } else {
             Text(
-                "Đăng nhập bằng Gmail để đồng bộ thực đơn, dị ứng, món đã lưu và trò chuyện giữa các máy. Thực đơn hiện tại trên máy vẫn được giữ nguyên.",
+                "Đăng nhập bằng Gmail hoặc Email để đồng bộ thực đơn, dị ứng, món đã lưu và trò chuyện giữa các máy. Thực đơn hiện tại trên máy vẫn được giữ nguyên.",
                 style = MaterialTheme.typography.bodyLarge,
                 color = KitchenMuted,
             )
@@ -476,7 +482,7 @@ import java.time.LocalTime
                 enabled = !vm.authBusy && !vm.wipeInProgress,
                 modifier = Modifier.fillMaxWidth().testTag("account-google-signin"),
             ) {
-                if (vm.authBusy) {
+                if (vm.authBusy && !showEmailAuth) {
                     CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = Color.White)
                     Spacer(Modifier.width(10.dp))
                     Text("Đang đăng nhập…", style = MaterialTheme.typography.bodyLarge)
@@ -484,6 +490,40 @@ import java.time.LocalTime
                     Text("Đăng nhập bằng Gmail", style = MaterialTheme.typography.bodyLarge)
                 }
             }
+            KitchenOutlinedButton(
+                onClick = {
+                    vm.clearAuthError()
+                    showEmailAuth = true
+                },
+                enabled = !vm.authBusy && !vm.wipeInProgress,
+                modifier = Modifier.fillMaxWidth().testTag("account-email-signin"),
+            ) {
+                Text("Đăng nhập / Đăng ký bằng Email", style = MaterialTheme.typography.bodyLarge)
+            }
+        }
+    }
+
+    if (showEmailAuth && !account.isSignedIn) {
+        Dialog(
+            onDismissRequest = {
+                if (!vm.authBusy) {
+                    vm.clearAuthError()
+                    showEmailAuth = false
+                }
+            },
+            properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnBackPress = !vm.authBusy, dismissOnClickOutside = false),
+        ) {
+            WelcomeAuth(
+                vm = vm,
+                actions = actions,
+                fromWelcome = false,
+                showGoogle = false,
+                showGuest = false,
+                onClose = {
+                    vm.clearAuthError()
+                    showEmailAuth = false
+                },
+            )
         }
     }
 
@@ -510,7 +550,7 @@ import java.time.LocalTime
                             actions.signOutGoogle { vm.signOutAccount(token) }
                         }
                     },
-                    modifier = Modifier.heightIn(min = 48.dp),
+                    modifier = Modifier.heightIn(min = 48.dp).testTag("account-sign-out-confirm"),
                 ) { Text("Đăng xuất", color = DietConflictInk) }
             },
         )

@@ -82,9 +82,13 @@ import androidx.compose.ui.unit.dp
     }
     val results = remember(catalog, query, category, diet, mealKey, personal) {
         val inCategory = catalog.filter { category == null || it.kind.name == category }
-        // Best match first; among equally good matches, dishes that fit the family's diet come first.
+        // Best text match first; among equal text matches, dishes fitting the family's diet come before personal boosts.
         vm.engine.search.search(query, inCategory, personal = personal)
-            .sortedWith(compareByDescending<RecipeMatch> { it.score }.thenBy { vm.assessRecipe(it.recipe).blocked })
+            .sortedWith(
+                compareByDescending<RecipeMatch> { it.relevance }
+                    .thenBy { vm.assessRecipe(it.recipe).blocked }
+                    .thenByDescending { it.personalBonus },
+            )
             .map { it.recipe }
     }
     val keyboard = LocalSoftwareKeyboardController.current
@@ -96,13 +100,15 @@ import androidx.compose.ui.unit.dp
     val motion = rememberMotionEnabled()
     val selectCategory: (String?) -> Unit = { value -> vm.selectTodayCategory(value); keyboard?.hide(); scope.launch { scroll.scrollToItem(0) } }
     val browseAll = { vm.browseAllRecipes(); keyboard?.hide(); scope.launch { scroll.scrollToItem(0) }; Unit }
+    var wasBrowsing by remember { mutableStateOf(browsing) }
     LaunchedEffect(browsing) {
-        if (!browsing) {
+        if (wasBrowsing && !browsing) {
             keyboard?.hide()
             // Drop focus so tapping the search bar again re-enters search mode.
             focusManager.clearFocus()
             scroll.scrollToItem(0)
         }
+        wasBrowsing = browsing
     }
     // The home header's green band shrinks away and the card settles a little lower as search opens.
     val bandHeight by animateDpAsState(if (browsing) 0.dp else 32.dp, tween(240, easing = KitchenFastEase), label = "search band")

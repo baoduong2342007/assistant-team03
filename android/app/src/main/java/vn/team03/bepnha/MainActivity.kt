@@ -60,7 +60,7 @@ data class NativeActions(
     val sendPasswordReset: (email: String, onDone: (String?) -> Unit) -> Unit = { _, onDone -> onDone(GoogleAuthManager.EMAIL_NOT_CONFIGURED_MESSAGE) },
     val sendEmailVerification: (onDone: (String?) -> Unit) -> Unit = { it(GoogleAuthManager.EMAIL_NOT_CONFIGURED_MESSAGE) },
     /** Reloads the signed-in account, e.g. after the email was verified in the mail app. */
-    val refreshAccount: (onResult: (AccountProfile?) -> Unit) -> Unit = { it(null) },
+    val refreshAccount: (onResult: (AccountRefreshResult) -> Unit) -> Unit = { it(AccountRefreshResult.Loaded(null)) },
 )
 
 /** Entirely native Android entry point. UI is rendered by Jetpack Compose. */
@@ -157,11 +157,12 @@ class MainActivity : FragmentActivity() {
             },
             emailAuth = { signUp, email, password, onResult ->
                 val capturedEpoch = planner.currentAuthEpoch()
-                lifecycleScope.launch {
+                val appContext = applicationContext
+                planner.launchAuthTask {
                     val proceed = { planner.isAuthEpochActive(capturedEpoch) }
                     val result = try {
-                        if (signUp) GoogleAuthManager.signUpWithEmail(applicationContext, email, password, proceed)
-                        else GoogleAuthManager.signInWithEmail(applicationContext, email, password, proceed)
+                        if (signUp) GoogleAuthManager.signUpWithEmail(appContext, email, password, proceed)
+                        else GoogleAuthManager.signInWithEmail(appContext, email, password, proceed)
                     } catch (cancelled: CancellationException) {
                         onResult(AuthResult.Cancelled)
                         throw cancelled
@@ -170,13 +171,16 @@ class MainActivity : FragmentActivity() {
                 }
             },
             sendPasswordReset = { email, onDone ->
-                lifecycleScope.launch { onDone(GoogleAuthManager.sendPasswordReset(applicationContext, email)) }
+                val appContext = applicationContext
+                planner.launchAuthTask { onDone(GoogleAuthManager.sendPasswordReset(appContext, email)) }
             },
             sendEmailVerification = { onDone ->
-                lifecycleScope.launch { onDone(GoogleAuthManager.sendEmailVerification(applicationContext)) }
+                val appContext = applicationContext
+                planner.launchAuthTask { onDone(GoogleAuthManager.sendEmailVerification(appContext)) }
             },
             refreshAccount = { onResult ->
-                lifecycleScope.launch { onResult(GoogleAuthManager.refreshAccount(applicationContext)) }
+                val appContext = applicationContext
+                planner.launchAuthTask { onResult(GoogleAuthManager.refreshAccount(appContext)) }
             },
         )
         if (planner.state.security.screenProtectionEnabled) window.setFlags(FLAG_SECURE, FLAG_SECURE)

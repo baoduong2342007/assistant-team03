@@ -53,6 +53,13 @@ class AssistantLinksTest {
         assertFalse(AssistantLinks.requested("Bắt đầu nấu được không", action(AssistantActionType.start_cook_along)))
     }
 
+    @Test fun negatedCommandsNeverOpenAScreen() {
+        assertFalse(AssistantLinks.requested("Đừng mở danh sách đi chợ", open(Screen.SHOPPING)))
+        assertFalse(AssistantLinks.requested("Khỏi mở thực đơn", open(Screen.PLAN)))
+        assertFalse(AssistantLinks.requested("Thôi đừng đóng trợ lý", action(AssistantActionType.close_assistant)))
+        assertFalse(AssistantLinks.requested("Đừng bắt đầu nấu vội", action(AssistantActionType.start_cook_along)))
+    }
+
     @Test fun plainRequestsOpenTheScreenAtOnce() {
         assertTrue(AssistantLinks.requested("Mở thực đơn bữa này", open(Screen.PLAN)))
         assertTrue(AssistantLinks.requested("mo danh sach di cho", open(Screen.SHOPPING)))

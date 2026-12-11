@@ -73,6 +73,36 @@ class RecipeSearchTest {
         assertTrue("Canh chua cá" in names("khóm"))
     }
 
+    @Test fun threeWordSynonymMatchesAndComDoesNotMatchPorridgeViaRice() {
+        val broccoli = names("súp lơ xanh", prefix = false)
+        assertTrue(broccoli.toString(), broccoli.any { "bông cải" in it.lowercase() })
+        val com = names("cơm", prefix = false)
+        assertFalse(com.toString(), com.any { it.lowercase().startsWith("cháo") || it.lowercase().startsWith("xôi") })
+    }
+
+    @Test fun relevanceAndPersonalBonusStaySeparateForDietSafeSorting() {
+        val dishes = engine.search.search("canh", catalog, prefixLastWord = false)
+        assertTrue(dishes.size >= 2)
+        val blockedCandidate = dishes.last().recipe
+        val boosted = engine.search.search(
+            "canh",
+            catalog,
+            prefixLastWord = false,
+            personal = SearchPersonalization(favorites = setOf(blockedCandidate.id), cookCounts = mapOf(blockedCandidate.id to 5)),
+        )
+        val target = boosted.single { it.recipe.id == blockedCandidate.id }
+        assertTrue(target.personalBonus > 0)
+        assertEquals(target.score - target.personalBonus, target.relevance)
+        // Sorting by relevance -> blocked -> personalBonus keeps safe dishes ahead of a boosted blocked dish.
+        val sorted = boosted.sortedWith(
+            compareByDescending<RecipeMatch> { it.relevance }
+                .thenBy { it.recipe.id == blockedCandidate.id }
+                .thenByDescending { it.personalBonus },
+        )
+        val sameRelevance = sorted.filter { it.relevance == target.relevance }
+        assertEquals(blockedCandidate.id, sameRelevance.last().recipe.id)
+    }
+
     @Test fun directMatchesOutrankSynonymMatches() {
         val scored = engine.search.search("heo", catalog)
         val viaSynonym = scored.single { it.recipe.name == "Thịt kho trứng" }

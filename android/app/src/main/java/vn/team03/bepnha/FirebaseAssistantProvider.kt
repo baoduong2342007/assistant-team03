@@ -49,6 +49,7 @@ class FirebaseAssistantProvider(
     }
 
     @Volatile private var warmedAt = 0L
+    private val warmUpInFlight = java.util.concurrent.atomic.AtomicBoolean(false)
 
     /**
      * Called when the chat opens, while the user is still typing. Besides the App Check token, one tiny
@@ -56,14 +57,32 @@ class FirebaseAssistantProvider(
      * otherwise waited ~4.3 s for its first words against ~1.6 s once warm.
      */
     suspend fun warmUp() {
-        if (BuildConfig.DEBUG && BuildConfig.FIREBASE_CONFIGURED) {
+        if (!BuildConfig.DEBUG || !BuildConfig.FIREBASE_CONFIGURED) return
+        if (!warmUpInFlight.compareAndSet(false, true)) return
+        try {
             model
-            runCatching { FirebaseCalls.checkAppToken() }
-            // Idle connections close after a while, so warm again when the chat reopens later.
-            if (System.currentTimeMillis() - warmedAt > WARM_CONNECTION_MS) runCatching {
-                withTimeout(WARM_UP_TIMEOUT_MS) { model.countTokens("Xin chào") }
-                warmedAt = System.currentTimeMillis()
+            try {
+                FirebaseCalls.checkAppToken()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Best-effort warm-up; the real turn will classify and surface any auth error.
             }
+            // Idle connections close after a while, so warm again when the chat reopens later.
+            if (System.currentTimeMillis() - warmedAt > WARM_CONNECTION_MS) {
+                try {
+                    withTimeout(WARM_UP_TIMEOUT_MS) { model.countTokens("Xin chào") }
+                    warmedAt = System.currentTimeMillis()
+                } catch (_: TimeoutCancellationException) {
+                    // Warm-up timed out; leave warmedAt unchanged so a later open can retry.
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    // Best-effort warm-up only.
+                }
+            }
+        } finally {
+            warmUpInFlight.set(false)
         }
     }
 

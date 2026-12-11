@@ -61,6 +61,7 @@ class AssistantService(
         const val GAVE_UP = "Mình chưa làm được yêu cầu này. Bạn nói rõ hơn ngày, bữa hoặc món giúp mình nhé."
         const val UNSURE = "Mình chưa chắc đã hiểu đúng món bạn muốn đổi hay giữ. Bạn nói lại giúp mình món và bữa nhé."
         const val WEEK_PLAN_PROPOSAL = "Mình đề xuất thực đơn cả tuần từ hôm nay, bạn xem và xác nhận nhé."
+        private const val LOCAL_UNSUPPORTED_ACTION = "Trợ lý trên máy chưa xử lý chắc chắn thao tác này. Bạn có thể mở Thực đơn, Đi chợ, Vào bếp hoặc Gia đình để thao tác trực tiếp."
         const val MEDICAL_ADVICE ="Với bệnh lý, bạn nên hỏi bác sĩ hoặc chuyên gia dinh dưỡng để biết chế độ ăn phù hợp cho từng người nhé."
         /** Health conditions people name in chat, accent-free. Food preferences ("ít đường") are not on this list. */
         private val medicalCondition = Regex(
@@ -86,6 +87,7 @@ class AssistantService(
          * and the reply offers no way out of the chat, the app adds it.
          */
         internal fun withRequestedScreen(question: String, reply: AssistantReply, state: PlannerState): AssistantReply {
+            if (reply.suggestions.isNotEmpty() || reply.actions.size >= AssistantAction.MAX_ACTIONS) return reply
             if (reply.actions.any(AssistantLinks::leavesChat)) return reply
             val asked = Screen.entries.map { screen -> AssistantAction(AssistantActionType.navigate, state.date, state.meal, screen = screen) }
                 .filter { AssistantLinks.requested(question, it) }
@@ -148,11 +150,17 @@ class AssistantService(
         retryAfterSeconds: Int? = null, state: () -> PlannerState,
     ): AssistantReply {
         val comparison = if (MealPlanning.isComparison(question)) compare(context) else null
-        val reply = comparison ?: run {
+        val raw = comparison ?: run {
             val scope = rules.scope(question, context, rules.previousQuestion(history))
             rules.clarification(question, history, context, scope)?.let { AssistantReply(it, emptyList()) }
                 ?: local(question, history, context, scope, state)
         }
+        val withNav = withRequestedScreen(question, raw, state())
+        val cleaned = if (raw.actions.isEmpty() && withNav.actions.isNotEmpty() && raw.text == LOCAL_UNSUPPORTED_ACTION) {
+            val title = withNav.actions.firstOrNull()?.screen?.title
+            withNav.copy(text = if (title != null) "Mình mở $title cho bạn nhé." else withNav.text)
+        } else withNav
+        val reply = withMedicalAdvice(question, cleaned)
         val notice = if (retryAfterSeconds == null) kind.explanation
             else "${kind.explanation} Vui lòng chờ $retryAfterSeconds giây trước khi thử AI lại."
         return reply.copy(source = AssistantSource.LOCAL, notice = notice)
@@ -198,7 +206,7 @@ class AssistantService(
                 val text = reply.text?.trim().orEmpty()
                 if (text.isEmpty() || text.length > 8000) throw AssistantFailure(AssistantFailureKind.INVALID)
                 logPerf("chat_turn", rounds, clock() - turnStart, payloadChars, tools)
-                val data = ModelText.structured(text) ?: return weekPlanFallback(question, history, state, today) ?: AssistantReply(text, emptyList())
+                val data = ModelText.structured(text) ?: return weekPlanFallback(question, text, history, state, today) ?: AssistantReply(text, emptyList())
                 return written(data, question, history, context, state, today)
             }
             if (reply.calls.size > MAX_CALLS_PER_REPLY) throw AssistantFailure(AssistantFailureKind.INVALID)
@@ -398,7 +406,9 @@ class AssistantService(
      * so nothing changes. For an unambiguous whole-week request the app plans the week itself, exactly as plan_meals
      * would (constraints from the user's words included); the family still confirms the proposal.
      */
-    private fun weekPlanFallback(question: String, history: List<AssistantChatMessage>, state: PlannerState, today: LocalDate): AssistantReply? {
+    private fun weekPlanFallback(question: String, modelText: String, history: List<AssistantChatMessage>, state: PlannerState, today: LocalDate): AssistantReply? {
+        if ('?' in modelText) return null
+        if (medicalCondition.containsMatchIn(MealPlanning.normalize(question))) return null
         if (!rules.isWholeWeekPlanRequest(question)) return null
         val args = JSONObject().put("from", today.toString()).put("to", today.plusDays(6).toString())
         val actions = runCatching { planMeals(args, question, history, state, today) }.getOrNull()?.takeIf { it.isNotEmpty() } ?: return null
@@ -559,7 +569,7 @@ class AssistantService(
         }
         // Other mutations require the online agent or explicit app controls.
         if (Regex("""\b(?:nhac|hen gio|dong ho|khau phan|nguoi|danh dau|da mua|da xong|luu mon|mo)\b""").containsMatchIn(text))
-            return AssistantReply("Trợ lý trên máy chưa xử lý chắc chắn thao tác này. Bạn có thể mở Thực đơn, Đi chợ, Vào bếp hoặc Gia đình để thao tác trực tiếp.", emptyList())
+            return AssistantReply(LOCAL_UNSUPPORTED_ACTION, emptyList())
         return AssistantReply(answer.text, emptyList(), recipeIds = answer.recipes)
     }
 

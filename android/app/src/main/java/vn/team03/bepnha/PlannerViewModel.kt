@@ -1732,7 +1732,12 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
         return token
     }
 
-    fun onGoogleSignInResult(result: AuthResult, fromWelcome: Boolean, token: Int? = null) {
+    /** Runs Activity-independent auth work (email sign-in/up, reset, reload) in [viewModelScope] so rotation never drops it. */
+    fun launchAuthTask(block: suspend () -> Unit) {
+        viewModelScope.launch { block() }
+    }
+
+    fun onGoogleSignInResult(result: AuthResult, fromWelcome: Boolean, token: Int? = null, inlineError: Boolean = fromWelcome) {
         val expected = activeSignInEpoch
         val stale = expected == null || expected != authEpoch || (token != null && token != expected)
         if (stale) {
@@ -1748,7 +1753,7 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
         activeSignInEpoch = null
         authBusy = false
         authSigningOut = false
-        val transition = AccountSessionLogic.applyAuthResult(state, result, fromWelcome)
+        val transition = AccountSessionLogic.applyAuthResult(state, result, fromWelcome, inlineError = inlineError)
         if (transition.state != state) update(transition.state)
         if (result !is AuthResult.SignedIn && !state.account.isSignedIn && pendingWelcomeAccount == null) {
             writes.trySend(LocalWrite.SignOutUnauthenticated(authEpochCounter))
@@ -1759,7 +1764,7 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
             }
             authError = transition.authError
         } else {
-            authError = null
+            authError = if (inlineError) transition.authError else null
             transition.message?.let { message = it }
         }
         if (result is AuthResult.SignedIn && (transition.state.account.isSignedIn || transition.pendingWelcomeAccount?.isSignedIn == true)) {
@@ -1767,13 +1772,19 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
         }
     }
 
-    /** After a reload: picks up a verification the user finished in their mail app. Other accounts are ignored. */
-    fun onAccountRefreshed(profile: AccountProfile?) {
-        val current = state.account
-        if (profile == null || !current.isSignedIn || profile.uid != current.uid) return
-        if (profile != current) update(state.copy(account = profile))
-        if (profile.needsEmailVerification) message = "Email vẫn chưa được xác minh. Bạn mở thư của Bếp Nhà và bấm vào link nhé."
-        else if (current.needsEmailVerification) message = "Đã xác minh email ${profile.email}."
+    /** After a reload: picks up a verification the user finished in their mail app, or reports a network/auth error. */
+    fun onAccountRefreshed(result: AccountRefreshResult) {
+        when (result) {
+            is AccountRefreshResult.Error -> message = result.message
+            is AccountRefreshResult.Loaded -> {
+                val profile = result.profile
+                val current = state.account
+                if (profile == null || !current.isSignedIn || profile.uid != current.uid) return
+                if (profile != current) update(state.copy(account = profile))
+                if (profile.needsEmailVerification) message = "Email vẫn chưa được xác minh. Bạn mở thư của Bếp Nhà và bấm vào link nhé."
+                else if (current.needsEmailVerification) message = "Đã xác minh email ${profile.email}."
+            }
+        }
     }
 
     /** Clears a sign-in error when the user moves to another welcome tab or step; kept while a sign-in runs. */

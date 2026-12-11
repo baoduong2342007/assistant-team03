@@ -19,6 +19,12 @@ class MealPlanning(private val recipes: Map<String, Recipe>) {
         private val WEEK_SPAN = Regex("""\b(?:ca\s+tuan|tuan\s+nay|7\s+ngay|(?:mot|1)\s+tuan)\b""")
         private val PLAN_NEGATION = Regex("""\b(?:dung|khong\s+(?:len|lap|tao|xep|doi|thay|can)|thoi\s+khong)\b""")
         private val HOWTO_QUESTION = Regex("""\b(?:the\s+nao|nhu\s+the\s+nao|ra\s+sao|co\s+nen|duoc\s+khong)\b""")
+        // Constraints that weekPlanFallback cannot parse into planMeals args; leave those turns to the model.
+        private val EXTRA_PLAN_CONSTRAINTS = Regex(
+            """\b(?:(?:duoi|toi\s+da|khong\s+qua|tam|khoang)\s*\d+\s*(?:phut|p|k|nghin|ngan|dong|vnd)|""" +
+                """ngan\s+sach|an\s+(?:nhe|chay|kieng|nhat)|it\s+(?:muoi|duong|dau|mo)|khong\s+(?:chien|xao|dau\s+mo)|""" +
+                """mem\s+de\s+nhai|thanh\s+dam|nau\s+nhanh|nhanh\s+gon)\b""",
+        )
         // Words that introduce the dish the user wants, on accent-free text ("thành phở bò", "muốn ăn món X").
         private val TARGET_TRIGGER = Regex("""\b(thanh|sang|bang|muon an|muon nau|nau)\s+(?:(?:mot|1)\s+)?(?:mon\s+)?""")
         private val NEGATION_PREFIX = Regex("""\b(?:khong|chua|dung|tranh|ngan|het|bo)\s*$""")
@@ -29,12 +35,14 @@ class MealPlanning(private val recipes: Map<String, Recipe>) {
         // Where the dish name ends: punctuation, particles, time words.
         private val CLAUSE_STOP = Regex(
             """[,.;?!]|\b(?:nhe|nha|di|a|voi|va|nhung|hoac|hay|vi|duoc\s+khong|khong|cho\s+(?:minh|toi|em|anh|chi|nha|do)|""" +
-                """(?:giup|ho)\s+(?:minh|toi)|(?:toi|trua)\s+(?:nay|mai)|ngay\s+mai|hom\s+nay|tuan\s+nay|bua\s+(?:trua|toi))\b""",
+                """(?:giup|ho)\s+(?:minh|toi|em|anh|chi|chau|nha)|(?:sang|toi|trua)\s+(?:nay|mai)|ngay\s+(?:mai|kia|mot)|""" +
+                """hom\s+nay|tuan\s+nay|bua\s+(?:sang|trua|toi)|thu\s+(?:hai|ba|tu|bon|nam|sau|bay|[2-7])|chu\s+nhat)\b""",
         )
-        // Targets that name no dish: "sang món khác", "nấu gì", "nấu nhanh dưới 45 phút", "đổi canh khác".
+        // Targets that name no dish: "sang món khác", "nấu gì", "nấu nhanh dưới 45 phút", "nấu tầm 20 phút", "nấu hơi chậm".
         private val GENERIC_TARGET = Regex(
             """^(?:khac|nao|gi|moi|bat\s+ky|tuy|sao|the\s+nao|duoc|het|xong|lai|them|cho|co|an|bang|voi|tu|trong|duoi|tren|it|""" +
-                """khong|nhanh|gon|de\s+(?:nau|lam|an)|don\s+gian|nhe|chay|kieng|thanh\s+dam|(?:man|canh|rau)(?:\s+(?:khac|nao|gi|moi)|$)|""" +
+                """khong|nhanh|gon|cham|lau|hoi|kem|tam|khoang|kieu|cach|com|de\s+(?:nau|lam|an)|don\s+gian|nhe|chay|kieng|thanh\s+dam|""" +
+                """\d+\s*(?:phut|p|mon|bua|nguoi)|(?:man|canh|rau)(?:\s+(?:khac|nao|gi|moi)|$)|""" +
                 """(?:cai|thu|do|bua|mon)\s+(?:khac|nao|gi|moi|chay|nhe|nhanh|an))\b""",
         )
         fun normalize(value: String): String = Normalizer.normalize(value.lowercase(Locale.ROOT), Normalizer.Form.NFD)
@@ -186,7 +194,8 @@ class MealPlanning(private val recipes: Map<String, Recipe>) {
         if ('?' in question) return false
         val text = normalize(question)
         return WEEK_PLAN_VERB.containsMatchIn(text) && WEEK_SPAN.containsMatchIn(text) &&
-            !PLAN_NEGATION.containsMatchIn(text) && !HOWTO_QUESTION.containsMatchIn(text) && mentionedMeals(question).isEmpty()
+            !PLAN_NEGATION.containsMatchIn(text) && !HOWTO_QUESTION.containsMatchIn(text) &&
+            !EXTRA_PLAN_CONSTRAINTS.containsMatchIn(text) && mentionedMeals(question).isEmpty()
     }
 
     fun unknownRequestedDish(question: String): String? {
@@ -206,7 +215,7 @@ class MealPlanning(private val recipes: Map<String, Recipe>) {
             if (candidate.isEmpty() || GENERIC_TARGET.containsMatchIn(candidate) || QUESTION_WORD.containsMatchIn(candidate)) continue
             val inCatalog = catalogNames.any { name ->
                 Regex("^${Regex.escape(name)}\\b").containsMatchIn(tail) || Regex("\\b${Regex.escape(candidate)}\\b").containsMatchIn(name)
-            }
+            } || candidate in namesByAlias || PlannerEngine.searchSynonyms.keys.any { normalize(it) == candidate }
             if (!inCatalog) return candidate
         }
         return null

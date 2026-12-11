@@ -170,11 +170,13 @@ class NativeAppTest {
     }
 
     @Test fun switchingTabsRestoresTheHomeScrollPosition() {
-        onToday("fridge-promo").assertIsDisplayed()
+        val vm = ViewModelProvider(compose.activity)[PlannerViewModel::class.java]
+        val bottomId = compose.runOnIdle { vm.engine.recipes.values.take(6).last().id }
+        onToday("discover-$bottomId").assertIsDisplayed()
         openTodayTab("tab-shopping")
         compose.onNodeWithTag("shopping-list").assertExists()
-        compose.onNodeWithTag("tab-today").performClick()
-        compose.onNodeWithTag("fridge-promo").assertIsDisplayed()
+        compose.onNodeWithTag("hub-tab-today").performClick()
+        compose.onNodeWithTag("discover-$bottomId").assertIsDisplayed()
     }
 
     @Test fun todayHoldsShoppingAndCookingAsSubTabs() {

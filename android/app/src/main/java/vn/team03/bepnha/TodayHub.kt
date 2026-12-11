@@ -23,11 +23,16 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -68,7 +73,7 @@ internal val Screen.page: PlannerPage
             .drawBehind {
                 val count = TodayHubScreens.size
                 val width = size.width / count
-                val start = indicator * width
+                val start = indicator.coerceIn(0f, (count - 1).toFloat()) * width
                 val left = if (layoutDirection == LayoutDirection.Ltr) start else size.width - width - start
                 drawRoundRect(Color.White, Offset(left, 0f), Size(width, size.height), CornerRadius(11.dp.toPx()))
             }
@@ -79,7 +84,7 @@ internal val Screen.page: PlannerPage
             val interaction = remember { MutableInteractionSource() }
             val color by animateColorAsState(if (active) KitchenGreen else Color.White, tween(180, easing = KitchenFastEase), label = "hub tab text")
             Box(
-                Modifier.weight(1f).heightIn(min = 44.dp)
+                Modifier.weight(1f).heightIn(min = 44.dp).clip(RoundedCornerShape(11.dp))
                     .selectable(active, interactionSource = interaction, indication = LocalIndication.current, role = Role.Tab) { onSelect(screen) }
                     .testTag(if (screen == Screen.TODAY) "hub-tab-today" else "tab-${screen.name.lowercase()}"),
                 contentAlignment = Alignment.Center,
@@ -96,7 +101,10 @@ internal val Screen.page: PlannerPage
  * Shopping and cooking sit on the paper background under a short green band that continues the header.
  */
 @Composable fun TodayHub(vm: PlannerViewModel, actions: NativeActions) {
-    val sub = vm.screen.takeIf { it.isTodayHub } ?: Screen.TODAY
+    // Keep the last active hub sub-tab while TodayHub animates out to another screen (e.g. Thực đơn, Gia đình).
+    var lastSub by rememberSaveable { mutableStateOf(vm.screen.takeIf { it.isTodayHub } ?: Screen.TODAY) }
+    val sub = vm.screen.takeIf { it.isTodayHub } ?: lastSub
+    SideEffect { if (vm.screen.isTodayHub && lastSub != vm.screen) lastSub = vm.screen }
     val states = rememberSaveableStateHolder()
     val band by animateDpAsState(if (sub == Screen.TODAY) 0.dp else 20.dp, tween(240, easing = KitchenFastEase), label = "hub band")
     Column(Modifier.fillMaxSize().background(if (sub == Screen.TODAY) Color.White else KitchenPaper)) {

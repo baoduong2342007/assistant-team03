@@ -53,6 +53,10 @@ class UnknownDishTest {
             "Thịt kho trứng có nhiều đạm không?",
             "Bữa tối nay khoảng bao nhiêu calo?",
             "Đi chợ cần mua gì cho bữa tối nay?",
+            "Đổi món mặn tối nay sang món khác, nấu tầm 20 phút",
+            "Mình nấu hơi chậm, đổi món mặn tối nay sang món khác",
+            "Tối nay muốn ăn thịt lợn",
+            "Muốn ăn canh chua thứ sáu",
         )) assertNull(question, rules.unknownRequestedDish(question))
     }
 
@@ -72,6 +76,9 @@ class UnknownDishTest {
             "Đổi món mặn tối nay thành phở bò",
             "Bà nhà mình bị tiểu đường",
             "Mở danh sách đi chợ",
+            "Lên thực đơn cả tuần, nấu nhanh dưới 30 phút",
+            "Lên thực đơn cả tuần, ăn nhẹ và nấu nhanh",
+            "Lên thực đơn cả tuần, ngân sách 100k mỗi bữa",
         )) assertFalse(question, rules.isWholeWeekPlanRequest(question))
     }
 }
