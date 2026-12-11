@@ -203,23 +203,36 @@ class AuthFlowUiTest {
         compose.onNodeWithText("Bạn nhập email nhé.").assertIsDisplayed()
 
         compose.onNodeWithTag("auth-email").performTextInput("me@example.com")
+        // The checklist follows every character typed.
+        compose.onNodeWithTag("auth-rule-0").assertContentDescriptionEquals("Chưa đạt: Ít nhất 8 ký tự")
         compose.onNodeWithTag("auth-password").performTextInput("ngan")
+        compose.onNodeWithTag("auth-rule-1").assertContentDescriptionEquals("Đã đạt: Có chữ thường (a–z)")
+        compose.onNodeWithTag("auth-rule-0").assertContentDescriptionEquals("Chưa đạt: Ít nhất 8 ký tự")
         compose.onNodeWithTag("auth-confirm").performTextInput("khac")
         compose.onNodeWithTag("auth-submit").performScrollTo().performClick()
-        compose.onNodeWithText("Mật khẩu cần ít nhất 8 ký tự.").assertExists()
         compose.onNodeWithText("Mật khẩu nhập lại chưa khớp.").assertExists()
         compose.runOnIdle { assertNull(request) }
 
+        // Long enough and matching, but no capital letter: still not sent.
         compose.onNodeWithTag("auth-password").performTextClearance()
         compose.onNodeWithTag("auth-password").performTextInput("matkhau123")
         compose.onNodeWithTag("auth-confirm").performTextClearance()
         compose.onNodeWithTag("auth-confirm").performTextInput("matkhau123")
+        compose.onNodeWithTag("auth-rule-2").assertContentDescriptionEquals("Chưa đạt: Có chữ hoa (A–Z)")
+        compose.onNodeWithTag("auth-submit").performScrollTo().performClick()
+        compose.runOnIdle { assertNull(request) }
+
+        compose.onNodeWithTag("auth-password").performTextClearance()
+        compose.onNodeWithTag("auth-password").performTextInput("Matkhau123")
+        compose.onNodeWithTag("auth-confirm").performTextClearance()
+        compose.onNodeWithTag("auth-confirm").performTextInput("Matkhau123")
+        for (rule in 0..3) compose.onNodeWithTag("auth-rule-$rule").assertContentDescriptionContains("Đã đạt", substring = true)
         compose.onNodeWithTag("auth-submit").performScrollTo().performClick()
 
         compose.onNodeWithTag("welcome-setup").assertIsDisplayed()
         compose.onNodeWithTag("welcome-signed-in-email").assertTextContains("me@example.com", substring = true)
         compose.runOnIdle {
-            assertEquals(Triple(true, "me@example.com", "matkhau123"), request)
+            assertEquals(Triple(true, "me@example.com", "Matkhau123"), request)
             assertEquals(created, vm.pendingWelcomeAccount)
         }
     }
@@ -235,6 +248,13 @@ class AuthFlowUiTest {
         compose.onNodeWithTag("welcome-auth-error").assertIsDisplayed()
         compose.onNodeWithText("Email hoặc mật khẩu chưa đúng.").assertIsDisplayed()
         compose.runOnIdle { assertNull(vm.pendingWelcomeAccount) }
+
+        // The error belongs to the login tab: switching to sign-up clears it, and it does not come back.
+        compose.onNodeWithTag("auth-tab-signup").performClick()
+        compose.onNodeWithTag("welcome-auth-error").assertDoesNotExist()
+        compose.onNodeWithTag("auth-tab-login").performClick()
+        compose.onNodeWithTag("welcome-auth-error").assertDoesNotExist()
+        compose.runOnIdle { assertNull(vm.authError) }
     }
 
     @Test fun forgotPasswordSendsALinkAndKeepsTheWordingNeutral() {

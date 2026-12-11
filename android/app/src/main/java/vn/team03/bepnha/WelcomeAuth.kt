@@ -4,6 +4,9 @@ import android.content.Intent
 import android.util.Patterns
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -29,7 +32,9 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Email
+import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -63,6 +68,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
@@ -72,7 +78,7 @@ private val FieldBorder = Color(0xFFE1E1E1)
 private val TabInactive = Color(0xFFBDBDBD)
 private val FieldText = Color(0xFF545454)
 private val FieldShape = RoundedCornerShape(12.dp)
-private const val MIN_PASSWORD = 8
+private const val TAB_SLIDE_MILLIS = 280
 private const val RESEND_SECONDS = 60
 
 /** Where the welcome screen is: the two tabs, then the password reset steps. */
@@ -98,6 +104,11 @@ private enum class AuthMethod { NONE, EMAIL, GOOGLE }
     BackHandler(enabled = page == AuthPage.FORGOT || page == AuthPage.SENT) {
         page = if (page == AuthPage.SENT) AuthPage.FORGOT else AuthPage.LOGIN
     }
+    // A sign-in error belongs to the step that produced it; moving to another tab or step clears it.
+    val go: (AuthPage) -> Unit = { next ->
+        if (next != page) vm.clearAuthError()
+        page = next
+    }
     val submitEmail: (Boolean, String) -> Unit = { signUp, password ->
         val token = vm.onGoogleSignInStarted()
         if (token != null) {
@@ -117,31 +128,52 @@ private enum class AuthMethod { NONE, EMAIL, GOOGLE }
             }
         }
         Box(Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)).background(Color.White)) {
+            val motion = rememberMotionEnabled()
+            // The two tabs share one step; the reset steps come after it.
+            val step = if (page == AuthPage.SIGNUP) AuthPage.LOGIN else page
             AnimatedContent(
-                targetState = page,
+                targetState = step,
                 transitionSpec = {
                     val forward = targetState.ordinal > initialState.ordinal
-                    val tabs = initialState.ordinal <= 1 && targetState.ordinal <= 1
-                    if (tabs) fadeIn(tween(ComponentMotionMillis)) togetherWith fadeOut(tween(ComponentMotionMillis))
-                    else (fadeIn(tween(ComponentMotionMillis)) + slideInHorizontally(tween(ComponentMotionMillis)) { if (forward) it / 6 else -it / 6 }) togetherWith
+                    (fadeIn(tween(ComponentMotionMillis)) + slideInHorizontally(tween(ComponentMotionMillis)) { if (forward) it / 6 else -it / 6 }) togetherWith
                         fadeOut(tween(ComponentMotionMillis))
                 },
-                label = "auth page",
+                label = "auth step",
             ) { shown ->
                 Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).navigationBarsPadding().imePadding()
                     .padding(horizontal = 24.dp, vertical = 20.dp)) {
                     when (shown) {
-                        AuthPage.LOGIN, AuthPage.SIGNUP -> CredentialsPage(
-                            vm = vm, signUp = shown == AuthPage.SIGNUP, email = email, onEmail = { email = it },
-                            emailBusy = method == AuthMethod.EMAIL, googleBusy = method == AuthMethod.GOOGLE,
-                            onTab = { page = it },
-                            onSubmit = { password -> submitEmail(shown == AuthPage.SIGNUP, password) },
-                            onForgot = { page = AuthPage.FORGOT },
-                            onGoogle = { method = AuthMethod.GOOGLE; onGoogle() },
-                            onGuest = onGuest,
-                        )
-                        AuthPage.FORGOT -> ForgotPage(email, { email = it }, actions, onBack = { page = AuthPage.LOGIN }, onSent = { page = AuthPage.SENT })
-                        AuthPage.SENT -> SentPage(email, actions, onBack = { page = AuthPage.FORGOT }, onDone = { page = AuthPage.LOGIN })
+                        AuthPage.FORGOT -> ForgotPage(email, { email = it }, actions, onBack = { go(AuthPage.LOGIN) }, onSent = { go(AuthPage.SENT) })
+                        AuthPage.SENT -> SentPage(email, actions, onBack = { go(AuthPage.FORGOT) }, onDone = { go(AuthPage.LOGIN) })
+                        else -> {
+                            // The tab bar stays put; only the form below slides, towards the tab that was picked.
+                            AuthTabs(page == AuthPage.SIGNUP, go)
+                            AnimatedContent(
+                                targetState = page == AuthPage.SIGNUP,
+                                transitionSpec = {
+                                    if (!motion) EnterTransition.None togetherWith ExitTransition.None
+                                    else {
+                                        val dir = if (targetState) 1 else -1
+                                        val slide = tween<IntOffset>(TAB_SLIDE_MILLIS, easing = KitchenFastEase)
+                                        (slideInHorizontally(slide) { it * dir } + fadeIn(tween(TAB_SLIDE_MILLIS))) togetherWith
+                                            (slideOutHorizontally(slide) { -it * dir } + fadeOut(tween(TAB_SLIDE_MILLIS / 2)))
+                                    }.using(SizeTransform(clip = false))
+                                },
+                                label = "auth tab form",
+                            ) { signUp ->
+                                Column {
+                                    CredentialsPage(
+                                        vm = vm, signUp = signUp, email = email, onEmail = { email = it },
+                                        emailBusy = method == AuthMethod.EMAIL, googleBusy = method == AuthMethod.GOOGLE,
+                                        onTab = go,
+                                        onSubmit = { password -> submitEmail(signUp, password) },
+                                        onForgot = { go(AuthPage.FORGOT) },
+                                        onGoogle = { method = AuthMethod.GOOGLE; onGoogle() },
+                                        onGuest = onGuest,
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -173,30 +205,33 @@ private enum class AuthMethod { NONE, EMAIL, GOOGLE }
         !Patterns.EMAIL_ADDRESS.matcher(email.trim()).matches() -> "Email chưa đúng định dạng."
         else -> null
     }
+    val strong = PasswordRules.isStrong(password)
     val passwordError = when {
         !tried -> null
         password.isEmpty() -> "Bạn nhập mật khẩu nhé."
-        signUp && password.length < MIN_PASSWORD -> "Mật khẩu cần ít nhất $MIN_PASSWORD ký tự."
+        // On sign-up the checklist below says what is missing.
+        signUp && !strong -> ""
         else -> null
     }
     val confirmError = if (tried && signUp && confirm != password) "Mật khẩu nhập lại chưa khớp." else null
     val submit = {
         tried = true
         val valid = email.isNotBlank() && Patterns.EMAIL_ADDRESS.matcher(email.trim()).matches() && password.isNotEmpty() &&
-            (!signUp || (password.length >= MIN_PASSWORD && confirm == password))
+            (!signUp || (strong && confirm == password))
         if (valid && !busy) { focus.clearFocus(); onSubmit(password) }
     }
-    AuthTabs(signUp, onTab)
     Spacer(Modifier.height(28.dp))
     AuthField("Email", email, onEmail, "Nhập email của bạn", emailError, ContentType.EmailAddress,
         KeyboardType.Email, ImeAction.Next, tag = "auth-email") { focus.moveFocus(FocusDirection.Down) }
     Spacer(Modifier.height(16.dp))
-    AuthField("Mật khẩu", password, { password = it }, if (signUp) "Ít nhất $MIN_PASSWORD ký tự" else "Nhập mật khẩu", passwordError,
+    AuthField("Mật khẩu", password, { password = it }, if (signUp) "Tạo mật khẩu" else "Nhập mật khẩu", passwordError,
         if (signUp) ContentType.NewPassword else ContentType.Password, KeyboardType.Password,
         if (signUp) ImeAction.Next else ImeAction.Done, password = true, tag = "auth-password") {
         if (signUp) focus.moveFocus(FocusDirection.Down) else submit()
     }
     if (signUp) {
+        Spacer(Modifier.height(12.dp))
+        PasswordChecklist(password, showMissing = tried)
         Spacer(Modifier.height(16.dp))
         AuthField("Nhập lại mật khẩu", confirm, { confirm = it }, "Nhập lại mật khẩu", confirmError, ContentType.NewPassword,
             KeyboardType.Password, ImeAction.Done, password = true, tag = "auth-confirm") { submit() }
@@ -256,9 +291,58 @@ private enum class AuthMethod { NONE, EMAIL, GOOGLE }
         .clickable(role = Role.Button) { onTab(if (signUp) AuthPage.LOGIN else AuthPage.SIGNUP) }
         .heightIn(min = 48.dp).wrapContentHeight().testTag("auth-switch"),
         textAlign = TextAlign.Center, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
-    Spacer(Modifier.height(8.dp))
-    TextButton(onClick = onGuest, enabled = !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("welcome-guest")) {
-        Text("Dùng thử không cần tài khoản", color = KitchenMuted, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+    Spacer(Modifier.height(16.dp))
+    // Outlined like the Google button so it reads as something to tap, not a caption.
+    OutlinedButton(
+        onClick = onGuest,
+        enabled = !busy,
+        shape = FieldShape,
+        border = BorderStroke(2.dp, FieldBorder),
+        colors = ButtonDefaults.outlinedButtonColors(contentColor = KitchenInk),
+        modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag("welcome-guest"),
+    ) {
+        Icon(Icons.Outlined.Person, null, Modifier.size(22.dp), tint = KitchenMuted)
+        Spacer(Modifier.width(10.dp))
+        Text("Dùng thử không cần tài khoản", fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+    }
+}
+
+/** Sign-up password rules, checked as the user types. */
+internal object PasswordRules {
+    const val MIN_LENGTH = 8
+
+    /** Each rule with whether [password] meets it. Vietnamese letters count as lower or upper case. */
+    fun checks(password: String): List<Pair<String, Boolean>> = listOf(
+        "Ít nhất $MIN_LENGTH ký tự" to (password.length >= MIN_LENGTH),
+        "Có chữ thường (a–z)" to password.any { it.isLowerCase() },
+        "Có chữ hoa (A–Z)" to password.any { it.isUpperCase() },
+        "Có chữ số (0–9)" to password.any { it.isDigit() },
+    )
+
+    fun isStrong(password: String): Boolean = checks(password).all { it.second }
+}
+
+/** A tick turns green for each rule the password meets; after a submit, unmet rules turn red. */
+@Composable private fun PasswordChecklist(password: String, showMissing: Boolean) {
+    Column(Modifier.fillMaxWidth().testTag("auth-password-checklist"), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        PasswordRules.checks(password).forEachIndexed { index, (rule, met) ->
+            val color by animateColorAsState(
+                when { met -> KitchenGreen; showMissing -> DietConflictInk; else -> KitchenMuted },
+                tween(180), label = "password rule",
+            )
+            Row(
+                Modifier.fillMaxWidth().testTag("auth-rule-$index")
+                    .semantics(mergeDescendants = true) { contentDescription = (if (met) "Đã đạt: " else "Chưa đạt: ") + rule },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(Modifier.size(18.dp), contentAlignment = Alignment.Center) {
+                    if (met) Icon(Icons.Outlined.Check, null, Modifier.size(18.dp), tint = color)
+                    else Box(Modifier.size(7.dp).background(color, CircleShape))
+                }
+                Spacer(Modifier.width(10.dp))
+                Text(rule, color = color, fontSize = 14.sp, fontWeight = if (met) FontWeight.SemiBold else FontWeight.Normal)
+            }
+        }
     }
 }
 
@@ -312,7 +396,7 @@ private enum class AuthMethod { NONE, EMAIL, GOOGLE }
             keyboardActions = KeyboardActions(onAny = { onIme() }),
             modifier = Modifier.fillMaxWidth().testTag(tag).semantics {
                 contentType = autofill
-                if (error != null) error(error)
+                if (!error.isNullOrEmpty()) error(error)
             },
             decorationBox = { field ->
                 Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).border(2.dp, borderColor, FieldShape).padding(start = 20.dp, end = 6.dp),
@@ -328,7 +412,8 @@ private enum class AuthMethod { NONE, EMAIL, GOOGLE }
                 }
             },
         )
-        if (error != null) Text(error, color = DietConflictInk, fontSize = 14.sp, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+        // An empty error only marks the outline red; the message is shown elsewhere (the password checklist).
+        if (!error.isNullOrEmpty()) Text(error, color = DietConflictInk, fontSize = 14.sp, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
     }
 }
 

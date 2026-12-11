@@ -1776,6 +1776,11 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
         else if (current.needsEmailVerification) message = "Đã xác minh email ${profile.email}."
     }
 
+    /** Clears a sign-in error when the user moves to another welcome tab or step; kept while a sign-in runs. */
+    fun clearAuthError() {
+        if (!authBusy) authError = null
+    }
+
     fun onVerificationEmailSent(error: String?) {
         message = error ?: "Đã gửi lại thư xác minh tới ${state.account.email}."
     }
