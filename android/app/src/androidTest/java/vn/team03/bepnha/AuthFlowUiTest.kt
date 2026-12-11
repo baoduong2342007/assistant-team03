@@ -203,9 +203,10 @@ class AuthFlowUiTest {
         compose.onNodeWithText("Bạn nhập email nhé.").assertIsDisplayed()
 
         compose.onNodeWithTag("auth-email").performTextInput("me@example.com")
-        // The checklist follows every character typed.
-        compose.onNodeWithTag("auth-rule-0").assertContentDescriptionEquals("Chưa đạt: Ít nhất 8 ký tự")
+        // The checklist stays folded until the first character, then follows every character typed.
+        compose.onNodeWithTag("auth-password-checklist").assertDoesNotExist()
         compose.onNodeWithTag("auth-password").performTextInput("ngan")
+        compose.onNodeWithTag("auth-password-checklist").assertIsDisplayed()
         compose.onNodeWithTag("auth-rule-1").assertContentDescriptionEquals("Đã đạt: Có chữ thường (a–z)")
         compose.onNodeWithTag("auth-rule-0").assertContentDescriptionEquals("Chưa đạt: Ít nhất 8 ký tự")
         compose.onNodeWithTag("auth-confirm").performTextInput("khac")

@@ -230,8 +230,13 @@ private enum class AuthMethod { NONE, EMAIL, GOOGLE }
         if (signUp) focus.moveFocus(FocusDirection.Down) else submit()
     }
     if (signUp) {
-        Spacer(Modifier.height(12.dp))
-        PasswordChecklist(password, showMissing = tried)
+        // Unfolds with the first character typed, so the empty form stays short.
+        KitchenReveal(visible = password.isNotEmpty(), label = "password checklist") {
+            Column {
+                Spacer(Modifier.height(12.dp))
+                PasswordChecklist(password, showMissing = tried)
+            }
+        }
         Spacer(Modifier.height(16.dp))
         AuthField("Nhập lại mật khẩu", confirm, { confirm = it }, "Nhập lại mật khẩu", confirmError, ContentType.NewPassword,
             KeyboardType.Password, ImeAction.Done, password = true, tag = "auth-confirm") { submit() }
@@ -282,17 +287,8 @@ private enum class AuthMethod { NONE, EMAIL, GOOGLE }
             Text("Tiếp tục với Google", fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
         }
     }
-    Spacer(Modifier.height(24.dp))
-    val switchText = buildAnnotatedString {
-        withStyle(SpanStyle(color = KitchenMuted)) { append(if (signUp) "Đã có tài khoản? " else "Chưa có tài khoản? ") }
-        withStyle(SpanStyle(color = KitchenGreen)) { append(if (signUp) "Đăng nhập" else "Đăng ký") }
-    }
-    Text(switchText, Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
-        .clickable(role = Role.Button) { onTab(if (signUp) AuthPage.LOGIN else AuthPage.SIGNUP) }
-        .heightIn(min = 48.dp).wrapContentHeight().testTag("auth-switch"),
-        textAlign = TextAlign.Center, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
     Spacer(Modifier.height(16.dp))
-    // Outlined like the Google button so it reads as something to tap, not a caption.
+    // Right under Google and outlined the same way, so it reads as something to tap, not a caption.
     OutlinedButton(
         onClick = onGuest,
         enabled = !busy,
@@ -305,6 +301,15 @@ private enum class AuthMethod { NONE, EMAIL, GOOGLE }
         Spacer(Modifier.width(10.dp))
         Text("Dùng thử không cần tài khoản", fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
     }
+    Spacer(Modifier.height(24.dp))
+    val switchText = buildAnnotatedString {
+        withStyle(SpanStyle(color = KitchenMuted)) { append(if (signUp) "Đã có tài khoản? " else "Chưa có tài khoản? ") }
+        withStyle(SpanStyle(color = KitchenGreen)) { append(if (signUp) "Đăng nhập" else "Đăng ký") }
+    }
+    Text(switchText, Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
+        .clickable(role = Role.Button) { onTab(if (signUp) AuthPage.LOGIN else AuthPage.SIGNUP) }
+        .heightIn(min = 48.dp).wrapContentHeight().testTag("auth-switch"),
+        textAlign = TextAlign.Center, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
 }
 
 /** Sign-up password rules, checked as the user types. */
