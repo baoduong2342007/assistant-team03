@@ -62,10 +62,9 @@ class PhoneAccessibilityTest {
         capture("phone-chat-polished-answer.png")
     }
 
-    @Test fun fourTabsAndAssistantStayReadableAndTappableAt200Percent() {
-        compose.setContent { Phone { KitchenFrame("Bếp Nhà") { } } }
-        compose.onNodeWithTag("ask-assistant").assertIsDisplayed().assertHeightIsAtLeast(56.dp)
-        listOf("today", "plan", "shopping", "cook").forEach {
+    @Test fun fourTabsStayReadableAndTappableAt200Percent() {
+        compose.setContent { Phone { KitchenFrame("Trang chủ") { } } }
+        listOf("today", "plan", "shopping", "profile").forEach {
             compose.onNodeWithTag("tab-$it").assertIsDisplayed().assertHeightIsAtLeast(48.dp)
         }
         assertNoTextOverflow()

@@ -108,14 +108,24 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
     val todayShowAll: Boolean get() = todayShowAllState
     /** Set when the user focuses or types in the home search bar; clearing the text keeps the search page open. */
     private var todaySearchingState by mutableStateOf(savedState.get<Boolean>("today-searching") ?: false)
-    val todayBrowsing: Boolean get() = todayShowAllState || todaySearchingState || todayQueryState.isNotBlank() || todayCategoryState != null
+    private var todayFavoritesOnlyState by mutableStateOf(savedState.get<Boolean>("today-fav-only") ?: false)
+    val todayFavoritesOnly: Boolean get() = todayFavoritesOnlyState
+    val todayBrowsing: Boolean get() = todayShowAllState || todaySearchingState || todayQueryState.isNotBlank() || todayCategoryState != null || todayFavoritesOnlyState
     val todayBrowseTitle: String
-        get() = RecipeKind.entries.firstOrNull { it.name == todayCategoryState }?.label
-            ?: if (todayShowAllState) "Tất cả công thức" else "Tìm công thức"
+        get() = when {
+            todayFavoritesOnlyState -> "Món đã lưu"
+            todayCategoryState != null -> RecipeKind.entries.firstOrNull { it.name == todayCategoryState }?.label ?: "Tìm công thức"
+            todayShowAllState -> "Tất cả công thức"
+            else -> "Tìm công thức"
+        }
     var planWeekMode by mutableStateOf(savedState.get<Boolean>("plan-week-mode") ?: false); private set
 
-    // "Hỏi Bếp Nhà" keeps its drafts and conversation while the user moves between tabs.
-    var askTab by mutableStateOf(AskTab.FRIDGE); private set
+    // Home Search Bar rotating typewriter hints (local immediately, optional Gemini batch cached per meal period).
+    private var homePromptCacheKey: HomePromptProvider.CacheKey? = null
+    private var homePromptJob: Job? = null
+    var homeSearchPrompts by mutableStateOf<List<String>>(emptyList()); private set
+
+    // Fridge quick-picker draft inside "Hỏi bếp" sheet.
     var fridgeItems by mutableStateOf(listOf<String>()); private set
     var fridgeDraft by mutableStateOf("")
     var fridgeMeal by mutableStateOf(if (state.meal.tray) state.meal else Meal.DINNER); private set
@@ -240,7 +250,7 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
 
     private fun onVoice(heard: VoiceState) {
         val address = state.voice.addressAs
-        if (cookAlong != null) { onCookVoice(heard); return }
+        if (cookAlong != null && !assistantVisible) { onCookVoice(heard); return }
         when (heard) {
             is VoiceState.Result -> {
                 voice.reset()
@@ -291,9 +301,9 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
         val result = if (weekConflicts(cleaned).any { it.hasHardConflict }) {
             MealPlanner(engine).reconcileWeek(nextBase, days, cleaned)
         } else ReconcileResult(nextBase, 0, 0, 0)
-        val filled = engine.ensureWeek(result.state, today)
-        update(filled)
-        message = "Đã lưu hồ sơ ăn uống. " + reconciliationMessage(result.copy(state = filled))
+        val normalized = engine.normalizeDate(result.state, today)
+        update(normalized)
+        message = "Đã lưu hồ sơ ăn uống. " + reconciliationMessage(result.copy(state = normalized))
     }
 
     fun autoResolveWeekConflicts() {
@@ -321,14 +331,10 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
             if (isNotEmpty()) append(' ')
             append("Có $softCount bữa có lưu ý cần kiểm tra.")
         }
-        val unplanned = days.sumOf { day -> engine.meals.count { meal ->
-            PlannerEngine.key(day, meal) !in result.state.plans
-        } }
-        if (unplanned > 0) {
-            if (isNotEmpty()) append(' ')
-            append("Có $unplanned bữa chưa có thực đơn phù hợp.")
+        val hasAnyPlan = days.any { day -> engine.meals.any { meal -> PlannerEngine.key(day, meal) in result.state.plans } }
+        if (isEmpty()) {
+            append(if (hasAnyPlan) "Tất cả các bữa đã lên đều phù hợp." else "Bếp Nhà sẽ áp dụng hồ sơ này khi bạn soạn thực đơn.")
         }
-        if (isEmpty()) append("Tất cả các bữa trong tuần đều phù hợp.")
     }
     /** A typed term as an allergen code ("tôm" → shrimp) or canonical ingredient names; null when unknown. */
     fun resolveDietTerm(term: String): Pair<String?, Set<String>>? = runCatching { commands.resolveAvoid(term.trim()) }.getOrNull()
@@ -384,13 +390,20 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
         presentSheet(PlannerSheet.Swap(index))
     }
 
-    fun saveVoiceSettings(addressAs: String, readAloud: Boolean, rate: Float, liveVoice: String = state.voice.liveVoice) {
+    fun saveVoiceSettings(
+        addressAs: String,
+        readAloud: Boolean,
+        rate: Float,
+        liveVoice: String = state.voice.liveVoice,
+        silent: Boolean = false,
+    ) {
         val settings = VoiceSettings(VoiceSettings.clean(addressAs), readAloud, rate.coerceIn(VoiceController.MIN_RATE, VoiceController.MAX_RATE),
             VoiceSettings.liveVoice(liveVoice))
+        if (settings == state.voice) return
         update(state.copy(voice = settings))
         voiceController?.setRate(settings.rate)
         if (!readAloud) stopSpeaking()
-        message = "Đã lưu cách trợ lý nói chuyện."
+        if (!silent) message = "Đã lưu cách trợ lý nói chuyện."
     }
     /** "Nghe thử" on the Family screen, at the chosen speed. */
     fun previewVoice(addressAs: String, rate: Float) {
@@ -724,6 +737,8 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
         if (cloudAiEnabled && !security.cloudAiEnabled) {
             stopCookLive()
             cancelFinishing()
+            homePromptJob?.cancel()
+            homePromptCacheKey = null
         }
         update(state.copy(security = security))
         if (!security.appLockEnabled) {
@@ -757,7 +772,7 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
         today = PlannerEngine.today()
         now = clockMillis()
         cookServeOverrides = emptyMap()
-        state = engine.ensureWeek(PlannerState(date = today), today)
+        state = engine.normalizeDate(PlannerState(date = today), today)
         fridgeItems = emptyList()
         fridgeDraft = ""
         fridgeMeal = state.meal
@@ -765,7 +780,9 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
         fridgeHiddenCount = 0
         fridgeHiddenReasons = emptyList()
         fridgeLoading = false
-        askTab = AskTab.FRIDGE
+        homePromptCacheKey = null
+        homePromptJob?.cancel()
+        homeSearchPrompts = emptyList()
         exitTodayBrowse()
         setPlanWeek(false)
         nav = NavigationState()
@@ -796,7 +813,7 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
         if (assistantVisible) finishAssistant(restoreRecipe = false)
         sheet = null
         if (next == Screen.TODAY) exitTodayBrowse()
-        if (next == Screen.COOK && screen != Screen.COOK) syncCookToToday()
+        if ((next == Screen.COOK || next == Screen.COOK_PLAN) && screen != next) syncCookToToday()
         nav = nav.selectTab(next)
     }
     private fun rollOverDayIfNeeded(current: PlannerState): PlannerState {
@@ -804,8 +821,8 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
         if (currentDay == today) return current
         val previousToday = today
         today = currentDay
-        val ensured = engine.ensureWeek(current, today)
-        return if (ensured.date == previousToday) ensured.copy(date = today) else ensured
+        val normalized = engine.normalizeDate(current, today)
+        return if (normalized.date == previousToday) normalized.copy(date = today) else normalized
     }
     private fun syncCookToToday() {
         now = clockMillis()
@@ -845,6 +862,7 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
         if (assistantVisible) finishAssistant(restoreRecipe = false)
         sheet = null
         if (next == Screen.TODAY) exitTodayBrowse()
+        if ((next == Screen.COOK || next == Screen.COOK_PLAN) && screen != next) syncCookToToday()
         nav = nav.navigate(next)
     }
     fun updateTodayQuery(value: String) {
@@ -863,11 +881,19 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
             savedState["today-category"] = kind
         }
     }
+    fun toggleTodayFavoritesFilter() {
+        val next = !todayFavoritesOnlyState
+        todayFavoritesOnlyState = next
+        savedState["today-fav-only"] = next
+        if (next) startTodaySearch()
+    }
     fun browseAllRecipes() {
         todayShowAllState = true
         savedState["today-show-all"] = true
         todayCategoryState = null
         savedState["today-category"] = null
+        todayFavoritesOnlyState = false
+        savedState["today-fav-only"] = false
     }
     fun exitTodayBrowse() {
         todayQuery = ""
@@ -877,6 +903,65 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
         savedState["today-show-all"] = false
         todaySearchingState = false
         savedState["today-searching"] = false
+        todayFavoritesOnlyState = false
+        savedState["today-fav-only"] = false
+    }
+    fun setSimpleMode(enabled: Boolean) {
+        if (state.simpleMode == enabled) return
+        if (enabled) {
+            homePromptJob?.cancel()
+            homePromptCacheKey = null
+        }
+        update(state.copy(simpleMode = enabled))
+    }
+    /** Ensures Home Search Bar typewriter prompts are populated locally right away and optionally refreshed once per period via Gemini. */
+    fun ensureHomeSearchPrompts() {
+        val currentTime = clockTime()
+        val period = HomePromptProvider.periodOf(currentTime)
+        val nextMeal = currentTimeMeal
+        val nextMenu = engine.menu(state, today, nextMeal)
+        val key = HomePromptProvider.CacheKey(
+            date = today,
+            period = period,
+            nextMeal = nextMeal,
+            name = state.profile.name,
+            people = state.profile.people,
+            hasNextPlan = nextMenu.isNotEmpty(),
+            nextDishId = nextMenu.firstOrNull()?.id,
+            dietSummary = state.diet.describe(),
+            cloudAiEnabled = cloudAiEnabled,
+            simpleMode = state.simpleMode,
+        )
+        if (key == homePromptCacheKey && homeSearchPrompts.isNotEmpty()) return
+        homePromptCacheKey = key
+        homePromptJob?.cancel()
+        homeSearchPrompts = HomePromptProvider.localPrompts(
+            now = currentTime,
+            name = state.profile.name,
+            people = state.profile.people,
+            nextMeal = nextMeal,
+            hasNextPlan = nextMenu.isNotEmpty(),
+            nextDishName = nextMenu.firstOrNull()?.name,
+        )
+        val provider = firebaseAssistantProvider
+        if (provider != null && cloudAiEnabled && !state.simpleMode) {
+            homePromptJob?.cancel()
+            homePromptJob = viewModelScope.launch {
+                val prompt = HomePromptProvider.buildGeminiPrompt(
+                    now = currentTime,
+                    name = state.profile.name,
+                    people = state.profile.people,
+                    nextMeal = nextMeal,
+                    hasNextPlan = nextMenu.isNotEmpty(),
+                    dietSummary = state.diet.describe(),
+                )
+                val generated = runCatching { withContext(Dispatchers.IO) { provider.generateHomeHints(prompt) } }
+                    .getOrElse { if (it is CancellationException) throw it; emptyList() }
+                if (generated.size >= 3 && homePromptCacheKey == key) {
+                    homeSearchPrompts = generated
+                }
+            }
+        }
     }
     fun setPlanWeek(week: Boolean) {
         planWeekMode = week
@@ -890,15 +975,72 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
     fun selectMeal(meal: Meal) { update(state.copy(meal = meal)) }
     fun openRecipe(id: String) { if (id in engine.recipes) { returnToConflictReview = false; presentSheet(PlannerSheet.RecipeDetail(id)) } }
     fun openSwap(index: Int) { returnToConflictReview = false; presentSheet(PlannerSheet.Swap(index)) }
-    fun openReminders() { returnToConflictReview = false; presentSheet(PlannerSheet.Reminder) }
+    fun openAddDish(date: LocalDate = state.date, meal: Meal = state.meal) {
+        if (date !in days) return
+        returnToConflictReview = false
+        update(state.copy(date = date, meal = meal))
+        presentSheet(PlannerSheet.AddDish(date, meal))
+    }
+    fun openPickMealForRecipe(recipeId: String) {
+        if (recipeId !in engine.recipes) return
+        returnToConflictReview = false
+        presentSheet(PlannerSheet.PickMealForRecipe(recipeId))
+    }
+    fun addDishToMeal(date: LocalDate, meal: Meal, recipeId: String, allowConflictOverride: Boolean = false) {
+        if (date !in days) return
+        val recipe = engine.recipes[recipeId] ?: return
+        if (meal.tray != (recipe.kind in RecipeKind.trayKinds)) return
+        val assessment = assessRecipe(recipe, date, meal)
+        if (assessment.blocked && !allowConflictOverride) {
+            message = "Không thể thêm ngay: ${assessment.hardConflicts.first().message}."
+            return
+        }
+        val next = engine.addOrReplaceDish(state, date, meal, recipeId).copy(date = date, meal = meal)
+        update(next)
+        sheet = null
+        message = "Đã thêm ${recipe.name} vào ${meal.title.lowercase(PlannerEngine.locale)} ${PlannerEngine.dayLabel(date, today)}."
+    }
+    fun removeDishFromMeal(date: LocalDate, meal: Meal, recipeId: String) {
+        if (date !in days) return
+        val recipe = engine.recipes[recipeId] ?: return
+        update(engine.removeDish(state, date, meal, recipeId))
+        message = "Đã bỏ ${recipe.name} khỏi ${meal.title.lowercase(PlannerEngine.locale)}."
+    }
+    fun clearMeal(date: LocalDate, meal: Meal) {
+        if (date !in days) return
+        update(engine.clearMeal(state, date, meal))
+        message = "Đã xóa thực đơn ${meal.title.lowercase(PlannerEngine.locale)} ${PlannerEngine.dayLabel(date, today)}."
+    }
+    fun openReminders() { navigate(Screen.REMINDERS) }
     private fun presentSheet(content: PlannerSheet) {
         if (sheet == null) sheetSessionId++
         sheetVersion++
         sheet = content
     }
-    fun openAsk(tab: AskTab) { askTab = tab; navigate(Screen.ASK) }
-    fun selectAskTab(tab: AskTab) { if (tab == AskTab.CHAT) openAssistant() else askTab = tab }
+    /** Opens "Hỏi bếp" focused on an optional target meal and immediately sends [prompt] (or keeps it in draft if busy). */
+    fun openAssistantForPrompt(prompt: String, targetDate: LocalDate? = null, targetMeal: Meal? = null) {
+        if (targetDate != null && targetMeal != null) {
+            if (targetDate !in days) return
+            if (state.date != targetDate || state.meal != targetMeal) {
+                update(state.copy(date = targetDate, meal = targetMeal))
+            }
+        }
+        openAssistant()
+        if (prompt.isNotBlank()) {
+            if (!assistantBusy && assistantProposal == null) askAssistant(prompt)
+            else assistantQuestion = prompt
+        }
+    }
+    /** Opens the Shopping tab focused specifically on [date] and [meal], resetting ticks whose required quantity increased. */
+    fun openShoppingForMeal(date: LocalDate, meal: Meal) {
+        if (date in days) {
+            if (state.date != date || state.meal != meal) update(state.copy(date = date, meal = meal))
+            selectShoppingMeals(setOf(meal))
+        }
+        selectTab(Screen.SHOPPING)
+    }
     fun openAssistant() {
+        if (cookAlong != null) stopCookLive()
         if (assistantVisible) {
             (sheet as? PlannerSheet.RecipeDetail)?.let { recipe ->
                 if (assistantRecipeId != recipe.id) {
@@ -1481,6 +1623,15 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
                     swaps.sortedBy { it.index }.map { commands.swapLine(proposal.base, it) })
             }
     }
+    /** True when every meal targeted by swap_recipe in the open proposal was previously empty (creating rather than swapping). */
+    fun proposalIsNewMenu(): Boolean {
+        val proposal = assistantProposal ?: return false
+        val swaps = proposal.actions.filter { it.type == AssistantActionType.swap_recipe }
+        if (swaps.isEmpty()) return false
+        return swaps.all { action ->
+            proposal.base.plans[PlannerEngine.key(action.date, action.meal)].isNullOrEmpty()
+        }
+    }
     /** Descriptions of the non-swap actions in the open proposal. */
     fun proposalOther(): List<String> {
         val proposal = assistantProposal ?: return emptyList()
@@ -1510,7 +1661,7 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
                 MealPlanner(engine).reconcileWeek(next, days, next.diet, skipMeals = explicitSwaps)
             } else null
             if (reconciliation != null) next = reconciliation.state
-            if (dietChanged) next = engine.ensureWeek(next, today)
+            if (dietChanged) next = engine.normalizeDate(next, today)
             val label = actions.zip(proposal.descriptions).filter { it.first.mutates }
                 .joinToString("; ") { it.second.substringAfter('\n').trimEnd('.') }
             val permissions = if ((!notifications || !exactAlarms) && actions.any { it.type in setOf(AssistantActionType.set_reminder, AssistantActionType.start_timer) })
@@ -1557,7 +1708,13 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
             AssistantActionType.open_recipe -> { selectTarget(); openRecipe(requireNotNull(action.recipeId)) }
             AssistantActionType.open_sheet -> {
                 selectTarget()
-                if (action.option == "reminder") openReminders() else openSwap(requireNotNull(action.index))
+                if (action.option == "reminder") openReminders()
+                else {
+                    val slotIdx = requireNotNull(action.index)
+                    val kind = engine.slotKind(state.meal, slotIdx)
+                    val listIdx = menu.indexOfFirst { it.kind == kind }.takeIf { it >= 0 } ?: slotIdx
+                    openSwap(listIdx)
+                }
             }
             AssistantActionType.close_assistant -> closeAssistant()
             AssistantActionType.start_cook_along -> startCookAlong(action.date, action.meal)
@@ -1567,9 +1724,10 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
     fun assistantSuggestions(): List<String> = when {
         assistantRecipeId != null -> listOf("Giải thích cách nấu món này", "Nguyên liệu món này gồm gì?")
         assistantOrigin == Screen.SHOPPING -> listOf("Còn thiếu nguyên liệu gì?", "Mở thực đơn bữa này")
-        assistantOrigin == Screen.COOK -> listOf("Nấu món nào trước?", "Nhắc mình chuẩn bị bữa này")
+        assistantOrigin == Screen.COOK || assistantOrigin == Screen.COOK_PLAN -> listOf("Nấu món nào trước?", "Nhắc mình chuẩn bị bữa này")
+        state.plans.isEmpty() -> listOf("Lên thực đơn cả tuần cho nhà mình", "Gợi ý bữa tối nay nhanh gọn", "Tủ lạnh có trứng và cà chua, nấu gì?")
         assistantConfigured -> listOf("Lên thực đơn cả tuần, ăn nhẹ và nấu nhanh", "Tủ lạnh có thịt heo, trứng và rau muống. Tối mai nấu gì?", "Tối mai nấu canh chua cá nhé")
-        else -> listOf("Đổi món mặn", "Món nấu nhanh", "Nấu món nào trước?")
+        else -> listOf("Lên thực đơn cả tuần cho nhà mình", "Món nấu nhanh", "Nấu món nào trước?")
     }
     fun dismissSheet(closeAll: Boolean = false) {
         if (!closeAll && sheet is PlannerSheet.Swap && returnToConflictReview) {
@@ -1676,12 +1834,23 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
         val done = state.done[state.key].orEmpty().toggle(key)
         update(state.copy(done = state.done + (state.key to done)))
     }
-    fun saveFamily(name: String, people: Int, breakfast: LocalTime, lunch: LocalTime, dinner: LocalTime) {
-        val changedPeople = people != state.profile.people
-        cookServeOverrides = emptyMap()
-        update(state.copy(profile = FamilyProfile(name.trim().take(35).ifBlank { "Nhà mình" }, people.coerceIn(1, 12), lunch, dinner, breakfast),
-            checked = if (changedPeople) emptyMap() else state.checked))
-        message = "Đã lưu thông tin gia đình và cập nhật định lượng."
+    fun saveFamily(
+        name: String,
+        people: Int,
+        breakfast: LocalTime,
+        lunch: LocalTime,
+        dinner: LocalTime,
+        silent: Boolean = false,
+    ) {
+        val nextProfile = FamilyProfile(name.trim().take(35).ifBlank { "Nhà mình" }, people.coerceIn(1, 12), lunch, dinner, breakfast)
+        if (nextProfile == state.profile) return
+        val changedPeople = nextProfile.people != state.profile.people
+        val changedTimes = nextProfile.breakfast != state.profile.breakfast ||
+            nextProfile.lunch != state.profile.lunch ||
+            nextProfile.dinner != state.profile.dinner
+        if (changedTimes) cookServeOverrides = emptyMap()
+        update(state.copy(profile = nextProfile, checked = if (changedPeople) emptyMap() else state.checked))
+        if (!silent) message = "Đã lưu thông tin gia đình và cập nhật định lượng."
     }
     private fun onFirebaseAuthStateChanged(liveAccount: AccountProfile?) {
         if (wipeInProgress || authBusy || syncDeleting || storage.unreadableEncryptedState) return
@@ -1910,23 +2079,33 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
         writes.trySend(LocalWrite.MarkWelcomeSeen(dataVersionCounter))
         if (bindSync && state.account.isSignedIn) bindSyncIfSignedIn()
     }
-    fun saveReminder(time: LocalTime, enabled: Boolean) {
-        cookServeOverrides = cookServeOverrides - state.key
-        update(state.copy(profile = state.profile.with(state.meal, time),
-            reminders = if (enabled) state.reminders + state.key else state.reminders - state.key))
-        sheet = null
-        message = when {
-            !enabled -> "Đã tắt nhắc nấu cho bữa này."
-            tasks.isEmpty() -> "Đã lưu giờ ăn. Bếp sẽ nhắc nấu khi có thực đơn cho bữa này."
-            tasks.first().at <= now -> "Giờ bắt đầu đã qua. Bạn hãy chỉnh giờ ăn nếu nấu muộn hơn."
-            !notifications -> "Đã lưu lịch. Hãy cho phép thông báo để nhận nhắc nấu."
-            else -> "Đã đặt nhắc vào bếp lúc ${PlannerEngine.time(tasks.first().at)}."
+    fun saveReminder(time: LocalTime, enabled: Boolean, meal: Meal = state.meal, date: LocalDate = state.date, silent: Boolean = false) {
+        val key = PlannerEngine.key(date, meal)
+        val nextProfile = state.profile.with(meal, time)
+        val nextReminders = if (enabled) state.reminders + key else state.reminders - key
+        if (nextProfile == state.profile && nextReminders == state.reminders) return
+        if (nextProfile != state.profile) cookServeOverrides = cookServeOverrides - key
+        update(state.copy(profile = nextProfile, reminders = nextReminders))
+        if (!silent && sheet is PlannerSheet.Reminder) sheet = null
+        if (!silent) {
+            val mealTasks = engine.timeline(state, date, meal)
+            message = when {
+                !enabled -> "Đã tắt nhắc nấu cho bữa này."
+                mealTasks.isEmpty() -> "Đã lưu giờ ăn. Bếp sẽ nhắc nấu khi có thực đơn cho bữa này."
+                mealTasks.first().at <= now -> "Giờ bắt đầu đã qua. Bạn hãy chỉnh giờ ăn nếu nấu muộn hơn."
+                !notifications -> "Đã lưu lịch. Hãy cho phép thông báo để nhận nhắc nấu."
+                else -> "Đã đặt nhắc vào bếp lúc ${PlannerEngine.time(mealTasks.first().at)}."
+            }
         }
     }
-    fun saveShoppingReminder(enabled: Boolean, time: LocalTime) {
-        update(state.copy(shopping = ShoppingReminder(enabled, time)))
-        message = if (!enabled) "Đã tắt nhắc đi chợ." else if (!notifications) "Đã lưu. Hãy cho phép thông báo để nhận nhắc đi chợ."
-            else "Mỗi sáng lúc $time sẽ nhắc những đồ còn thiếu."
+    fun saveShoppingReminder(enabled: Boolean, time: LocalTime, silent: Boolean = false) {
+        val next = ShoppingReminder(enabled, time)
+        if (next == state.shopping) return
+        update(state.copy(shopping = next))
+        if (!silent) {
+            message = if (!enabled) "Đã tắt nhắc đi chợ." else if (!notifications) "Đã lưu. Hãy cho phép thông báo để nhận nhắc đi chợ."
+                else "Mỗi sáng lúc $time sẽ nhắc những đồ còn thiếu."
+        }
     }
     fun startTimer(minutes: Int, label: String) {
         val clock = System.currentTimeMillis()
@@ -1970,12 +2149,8 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
     }
     fun clearFridge() { fridgeItems = emptyList() }
     fun selectFridgeMeal(meal: Meal) { fridgeMeal = meal }
-    fun openFridgeWith(item: String) {
-        if (fridgeItems.none { it.equals(item, ignoreCase = true) }) fridgeItems = fridgeItems + item
-        openAsk(AskTab.FRIDGE)
-    }
     fun applyTray(date: LocalDate, meal: Meal, ids: List<String>, allowConflictOverride: Boolean = false) {
-        if (date !in days) return
+        if (date !in days || ids.isEmpty() || ids.any { it !in engine.recipes }) return
         val dishes = ids.mapNotNull(engine.recipes::get)
         val mealAssessment = engine.evaluator.assessMeal(dishes, state.diet, state.profile.people, engine, PlannerEngine.key(date, meal))
         if (mealAssessment.blocked && !allowConflictOverride) {
@@ -1988,7 +2163,10 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
         message = "Đã chọn ${engine.recipes.getValue(ids[0]).name.lowercase(PlannerEngine.locale)} cho ${meal.title.lowercase(PlannerEngine.locale)} " +
             "${PlannerEngine.dayLabel(date, today)}. Danh sách đi chợ đã cập nhật."
     }
-    fun isPlanned(date: LocalDate, meal: Meal, ids: List<String>) = state.plans[PlannerEngine.key(date, meal)]?.containsAll(ids) == true
+    fun isPlanned(date: LocalDate, meal: Meal, ids: List<String>): Boolean {
+        val current = state.plans[PlannerEngine.key(date, meal)].orEmpty()
+        return ids.isNotEmpty() && current.size == ids.size && current.containsAll(ids)
+    }
 
     fun receiveSpeech(text: String) {
         if (text.isBlank()) return
@@ -2016,12 +2194,9 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
     internal fun backDestination(): PlannerPage? = when {
         sheet != null -> null
         cookAlong != null && assistantVisible -> PlannerPage.Chat
-        cookAlong != null || assistantVisible -> screen.page
+        cookAlong != null || assistantVisible -> PlannerPage.ScreenPage(screen)
         screen == Screen.TODAY && todayBrowsing -> null
-        else -> nav.backTarget()?.let { target ->
-            // Moving between "Hôm nay" sub-tabs stays on one page; a plain BackHandler switches the sub-tab.
-            if (screen.isTodayHub && target.isTodayHub) null else target.page
-        }
+        else -> nav.backTarget()?.let { PlannerPage.ScreenPage(it) }
     }
     fun back(): Boolean {
         if (sheet != null) { dismissSheet(); return true }

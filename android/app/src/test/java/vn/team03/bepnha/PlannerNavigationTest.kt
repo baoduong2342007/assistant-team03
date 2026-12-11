@@ -48,8 +48,8 @@ class PlannerNavigationTest {
 
     @Test fun selectTabResetsDetailStackCleanly() {
         val state = NavigationState()
-            .selectTab(Screen.COOK)
-            .navigate(Screen.ASK)
+            .selectTab(Screen.PROFILE)
+            .navigate(Screen.DIET)
             .selectTab(Screen.PLAN)
 
         assertEquals(Screen.PLAN, state.current)

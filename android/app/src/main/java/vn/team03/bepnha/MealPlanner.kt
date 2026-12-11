@@ -109,10 +109,10 @@ class MealPlanner(private val engine: PlannerEngine) {
     }
 
     private fun menusFrom(groups: List<List<Recipe>>): Sequence<List<Recipe>> = sequence {
-        if (groups.size == 1) {
-            for (dish in groups.single()) yield(listOf(dish))
-        } else {
-            for (main in groups[0]) for (soup in groups[1]) for (veg in groups[2]) yield(listOf(main, soup, veg))
+        when (groups.size) {
+            1 -> for (a in groups[0]) yield(listOf(a))
+            2 -> for (a in groups[0]) for (b in groups[1]) yield(listOf(a, b))
+            3 -> for (main in groups[0]) for (soup in groups[1]) for (veg in groups[2]) yield(listOf(main, soup, veg))
         }
     }
 

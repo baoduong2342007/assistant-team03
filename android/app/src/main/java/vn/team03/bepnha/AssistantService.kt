@@ -363,9 +363,6 @@ class AssistantService(
         val targets = generateSequence(from) { it.plusDays(1) }.takeWhile { it <= to }.flatMap { day -> meals.map { day to it } }.toList()
         return planner.plan(state, targets, constraints).flatMap { planned ->
             val current = state.plans[PlannerEngine.key(planned.date, planned.meal)].orEmpty()
-            require(engine.validPlan(current, planned.meal)) {
-                "Chưa có thực đơn để đổi món cho ${planned.meal.title.lowercase(PlannerEngine.locale)} ngày ${planned.date}."
-            }
             commands.swapsTo(current, planned.recipeIds, planned.date, planned.meal)
         }
     }
@@ -543,6 +540,12 @@ class AssistantService(
                 AssistantAction(AssistantActionType.swap_recipe, requireNotNull(scope.day), meal, recipeId = id, index = index)
             })
         }
+        if (rules.isWholeWeekPlanRequest(request)) {
+            val today = MealPlanning.parseDay(context.getString("today"))
+            val args = JSONObject().put("from", today.toString()).put("to", today.plusDays(6).toString())
+            val actions = runCatching { planMeals(args, request, history, state(), today) }.getOrNull()?.takeIf { it.isNotEmpty() }
+            if (actions != null) return AssistantReply(WEEK_PLAN_PROPOSAL, actions)
+        }
         if (Regex("""\b(?:doi|thay)\b""").containsMatchIn(text))
             return AssistantReply("Bạn cho mình tên đầy đủ của món muốn thay vào nhé. Bạn cũng có thể chọn món trực tiếp trong Thực đơn.", emptyList())
         if (MealPlanning.menuRequest.containsMatchIn(text) || Regex("""\b(?:chi co|chi con|moi mua|tranh|khong dung|khong mua them)\b""").containsMatchIn(text))
@@ -576,8 +579,7 @@ class AssistantService(
     private fun checkTarget(day: LocalDate, meal: Meal, context: JSONObject) {
         val today = MealPlanning.parseDay(context.getString("today"))
         require(day in today..today.plusDays(6)) { "Ngày $day nằm ngoài thực đơn bảy ngày." }
-        val meals = context.getJSONArray("meals")
-        require((0 until meals.length()).any { meals.getJSONObject(it).let { entry -> entry.getString("date") == day.toString() && entry.getString("meal") == meal.value } }) { "Không tìm thấy bữa ăn." }
+        require(meal in engine.meals) { "Không tìm thấy bữa ăn." }
     }
 
     private fun compare(context: JSONObject): AssistantReply? {

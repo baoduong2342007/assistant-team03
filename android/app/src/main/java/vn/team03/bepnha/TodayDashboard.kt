@@ -1,23 +1,23 @@
 package vn.team03.bepnha
 
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -30,45 +30,48 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Favorite
 import androidx.compose.material.icons.outlined.FavoriteBorder
-import androidx.compose.material.icons.outlined.Refresh
-import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Notifications
+import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.ShoppingCart
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 
 @Composable fun TodayDashboard(vm: PlannerViewModel) {
     val query = vm.todayQuery
     val category = vm.todayCategory
+    val favOnly = vm.todayFavoritesOnly
     val catalog = remember(vm.engine) { vm.engine.recipes.values.toList() }
-    var filters by remember { mutableStateOf(false) }
     val browsing = vm.todayBrowsing
     val diet = vm.state.diet
     val mealKey = vm.state.key
@@ -76,14 +79,21 @@ import androidx.compose.ui.unit.dp
     val plans = vm.state.plans
     val done = vm.state.done
     val currentMeal = vm.currentTimeMeal
-    // Saved, recently cooked and in-season dishes get a small boost, also when nothing is typed yet.
+    val simpleMode = vm.state.simpleMode
+
+    LaunchedEffect(vm.today, vm.state.profile, vm.state.diet, vm.state.plans, currentMeal, simpleMode, vm.state.security.cloudAiEnabled) {
+        vm.ensureHomeSearchPrompts()
+    }
+
     val personal = remember(favorites, plans, done, currentMeal, vm.today) {
         SearchPersonalization(favorites, vm.engine.cookCounts(vm.state, vm.today), currentMeal)
     }
-    val results = remember(catalog, query, category, diet, mealKey, personal) {
-        val inCategory = catalog.filter { category == null || it.kind.name == category }
-        // Best text match first; among equal text matches, dishes fitting the family's diet come before personal boosts.
-        vm.engine.search.search(query, inCategory, personal = personal)
+    val results = remember(catalog, query, category, favOnly, diet, mealKey, personal, favorites) {
+        val filtered = catalog.filter { recipe ->
+            (category == null || recipe.kind.name == category) &&
+                (!favOnly || recipe.id in favorites)
+        }
+        vm.engine.search.search(query, filtered, personal = personal)
             .map { it to vm.assessRecipe(it.recipe).blocked }
             .sortedWith(
                 compareByDescending<Pair<RecipeMatch, Boolean>> { it.first.relevance }
@@ -95,100 +105,229 @@ import androidx.compose.ui.unit.dp
     val keyboard = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
     val searchFocus = remember { FocusRequester() }
+    var searchFocused by remember { mutableStateOf(false) }
     val scroll = androidx.compose.foundation.lazy.rememberLazyListState()
     val scope = rememberCoroutineScope()
-    val columns = if (LocalDensity.current.fontScale > 1.3f) 1 else 2
+    val fontScale = LocalDensity.current.fontScale
+    val columns = if (fontScale > 1.3f) 1 else 2
     val motion = rememberMotionEnabled()
     val selectCategory: (String?) -> Unit = { value -> vm.selectTodayCategory(value); keyboard?.hide(); scope.launch { scroll.scrollToItem(0) } }
     val browseAll = { vm.browseAllRecipes(); keyboard?.hide(); scope.launch { scroll.scrollToItem(0) }; Unit }
+
     var wasBrowsing by remember { mutableStateOf(browsing) }
     LaunchedEffect(browsing) {
         if (wasBrowsing && !browsing) {
             keyboard?.hide()
-            // Drop focus so tapping the search bar again re-enters search mode.
             focusManager.clearFocus()
+            searchFocused = false
             scroll.scrollToItem(0)
         }
         wasBrowsing = browsing
     }
-    // The home header's green band shrinks away and the card settles a little lower as search opens.
-    val bandHeight by animateDpAsState(if (browsing) 0.dp else 32.dp, tween(240, easing = KitchenFastEase), label = "search band")
-    val cardTop by animateDpAsState(if (browsing) 8.dp else 0.dp, tween(240, easing = KitchenFastEase), label = "search top")
-    LazyColumn(Modifier.fillMaxSize().testTag("today-list"), state = scroll, contentPadding = PaddingValues(bottom = 28.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        item("intro") {
-            // The green header continues behind the top half of the search card, so the card straddles its rounded edge.
-            Box(Modifier.fillMaxWidth().padding(top = cardTop)) {
-                if (bandHeight > 0.dp) Box(Modifier.fillMaxWidth().height(bandHeight)
-                    .background(KitchenGreen, RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp)))
-                Surface(shape = RoundedCornerShape(16.dp), color = Color.White, shadowElevation = 6.dp,
-                    modifier = Modifier.padding(horizontal = 20.dp).fillMaxWidth()) {
-                    Row(Modifier.heightIn(min = 60.dp).padding(start = 16.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Outlined.Search, null, Modifier.size(26.dp), tint = SearchHint)
-                        Spacer(Modifier.width(12.dp))
-                        BasicTextField(value = query, onValueChange = { vm.updateTodayQuery(it) },
-                            modifier = Modifier.weight(1f).focusRequester(searchFocus)
-                                .onFocusChanged { if (it.isFocused) vm.startTodaySearch() }
-                                .testTag("today-search"), singleLine = true,
-                            textStyle = MaterialTheme.typography.bodyLarge.copy(color = KitchenInk), cursorBrush = SolidColor(KitchenGreen),
-                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                            keyboardActions = KeyboardActions(onSearch = { keyboard?.hide() }),
-                            decorationBox = { field ->
-                                Box(contentAlignment = Alignment.CenterStart) {
-                                    if (query.isEmpty()) Text("Tìm món hoặc nguyên liệu", style = MaterialTheme.typography.bodyLarge,
-                                        color = SearchHint, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    field()
+
+    val nextMenu = remember(plans, vm.today, currentMeal) { vm.engine.menu(vm.state, vm.today, currentMeal) }
+    val hasActiveReminderBadge = vm.state.reminders.isNotEmpty() || vm.state.shopping.enabled
+
+    Box(
+        Modifier.fillMaxSize().background(
+            Brush.verticalGradient(
+                0f to Color(0xFFF6EFE1),
+                0.28f to KitchenPaper,
+                1f to KitchenPaper,
+            ),
+        ),
+    ) {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize().testTag("today-list"),
+            state = scroll,
+            contentPadding = PaddingValues(
+                top = if (browsing) 8.dp else 0.dp,
+                bottom = 112.dp,
+            ),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            item("top-search-row") {
+                Row(
+                    modifier = Modifier.fillMaxWidth()
+                        .then(if (!browsing) Modifier.statusBarsPadding().padding(top = 12.dp) else Modifier)
+                        .padding(horizontal = 20.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(24.dp),
+                        color = Color.White,
+                        shadowElevation = 4.dp,
+                        border = BorderStroke(1.dp, KitchenCardBorder),
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Row(
+                            Modifier.heightIn(min = 52.dp).padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(Icons.Outlined.Search, null, Modifier.size(22.dp), tint = KitchenMuted)
+                            Spacer(Modifier.width(10.dp))
+                            BasicTextField(
+                                value = query,
+                                onValueChange = { vm.updateTodayQuery(it) },
+                                modifier = Modifier.weight(1f)
+                                    .focusRequester(searchFocus)
+                                    .onFocusChanged {
+                                        searchFocused = it.isFocused
+                                        if (it.isFocused) vm.startTodaySearch()
+                                    }
+                                    .testTag("today-search"),
+                                singleLine = true,
+                                textStyle = MaterialTheme.typography.bodyLarge.copy(color = KitchenInk),
+                                cursorBrush = SolidColor(KitchenGreen),
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                keyboardActions = KeyboardActions(onSearch = { keyboard?.hide() }),
+                                decorationBox = { field ->
+                                    Box(contentAlignment = Alignment.CenterStart) {
+                                        if (query.isEmpty()) {
+                                            TypewriterPlaceholder(
+                                                prompts = vm.homeSearchPrompts,
+                                                paused = searchFocused || browsing,
+                                            )
+                                        }
+                                        field()
+                                    }
+                                },
+                            )
+                            if (query.isNotEmpty()) {
+                                IconButton(
+                                    onClick = { vm.updateTodayQuery(""); searchFocus.requestFocus() },
+                                    modifier = Modifier.size(40.dp),
+                                ) {
+                                    Icon(Icons.Outlined.Close, "Xóa tìm kiếm", tint = KitchenMuted)
                                 }
-                            })
-                        if (query.isNotEmpty()) IconButton(onClick = { vm.updateTodayQuery(""); searchFocus.requestFocus() }) { Icon(Icons.Outlined.Close, "Xóa tìm kiếm", tint = KitchenMuted) }
-                        Box {
-                            Surface(onClick = { filters = true }, shape = RoundedCornerShape(12.dp), color = SearchFilter,
-                                modifier = Modifier.size(48.dp).testTag("today-filters").semantics { contentDescription = "Lọc nhóm món" }) {
-                                Box(contentAlignment = Alignment.Center) { KitchenIcon(KitchenGlyph.SLIDERS, Modifier.size(26.dp), Color.White) }
                             }
-                            DropdownMenu(expanded = filters, onDismissRequest = { filters = false }) {
-                                DropdownMenuItem(text = { Text("Tất cả công thức") }, onClick = { browseAll(); filters = false })
-                                RecipeKind.entries.forEach { kind ->
-                                    DropdownMenuItem(text = { Text(kind.label) }, onClick = { selectCategory(kind.name); filters = false })
+                        }
+                    }
+                    if (!browsing) {
+                        val bellInteraction = remember { MutableInteractionSource() }
+                        Surface(
+                            onClick = vm::openReminders,
+                            interactionSource = bellInteraction,
+                            shape = CircleShape,
+                            color = Color.White,
+                            shadowElevation = 4.dp,
+                            border = BorderStroke(1.dp, KitchenCardBorder),
+                            modifier = Modifier.size(52.dp).pressCompression(bellInteraction)
+                                .testTag("home-bell")
+                                .semantics { contentDescription = "Thông báo và nhắc nhở" },
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(Icons.Outlined.Notifications, null, Modifier.size(22.dp), tint = KitchenGreen)
+                                if (hasActiveReminderBadge) {
+                                    Box(
+                                        Modifier.align(Alignment.TopEnd)
+                                            .padding(top = 12.dp, end = 12.dp)
+                                            .size(8.dp)
+                                            .clip(CircleShape)
+                                            .background(KitchenTerracotta),
+                                    )
                                 }
                             }
                         }
                     }
                 }
             }
-        }
-        // Every block fades and slides into place, so switching between home and search results is animated.
-        if (browsing) {
-            item("categories") { Box(searchSwapItem(motion)) { TodayCategories(catalog, category, selectCategory) } }
-            item("results-heading") {
-                Column(Modifier.then(searchSwapItem(motion)).padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("${results.size} công thức", style = MaterialTheme.typography.titleLarge,
-                        modifier = Modifier.semantics { heading() })
-                    if (results.isEmpty()) Text("Chưa tìm thấy món phù hợp. Bạn thử tên món hoặc nguyên liệu khác nhé.", color = KitchenMuted)
-                    TextButton(onClick = { vm.exitTodayBrowse(); keyboard?.hide(); scope.launch { scroll.scrollToItem(0) } }) { Text("Về trang chủ") }
+
+            if (browsing) {
+                item("browse-filters") {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 20.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        FilterChip(
+                            selected = favOnly,
+                            onClick = vm::toggleTodayFavoritesFilter,
+                            label = { Text("Đã lưu (${favorites.size})") },
+                            leadingIcon = {
+                                Icon(
+                                    if (favOnly) Icons.Outlined.Favorite else Icons.Outlined.FavoriteBorder,
+                                    null,
+                                    Modifier.size(16.dp),
+                                )
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = KitchenPeach,
+                                selectedLabelColor = KitchenTerracotta,
+                                selectedLeadingIconColor = KitchenTerracotta,
+                                containerColor = Color.White,
+                            ),
+                            border = FilterChipDefaults.filterChipBorder(
+                                enabled = true,
+                                selected = favOnly,
+                                borderColor = KitchenCardBorder,
+                                selectedBorderColor = KitchenTerracotta.copy(alpha = 0.35f),
+                            ),
+                            modifier = Modifier.testTag("today-filter-favorites"),
+                        )
+                        Spacer(Modifier.weight(1f))
+                        TextButton(
+                            onClick = { vm.exitTodayBrowse(); keyboard?.hide(); scope.launch { scroll.scrollToItem(0) } },
+                            modifier = Modifier.testTag("today-exit-browse"),
+                        ) { Text("Về trang chủ") }
+                    }
                 }
-            }
-            items(results, key = { "result-${it.id}" }) { recipe ->
-                Box(Modifier.padding(horizontal = 20.dp).then(searchSwapItem(motion))) { RecipeCard(vm, recipe) }
-            }
-        } else {
-            item("explore-heading") {
-                Box(Modifier.then(searchSwapItem(motion)).padding(horizontal = 20.dp)) { KitchenSection("Khám phá nhóm món", "Tất cả") { browseAll() } }
-            }
-            item("categories") { Box(searchSwapItem(motion)) { TodayCategories(catalog, category, selectCategory) } }
-            item("fridge") { Box(Modifier.then(searchSwapItem(motion)).padding(horizontal = 20.dp)) { FridgePromo(vm) } }
-            val recommendations = catalog.filterNot { recipe ->
-                vm.assessRecipe(recipe).blocked
-            }.take(6)
-            if (recommendations.isNotEmpty()) {
-                item("recipes-heading") {
-                    Box(Modifier.then(searchSwapItem(motion)).padding(horizontal = 20.dp)) { KitchenSection("Khám phá công thức", "Tất cả") { browseAll() } }
+                item("categories") { Box(searchSwapItem(motion)) { TodayCategories(catalog, category, selectCategory) } }
+                item("results-heading") {
+                    Column(Modifier.then(searchSwapItem(motion)).padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("${results.size} công thức", style = MaterialTheme.typography.titleLarge,
+                            modifier = Modifier.semantics { heading() })
+                        if (results.isEmpty()) {
+                            Text(
+                                if (favOnly) "Bạn chưa lưu món nào khớp với từ khóa này."
+                                else "Chưa tìm thấy món phù hợp. Bạn thử tên món hoặc nguyên liệu khác nhé.",
+                                color = KitchenMuted,
+                            )
+                        }
+                    }
                 }
-                items(recommendations.chunked(columns), key = { "discover-${it.first().id}" }) { row ->
-                    Row(Modifier.then(searchSwapItem(motion)).padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        row.forEach { recipe -> Box(Modifier.weight(1f)) { TodayDiscoveryCard(vm, recipe) } }
-                        if (row.size < columns) Spacer(Modifier.weight(1f))
+                items(results, key = { "result-${it.id}" }) { recipe ->
+                    Box(Modifier.padding(horizontal = 20.dp).then(searchSwapItem(motion))) { RecipeCard(vm, recipe) }
+                }
+            } else {
+                // Contextual Next-Meal Smart Nudge Card (Empty vs Planned)
+                item("next-meal-nudge") {
+                    Box(Modifier.then(searchSwapItem(motion)).padding(horizontal = 20.dp)) {
+                        NextMealNudgeCard(vm, currentMeal, nextMenu)
+                    }
+                }
+
+                // Dual Core Hero Bento Cards: "Hỏi bếp" & "Nấu cùng tôi"
+                item("core-hero-bento") {
+                    Box(Modifier.then(searchSwapItem(motion)).padding(horizontal = 20.dp)) {
+                        CoreHeroBentoRow(
+                            onAskKitchen = vm::openAssistant,
+                            onCookAlong = { vm.navigate(Screen.COOK) },
+                            stackVertically = fontScale > 1.45f,
+                        )
+                    }
+                }
+
+                // Discovery section (hidden in elder-friendly Simple Mode for maximum clarity)
+                if (!simpleMode) {
+                    item("explore-heading") {
+                        Box(Modifier.then(searchSwapItem(motion)).padding(horizontal = 20.dp)) {
+                            KitchenSection("Khám phá món ngon", "Tất cả") { browseAll() }
+                        }
+                    }
+                    item("categories") { Box(searchSwapItem(motion)) { TodayCategories(catalog, category, selectCategory) } }
+                    val recommendations = catalog.filterNot { recipe -> vm.assessRecipe(recipe).blocked }.take(6)
+                    if (recommendations.isNotEmpty()) {
+                        items(recommendations.chunked(columns), key = { "discover-${it.first().id}" }) { row ->
+                            Row(
+                                Modifier.then(searchSwapItem(motion)).padding(horizontal = 20.dp),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                row.forEach { recipe -> Box(Modifier.weight(1f)) { TodayDiscoveryCard(vm, recipe) } }
+                                if (row.size < columns) Spacer(Modifier.weight(1f))
+                            }
+                        }
                     }
                 }
             }
@@ -196,20 +335,333 @@ import androidx.compose.ui.unit.dp
     }
 }
 
-/**
- * Item motion for the home ↔ search swap: outgoing blocks fade first and incoming ones fade in just after,
- * so the two layouts do not show on top of each other mid-transition.
- */
+/** Rotating contextual search bar placeholder with smooth typewriter cadence (12s hold) and Calm/Reduce-Motion fade fallback. */
+@Composable
+private fun TypewriterPlaceholder(prompts: List<String>, paused: Boolean) {
+    val list = prompts.ifEmpty { listOf("Tìm món ăn hoặc nguyên liệu...") }
+    val level = rememberMotionLevel()
+    val owner = LocalLifecycleOwner.current
+    var index by remember { mutableIntStateOf(0) }
+    var visibleChars by remember { mutableIntStateOf(0) }
+    var cursorOn by remember { mutableStateOf(true) }
+
+    val safeIndex = index % list.size
+    val currentText = list[safeIndex]
+
+    if (level != MotionLevel.FULL || paused) {
+        LaunchedEffect(owner, list, paused, level) {
+            visibleChars = 0
+            cursorOn = false
+            if (paused || list.size <= 1) return@LaunchedEffect
+            owner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                while (true) {
+                    delay(12_000L)
+                    index = (index + 1) % list.size
+                }
+            }
+        }
+        AnimatedContent(
+            targetState = if (paused) "Tìm món ăn hoặc nguyên liệu..." else currentText,
+            transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(180)) },
+            label = "calm placeholder",
+        ) { text ->
+            Text(text, style = MaterialTheme.typography.bodyLarge, color = SearchHint, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        return
+    }
+
+    LaunchedEffect(owner, list, paused) {
+        visibleChars = 0
+        if (paused) return@LaunchedEffect
+        owner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            var idx = index % list.size
+            while (true) {
+                val target = list[idx]
+                for (len in 1..target.length) {
+                    visibleChars = len
+                    delay(38L)
+                }
+                delay(12_000L)
+                for (len in target.length downTo 0 step 2) {
+                    visibleChars = len
+                    delay(16L)
+                }
+                visibleChars = 0
+                delay(140L)
+                idx = (idx + 1) % list.size
+                index = idx
+            }
+        }
+    }
+
+    LaunchedEffect(owner, paused) {
+        if (paused) { cursorOn = false; return@LaunchedEffect }
+        owner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                cursorOn = true
+                delay(530L)
+                cursorOn = false
+                delay(530L)
+            }
+        }
+    }
+
+    val shown = currentText.take(visibleChars.coerceIn(0, currentText.length))
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            text = shown,
+            style = MaterialTheme.typography.bodyLarge,
+            color = SearchHint,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false),
+        )
+        if (cursorOn) {
+            Text(
+                text = "|",
+                style = MaterialTheme.typography.bodyLarge,
+                color = KitchenGreen,
+                fontWeight = FontWeight.Medium,
+            )
+        }
+    }
+}
+
+@Composable
+private fun NextMealNudgeCard(vm: PlannerViewModel, nextMeal: Meal, nextMenu: List<Recipe>) {
+    val mealLower = nextMeal.title.lowercase(PlannerEngine.locale)
+    val serveTime = vm.state.profile.time(nextMeal)
+    KitchenContentTransition(
+        target = nextMenu,
+        label = "next meal nudge",
+        animateSize = true,
+    ) { shownMenu ->
+        val hasPlan = shownMenu.isNotEmpty()
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                KitchenIcon(KitchenGlyph.SPARKLE, Modifier.size(16.dp), KitchenTerracotta)
+                Text(
+                    text = if (!hasPlan) "${nextMeal.title} hôm nay chưa có thực đơn."
+                    else "${nextMeal.title} hôm nay · dọn cơm $serveTime",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = KitchenInk,
+                )
+            }
+            Surface(
+                shape = KitchenCardShape,
+                color = Color.White,
+                border = BorderStroke(1.dp, KitchenCardBorder),
+                modifier = Modifier.fillMaxWidth().testTag(if (hasPlan) "home-meal-planned" else "home-meal-empty"),
+            ) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    if (!hasPlan) {
+                        Text(
+                            "Để Bếp Nhà gợi ý mâm cơm hợp khẩu vị ${vm.state.profile.people} người.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = KitchenMuted,
+                        )
+                        KitchenActions(
+                            first = { mod ->
+                                Button(
+                                    onClick = {
+                                        vm.openAssistantForPrompt(
+                                            "Gợi ý thực đơn cho $mealLower hôm nay cho ${vm.state.profile.people} người",
+                                            vm.today,
+                                            nextMeal,
+                                        )
+                                    },
+                                    shape = CircleShape,
+                                    colors = ButtonDefaults.buttonColors(containerColor = KitchenGreen, contentColor = Color.White),
+                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                                    modifier = mod.heightIn(min = 46.dp).testTag("home-ai-plan-next"),
+                                ) {
+                                    KitchenIcon(KitchenGlyph.SPARKLE, Modifier.size(16.dp), KitchenGold)
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Nhờ Bếp soạn", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                            },
+                            second = { mod ->
+                                OutlinedButton(
+                                    onClick = { vm.openAddDish(vm.today, nextMeal) },
+                                    shape = CircleShape,
+                                    border = BorderStroke(1.dp, KitchenCardBorder),
+                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                                    modifier = mod.heightIn(min = 46.dp).testTag("home-manual-pick-next"),
+                                ) {
+                                    Icon(Icons.Outlined.Add, null, Modifier.size(16.dp))
+                                    Spacer(Modifier.width(5.dp))
+                                    Text("Tự chọn món", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                            },
+                        )
+                    } else {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            shownMenu.take(3).forEach { recipe ->
+                                RecipePhoto(recipe, Modifier.size(48.dp).clip(RoundedCornerShape(12.dp)))
+                            }
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    shownMenu.joinToString(" · ") { it.name },
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = KitchenInk,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    "${vm.engine.minutes(shownMenu)} phút · ${vm.state.profile.people} người",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = KitchenMuted,
+                                )
+                            }
+                        }
+                        KitchenActions(
+                            first = { mod ->
+                                Button(
+                                    onClick = { vm.startCookAlong(vm.today, nextMeal) },
+                                    shape = CircleShape,
+                                    colors = ButtonDefaults.buttonColors(containerColor = KitchenGreen, contentColor = Color.White),
+                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                                    modifier = mod.heightIn(min = 46.dp).testTag("home-cook-next"),
+                                ) {
+                                    Icon(Icons.Outlined.PlayArrow, null, Modifier.size(18.dp))
+                                    Spacer(Modifier.width(5.dp))
+                                    Text("Nấu ngay", maxLines = 1)
+                                }
+                            },
+                            second = { mod ->
+                                OutlinedButton(
+                                    onClick = { vm.openShoppingForMeal(vm.today, nextMeal) },
+                                    shape = CircleShape,
+                                    border = BorderStroke(1.dp, KitchenCardBorder),
+                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                                    modifier = mod.heightIn(min = 46.dp).testTag("home-shop-next"),
+                                ) {
+                                    Icon(Icons.Outlined.ShoppingCart, null, Modifier.size(16.dp))
+                                    Spacer(Modifier.width(5.dp))
+                                    Text("Đi chợ", maxLines = 1)
+                                }
+                            },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CoreHeroBentoRow(
+    onAskKitchen: () -> Unit,
+    onCookAlong: () -> Unit,
+    stackVertically: Boolean,
+) {
+    val askCard: @Composable (Modifier) -> Unit = { mod ->
+        HeroBentoCard(
+            title = "Hỏi bếp",
+            subtitle = "Lên thực đơn, gợi ý món từ tủ lạnh",
+            titleColor = KitchenGreen,
+            gradient = listOf(Color(0xFFECF4E4), Color(0xFFF6FAF2)),
+            borderColor = Color(0xFFD4E5C7),
+            badgeBg = KitchenGreen,
+            badgeTint = KitchenGold,
+            glyph = KitchenGlyph.ASSISTANT,
+            testTag = "hero-ask-kitchen",
+            modifier = mod,
+            onClick = onAskKitchen,
+        )
+    }
+    val cookCard: @Composable (Modifier) -> Unit = { mod ->
+        HeroBentoCard(
+            title = "Nấu cùng tôi",
+            subtitle = "Đọc bước rảnh tay & hẹn giờ",
+            titleColor = KitchenTerracotta,
+            gradient = listOf(Color(0xFFFCEEE2), Color(0xFFFFF8F2)),
+            borderColor = Color(0xFFF0D8C6),
+            badgeBg = KitchenTerracotta,
+            badgeTint = Color.White,
+            glyph = KitchenGlyph.POT,
+            testTag = "hero-cook-along",
+            modifier = mod,
+            onClick = onCookAlong,
+        )
+    }
+    if (stackVertically) {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            askCard(Modifier.fillMaxWidth())
+            cookCard(Modifier.fillMaxWidth())
+        }
+    } else {
+        Row(
+            Modifier.fillMaxWidth().height(IntrinsicSize.Min),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            askCard(Modifier.weight(1f).fillMaxHeight())
+            cookCard(Modifier.weight(1f).fillMaxHeight())
+        }
+    }
+}
+
+@Composable
+private fun HeroBentoCard(
+    title: String,
+    subtitle: String,
+    titleColor: Color,
+    gradient: List<Color>,
+    borderColor: Color,
+    badgeBg: Color,
+    badgeTint: Color,
+    glyph: KitchenGlyph,
+    testTag: String,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    Surface(
+        onClick = onClick,
+        interactionSource = interaction,
+        shape = KitchenCardShape,
+        color = Color.Transparent,
+        border = BorderStroke(1.dp, borderColor),
+        modifier = modifier.pressCompression(interaction).testTag(testTag),
+    ) {
+        Box(
+            Modifier.fillMaxSize()
+                .background(Brush.linearGradient(gradient))
+                .padding(14.dp)
+                .heightIn(min = 122.dp),
+        ) {
+            Column(
+                Modifier.fillMaxWidth().padding(bottom = 36.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = titleColor)
+                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = KitchenMuted, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+            Box(
+                Modifier.align(Alignment.BottomEnd)
+                    .size(40.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(badgeBg),
+                contentAlignment = Alignment.Center,
+            ) {
+                KitchenIcon(glyph, Modifier.size(22.dp), tint = badgeTint)
+            }
+        }
+    }
+}
+
 private fun LazyItemScope.searchSwapItem(motion: Boolean): Modifier =
     if (motion) Modifier.animateItem(
-        fadeInSpec = tween(200, delayMillis = 110, easing = KitchenFastEase),
+        fadeInSpec = tween(200, delayMillis = 90, easing = KitchenFastEase),
         fadeOutSpec = tween(110, easing = KitchenFastEase),
         placementSpec = placementSpring,
     ) else Modifier
 
-private val SearchHint = Color(0xFF9A9A9A)
-/** Light-green filter key; dark enough that its white glyph keeps 3:1 contrast. */
-private val SearchFilter = Color(0xFF689F38)
+private val SearchHint = Color(0xFF7D7B73)
 
 @Composable fun KitchenDateStrip(vm: PlannerViewModel, mealFilter: Meal? = vm.state.meal) {
     val motion = rememberMotionEnabled()
@@ -248,7 +700,7 @@ private val SearchFilter = Color(0xFF689F38)
                         verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(PlannerEngine.weekdayShort(day), style = MaterialTheme.typography.labelSmall)
                         Text(day.dayOfMonth.toString(), style = MaterialTheme.typography.titleSmall)
-                        androidx.compose.animation.AnimatedVisibility(
+                        AnimatedVisibility(
                             visible = conflicts > 0,
                             enter = if (motion) scaleIn(tactileSpring) + fadeIn(tween(180, easing = KitchenFastEase)) else EnterTransition.None,
                             exit = if (motion) scaleOut(tween(140, easing = KitchenFastEase)) + fadeOut(tween(140, easing = KitchenFastEase)) else ExitTransition.None,
@@ -303,7 +755,7 @@ private val SearchFilter = Color(0xFF689F38)
                     }
                 }
             }
-            Text(recipe.name, style = MaterialTheme.typography.titleSmall, color = KitchenInk)
+            Text(recipe.name, style = MaterialTheme.typography.titleSmall, color = KitchenInk, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Surface(color = Color(0xFFEBF4DC), shape = RoundedCornerShape(5.dp)) {
                 Text(recipe.kind.label, Modifier.padding(horizontal = 8.dp, vertical = 3.dp), style = MaterialTheme.typography.labelMedium, color = KitchenGreen)
             }

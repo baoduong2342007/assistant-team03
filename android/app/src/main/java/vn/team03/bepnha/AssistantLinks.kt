@@ -97,8 +97,11 @@ object AssistantLinks {
         Screen.TODAY to listOf("trang chủ", "màn hình chính", "màn hình hôm nay", "trang hôm nay", "tab hôm nay"),
         Screen.PLAN to listOf("thực đơn", "kế hoạch"),
         Screen.SHOPPING to listOf("đi chợ", "danh sách mua"),
-        Screen.COOK to listOf("vào bếp", "nhà bếp"),
+        Screen.PROFILE to listOf("cá nhân", "cài đặt"),
+        Screen.COOK to listOf("vào bếp", "nhà bếp", "nấu cùng tôi"),
         Screen.FAMILY to listOf("gia đình", "hồ sơ"),
+        Screen.DIET to listOf("chế độ ăn", "dị ứng"),
         Screen.FAVORITES to listOf("món đã lưu", "món yêu thích", "yêu thích"),
+        Screen.REMINDERS to listOf("nhắc nấu", "thông báo", "nhắc nhở"),
     )
 }

@@ -148,7 +148,9 @@ import vn.team03.bepnha.voice.rememberMicPermission
                             else -> "Nói lệnh nấu ăn"
                         }
                     }) {
-                        KitchenIcon(KitchenGlyph.MIC, Modifier.size(22.dp), KitchenGreen)
+                        VoicePulseRing(active = listening || talking, color = KitchenGreen, size = 34.dp) {
+                            KitchenIcon(KitchenGlyph.MIC, Modifier.size(22.dp), KitchenGreen)
+                        }
                         Spacer(Modifier.width(8.dp))
                         // Short labels: the panel above already says "connecting" or what is being heard.
                         Text(when {

@@ -186,10 +186,14 @@ class MainActivity : FragmentActivity() {
         if (planner.state.security.screenProtectionEnabled) window.setFlags(FLAG_SECURE, FLAG_SECURE)
         setContent {
             BepNhaTheme {
-                val darkHeader = !planner.appLocked &&
-                    (planner.showWelcome || (planner.screen.isTodayHub && !planner.todayBrowsing && !planner.assistantVisible && planner.cookAlong == null))
+                val darkHeader = !planner.appLocked && planner.showWelcome
                 val screenProtectionEnabled = planner.state.security.screenProtectionEnabled
-                // Matches the top bar's color fade on Android versions that paint the status bar separately.
+                val simpleMode = planner.state.simpleMode
+                val baseDensity = androidx.compose.ui.platform.LocalDensity.current
+                val effectiveDensity = androidx.compose.runtime.remember(baseDensity, simpleMode) {
+                    if (simpleMode) androidx.compose.ui.unit.Density(baseDensity.density, maxOf(baseDensity.fontScale, 1.15f))
+                    else baseDensity
+                }
                 val statusBarColor by androidx.compose.animation.animateColorAsState(
                     if (darkHeader) KitchenGreen else KitchenPaper,
                     androidx.compose.animation.core.tween(240, easing = KitchenFastEase), label = "status bar",
@@ -204,7 +208,11 @@ class MainActivity : FragmentActivity() {
                     }
                 }
                 val mealPhoto = ImageBitmap.imageResource(R.drawable.family_meal)
-                CompositionLocalProvider(LocalMealPhoto provides mealPhoto) { BepNhaApp(planner, actions) }
+                CompositionLocalProvider(
+                    LocalMealPhoto provides mealPhoto,
+                    LocalSimpleMode provides simpleMode,
+                    androidx.compose.ui.platform.LocalDensity provides effectiveDensity,
+                ) { BepNhaApp(planner, actions) }
             }
         }
     }

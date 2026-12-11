@@ -154,9 +154,9 @@ class MealPlanning(private val recipes: Map<String, Recipe>) {
             days = mentionedDays(question, today).ifEmpty { mentionedDays(previous, today) }
             meals = mentionedMeals(question).ifEmpty { mentionedMeals(previous) }
         } catch (_: RuntimeException) { return MenuScope(clarification = "Bạn cho mình ngày hợp lệ trong thực đơn bảy ngày nhé.") }
-        if ("breakfast" in meals && context.getJSONArray("meals").let { list ->
-                (0 until list.length()).none { list.getJSONObject(it).optString("meal") == "breakfast" }
-            }) return MenuScope(clarification = "Thực đơn hiện chưa có bữa sáng. Bạn muốn chọn bữa nào?")
+        if ("breakfast" in meals && recipes.values.none { it.kind == RecipeKind.BREAKFAST }) {
+            return MenuScope(clarification = "Thực đơn hiện chưa có bữa sáng. Bạn muốn chọn bữa nào?")
+        }
         if (days.size > 1 || meals.size > 1) return MenuScope(clarification = "Bạn muốn chỉnh hoặc gợi ý cho ngày và bữa nào trước?")
         val current = target(context)
         var focus = changeTarget(context, "pending_menu_changes")

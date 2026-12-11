@@ -2,33 +2,33 @@
 package vn.team03.bepnha
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
@@ -39,23 +39,20 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -108,13 +105,12 @@ import kotlinx.coroutines.isActive
     }
     val cooking = vm.cookAlong != null
     val todayBrowsing = !cooking && !vm.assistantVisible && vm.screen == Screen.TODAY && vm.todayBrowsing
-    // Shopping and cooking are sub-tabs of "Hôm nay": the three share one page, so switching between them
-    // animates inside TodayHub instead of sliding the whole screen.
-    val inTodayHub = !cooking && !vm.assistantVisible && vm.screen.isTodayHub
+    val bannerlessHome = !cooking && !vm.assistantVisible && vm.screen == Screen.TODAY && !todayBrowsing
+    val showBottomBar = !cooking && !vm.assistantVisible && !todayBrowsing && vm.screen.isTopLevel && !imeOpen
     val page = when {
         cooking -> PlannerPage.Cooking
         vm.assistantVisible -> PlannerPage.Chat
-        else -> vm.screen.page
+        else -> PlannerPage.ScreenPage(vm.screen)
     }
     val activeSheet = vm.sheet?.let { SheetPresentation(vm.sheetSessionId, it) }
     var closingSheet by remember(page, vm.notificationVersion) {
@@ -122,52 +118,84 @@ import kotlinx.coroutines.isActive
     }
     if (activeSheet != null) SideEffect { closingSheet = activeSheet }
     val shownSheet = activeSheet ?: closingSheet
-    val menu = rememberSaveable(vm.notificationVersion) { mutableStateOf(false) }
     val keyboard = LocalSoftwareKeyboardController.current
     val timer = if (vm.assistantVisible || cooking) null else vm.timerUi()
-    BackHandler(enabled = todayBrowsing && shownSheet == null && !imeOpen && !menu.value) {
+
+    BackHandler(enabled = todayBrowsing && shownSheet == null && !imeOpen) {
         keyboard?.hide()
         vm.back()
     }
-    // Back from "Đi chợ" or "Vào bếp" returns to the "Khám phá" sub-tab of the same page.
-    BackHandler(enabled = inTodayHub && vm.screen != Screen.TODAY && shownSheet == null && !imeOpen && !menu.value) {
-        vm.back()
+
+    val topBarAction: (@Composable () -> Unit)? = when {
+        !cooking && !vm.assistantVisible && vm.screen == Screen.PLAN -> ({
+            FilledTonalButton(
+                onClick = vm::openAssistant,
+                shape = CircleShape,
+                colors = ButtonDefaults.filledTonalButtonColors(containerColor = KitchenSoft, contentColor = KitchenGreen),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                modifier = Modifier.padding(end = 8.dp).heightIn(min = 38.dp).testTag("plan-ask-assistant"),
+            ) {
+                KitchenIcon(KitchenGlyph.SPARKLE, Modifier.size(16.dp), KitchenGreen)
+                Spacer(Modifier.width(5.dp))
+                Text("Hỏi bếp", style = MaterialTheme.typography.labelLarge)
+            }
+        })
+        else -> null
     }
+
     KitchenFrame(
         title = when {
             cooking -> "Nấu cùng tôi"
             vm.assistantVisible -> "Hỏi Bếp Nhà"
             todayBrowsing -> vm.todayBrowseTitle
-            vm.screen == Screen.TODAY -> "Bếp Nhà"
             else -> vm.screen.title
         },
+        subtitle = if (vm.assistantVisible) "Trợ lý cho bữa cơm nhà"
+            else if (!cooking && vm.screen == Screen.COOK) "Hướng dẫn từng bước rảnh tay"
+            else null,
         selected = vm.screen,
-        homeName = if (inTodayHub && !todayBrowsing) vm.state.profile.name else null,
-        homeMeal = vm.currentTimeMeal.title,
-        headerExtra = if (inTodayHub && !todayBrowsing) ({ TodayHubTabs(vm.screen, vm::selectTab) }) else null,
+        hideTopBar = bannerlessHome,
         assistant = vm.assistantVisible || cooking,
         showBack = cooking || vm.assistantVisible || todayBrowsing || vm.screen.isDetail,
-        hideNavigation = imeOpen,
-        menu = menu,
+        showBottomBar = showBottomBar,
+        bottomBarResetKey = listOf(vm.screen, vm.planWeekMode, vm.state.plans.size, vm.state.date, vm.state.meal),
+        topBarAction = topBarAction,
         padContent = false,
         timer = timer,
         extraTimers = if (!vm.assistantVisible && !cooking && vm.state.timers.size > 1) ({ TimerBar(vm) }) else null,
-        onBack = { keyboard?.hide(); vm.back() }, onTab = vm::selectTab, onAssistant = vm::openAssistant,
-        onPantry = { vm.navigate(Screen.ASK) }, onFamily = { vm.navigate(Screen.FAMILY) }, onReminder = vm::openReminders,
-        onFavorites = { vm.navigate(Screen.FAVORITES) }, onCancelTimer = { timer?.let { vm.cancelTimer(it.id) } },
+        onBack = { keyboard?.hide(); vm.back() },
+        onTab = vm::selectTab,
+        onCancelTimer = { timer?.let { vm.cancelTimer(it.id) } },
         snackbarHost = { SnackbarHost(snackbar) },
     ) { padding ->
-        PlannerMotionHost(page, vm.backDestination(), shownSheet == null && !imeOpen && !menu.value,
-            returning = vm.navReturning, onBack = { keyboard?.hide(); vm.back() }, screenStates = screenStates, contentPadding = padding) { destination, active ->
+        PlannerMotionHost(
+            page = page,
+            backDestination = vm.backDestination(),
+            backEnabled = shownSheet == null && !imeOpen,
+            returning = vm.navReturning,
+            onBack = { keyboard?.hide(); vm.back() },
+            screenStates = screenStates,
+            contentPadding = padding,
+        ) { destination, active ->
             when (destination) {
                 PlannerPage.Cooking -> CookAlongScreen(vm, active)
-                PlannerPage.Chat -> AssistantScreen(vm, active)
+                PlannerPage.Chat -> AssistantScreen(vm, actions, active)
                 is PlannerPage.ScreenPage -> when (destination.screen) {
-                    Screen.TODAY, Screen.SHOPPING, Screen.COOK -> TodayHub(vm, actions)
+                    Screen.TODAY -> TodayDashboard(vm)
                     Screen.PLAN -> WeekScreen(vm)
-                    Screen.ASK -> AskScreen(vm, actions)
-                    Screen.FAMILY -> FamilyScreen(vm, actions)
+                    Screen.SHOPPING -> ShoppingScreen(vm, actions)
+                    Screen.PROFILE -> ProfileHubScreen(vm, actions)
+                    Screen.COOK -> CookHubScreen(vm, actions)
+                    Screen.COOK_PLAN -> CookScreen(vm, actions)
+                    Screen.ACCOUNT -> AccountSettingsScreen(vm, actions)
+                    Screen.FAMILY -> FamilyInfoScreen(vm, actions)
+                    Screen.DIET -> DietSettingsScreen(vm)
                     Screen.FAVORITES -> FavoritesScreen(vm)
+                    Screen.VOICE -> VoiceSettingsScreen(vm)
+                    Screen.REMINDERS -> ReminderSettingsScreen(vm, actions)
+                    Screen.SECURITY -> SecuritySettingsScreen(vm, actions)
+                    Screen.DATA -> DataManagementScreen(vm, actions)
+                    Screen.ABOUT -> AboutNutritionScreen(vm)
                 }
             }
         }
@@ -178,8 +206,11 @@ import kotlinx.coroutines.isActive
         val motion = rememberMotionEnabled()
         LaunchedEffect(open) {
             if (!open) {
-                sheetState.hide()
-                if (closingSheet?.sessionId == shownSheet.sessionId && activeSheet == null) closingSheet = null
+                try {
+                    sheetState.hide()
+                } finally {
+                    if (closingSheet?.sessionId == shownSheet.sessionId && vm.sheet == null) closingSheet = null
+                }
             }
         }
         ModalBottomSheet(onDismissRequest = {
@@ -198,6 +229,8 @@ import kotlinx.coroutines.isActive
                         when {
                             from is PlannerSheet.ConflictReview && to is PlannerSheet.Swap -> 1
                             from is PlannerSheet.Swap && to is PlannerSheet.ConflictReview -> -1
+                            from is PlannerSheet.RecipeDetail && to is PlannerSheet.PickMealForRecipe -> 1
+                            from is PlannerSheet.PickMealForRecipe && to is PlannerSheet.RecipeDetail -> -1
                             else -> 0
                         }
                     },
@@ -205,6 +238,8 @@ import kotlinx.coroutines.isActive
                     when (sheet) {
                         is PlannerSheet.RecipeDetail -> RecipeSheet(vm, sheet.id, actions)
                         is PlannerSheet.Swap -> SwapSheet(vm, sheet.index)
+                        is PlannerSheet.AddDish -> AddDishSheet(vm, sheet.date, sheet.meal)
+                        is PlannerSheet.PickMealForRecipe -> PickMealForRecipeSheet(vm, sheet.recipeId)
                         PlannerSheet.Reminder -> ReminderSheet(vm, actions)
                         PlannerSheet.ConflictReview -> WeekConflictReviewSheet(
                             conflicts = vm.weekConflicts(),
@@ -221,125 +256,162 @@ import kotlinx.coroutines.isActive
 }
 
 private data class SheetPresentation(val sessionId: Int, val content: PlannerSheet)
+private data class TopBarContent(val showBack: Boolean, val title: String, val subtitle: String?)
 
-/** What the top bar shows; kept whole so an outgoing header keeps its own text while it fades out. */
-private data class TopBarContent(val showBack: Boolean, val homeName: String?, val title: String)
-
-/** The same scaffold is used by device screens and full-screen design previews. */
+/** Shared application scaffold with overlay floating 4-tab Bottom Bar supporting smooth hide-on-scroll. */
 @Composable fun KitchenFrame(
-    title: String, selected: Screen = Screen.TODAY, assistant: Boolean = false, homeName: String? = null, homeMeal: String = "bữa ăn",
-    showBack: Boolean = false, hideNavigation: Boolean = false, timer: KitchenTimerUi? = null,
-    /** Drawn under the home greeting inside the green header, e.g. the "Hôm nay" sub-tabs. */
-    headerExtra: (@Composable () -> Unit)? = null,
-    onBack: () -> Unit = {}, onTab: (Screen) -> Unit = {}, onAssistant: () -> Unit = {},
-    onPantry: () -> Unit = {}, onFamily: () -> Unit = {}, onReminder: () -> Unit = {}, onFavorites: () -> Unit = {},
-    onCancelTimer: () -> Unit = {}, extraTimers: (@Composable () -> Unit)? = null, snackbarHost: @Composable () -> Unit = {},
-    menu: MutableState<Boolean> = rememberSaveable { mutableStateOf(false) },
+    title: String,
+    subtitle: String? = null,
+    selected: Screen = Screen.TODAY,
+    hideTopBar: Boolean = false,
+    assistant: Boolean = false,
+    showBack: Boolean = false,
+    showBottomBar: Boolean = !assistant,
+    bottomBarResetKey: Any? = selected,
+    topBarAction: (@Composable () -> Unit)? = null,
+    timer: KitchenTimerUi? = null,
+    onBack: () -> Unit = {},
+    onTab: (Screen) -> Unit = {},
+    onCancelTimer: () -> Unit = {},
+    extraTimers: (@Composable () -> Unit)? = null,
+    snackbarHost: @Composable () -> Unit = {},
     padContent: Boolean = true,
     content: @Composable (PaddingValues) -> Unit,
 ) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
-    val compactKeyboard = assistant && maxHeight < 480.dp && WindowInsets.ime.getBottom(LocalDensity.current) > 0
-    val motion = rememberMotionEnabled()
-    val home = homeName != null
-    // Colors ease between the green home header and the plain screen header instead of flipping in one frame.
-    val headerColorTarget = if (home) KitchenGreen else if (assistant) KitchenSurface else KitchenPaper
-    val headerColor by animateColorAsState(headerColorTarget, tween(240, easing = KitchenFastEase), label = "header color")
-    val pageColor by animateColorAsState(if (home) Color.White else KitchenPaper, tween(240, easing = KitchenFastEase), label = "page color")
-    val menuTint by animateColorAsState(if (home) Color.White else KitchenInk, tween(240, easing = KitchenFastEase), label = "menu tint")
-    Scaffold(modifier = Modifier.testTag("native-root"), containerColor = pageColor,
-        topBar = {
-            if (!compactKeyboard) Surface(color = headerColor, contentColor = contentColorFor(headerColorTarget),
-                // Home: the dashboard draws the header's rounded bottom behind its search card.
-                shape = RoundedCornerShape(0.dp)) {
-                Column(Modifier.fillMaxWidth().statusBarsPadding()) {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically) {
-                    // Cross-fade only when the header changes shape (greeting ↔ title, back button shown or hidden);
-                    // a plain title change keeps the same content.
-                    AnimatedContent(
-                        targetState = TopBarContent(showBack, homeName, title),
-                        contentKey = { (it.homeName != null) to it.showBack },
-                        modifier = Modifier.weight(1f),
-                        transitionSpec = {
-                            if (!motion) (EnterTransition.None togetherWith ExitTransition.None).using(null)
-                            else (fadeIn(tween(220, delayMillis = 60, easing = KitchenFastEase)) togetherWith
-                                fadeOut(tween(120, easing = KitchenFastEase)))
-                                .using(SizeTransform(clip = false) { _, _ -> layoutSpring })
-                        },
-                        contentAlignment = Alignment.CenterStart,
-                        label = "top bar",
-                    ) { bar ->
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (bar.showBack) IconButton(onClick = onBack,
-                        colors = IconButtonDefaults.iconButtonColors(containerColor = if (assistant) KitchenSoft.copy(alpha = 0.6f) else Color.Transparent)) {
-                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Quay lại", Modifier.size(20.dp))
-                    }
-                    if (bar.homeName != null) {
-                        Column(Modifier.weight(1f).padding(horizontal = 12.dp, vertical = 12.dp).testTag("home-greeting")) {
-                            val hour = java.time.LocalTime.now().hour
-                            Text((when (hour) { in 5..10 -> "Chào buổi sáng"; in 11..13 -> "Chào buổi trưa"; in 14..17 -> "Chào buổi chiều"; else -> "Chào buổi tối" }) + ", ${bar.homeName}",
-                                style = MaterialTheme.typography.bodyMedium, color = KitchenOnGreen)
-                            Spacer(Modifier.height(4.dp))
-                            Text("Cùng chuẩn bị ${homeMeal.lowercase(PlannerEngine.locale)}", style = KitchenHeroTitle, color = Color.White)
+        val compactKeyboard = assistant && maxHeight < 480.dp && WindowInsets.ime.getBottom(LocalDensity.current) > 0
+        val level = rememberMotionLevel()
+        val motion = level != MotionLevel.NONE
+        val simpleMode = LocalSimpleMode.current
+        val bottomBarScroll = rememberBottomBarScrollState(resetKey = Pair(bottomBarResetKey, showBottomBar))
+        val headerColorTarget = if (assistant) KitchenSurface else KitchenPaper
+        val headerColor by animateColorAsState(headerColorTarget, tween(220, easing = KitchenFastEase), label = "header color")
+        val pageColor by animateColorAsState(if (assistant) KitchenSurface else KitchenPaper, tween(220, easing = KitchenFastEase), label = "page color")
+
+        // In Simple Mode (elder-friendly), keep the 4-tab bar visible so navigation never disappears unexpectedly.
+        val barVisible = showBottomBar && (simpleMode || bottomBarScroll.visible)
+        val barHideFraction by animateFloatAsState(
+            targetValue = if (barVisible) 0f else 1f,
+            animationSpec = if (motion) tabSpring else snap(),
+            label = "bottom bar hide-on-scroll",
+        )
+        val density = LocalDensity.current
+        val navBarInsetPx = WindowInsets.navigationBars.getBottom(density)
+        val extraHidePx = with(density) { 40.dp.toPx() } + navBarInsetPx
+        var barHeightPx by remember { mutableIntStateOf(0) }
+        var timerHeightPx by remember { mutableIntStateOf(0) }
+        val hasTimer = !assistant && (extraTimers != null || timer != null)
+        val timerHeightDp = with(density) { if (hasTimer) timerHeightPx.toDp() else 0.dp }
+        LaunchedEffect(hasTimer) { if (!hasTimer) timerHeightPx = 0 }
+        LaunchedEffect(showBottomBar) { if (!showBottomBar) barHeightPx = 0 }
+
+        Box(Modifier.fillMaxSize().testTag("native-root")) {
+            Scaffold(
+                modifier = Modifier.fillMaxSize()
+                    .then(if (showBottomBar && !simpleMode) Modifier.nestedScroll(bottomBarScroll.connection) else Modifier),
+                containerColor = pageColor,
+                topBar = {
+                    if (!hideTopBar && !compactKeyboard) {
+                        Surface(color = headerColor, contentColor = contentColorFor(headerColorTarget)) {
+                            Row(
+                                Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 8.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                AnimatedContent(
+                                    targetState = TopBarContent(showBack, title, subtitle),
+                                    contentKey = { it.showBack to (it.subtitle != null) },
+                                    modifier = Modifier.weight(1f),
+                                    transitionSpec = {
+                                        if (!motion) (EnterTransition.None togetherWith ExitTransition.None).using(null)
+                                        else (fadeIn(tween(200, easing = KitchenFastEase)) togetherWith
+                                            fadeOut(tween(120, easing = KitchenFastEase)))
+                                            .using(SizeTransform(clip = false) { _, _ -> layoutSpring })
+                                    },
+                                    contentAlignment = Alignment.CenterStart,
+                                    label = "top bar",
+                                ) { bar ->
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        if (bar.showBack) {
+                                            IconButton(
+                                                onClick = onBack,
+                                                colors = IconButtonDefaults.iconButtonColors(
+                                                    containerColor = if (assistant) KitchenSoft.copy(alpha = 0.6f) else Color.Transparent,
+                                                ),
+                                            ) {
+                                                Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Quay lại", Modifier.size(20.dp))
+                                            }
+                                        }
+                                        Column(Modifier.weight(1f).padding(horizontal = if (bar.showBack) 4.dp else 12.dp)) {
+                                            Text(
+                                                bar.title,
+                                                style = if (assistant) MaterialTheme.typography.titleLarge else KitchenHeroTitle,
+                                                modifier = Modifier.semantics { heading() },
+                                                color = KitchenGreen,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                            bar.subtitle?.let {
+                                                Text(it, style = MaterialTheme.typography.bodySmall, color = KitchenMuted, maxLines = 1)
+                                            }
+                                        }
+                                    }
+                                }
+                                topBarAction?.invoke()
+                            }
                         }
-                        IconButton(onClick = onReminder, colors = IconButtonDefaults.iconButtonColors(containerColor = KitchenSurface)) {
-                            Icon(Icons.Outlined.Notifications, "Nhắc nấu", tint = KitchenGreen)
-                        }
-                    } else {
-                    Column(Modifier.weight(1f).padding(horizontal = 8.dp)) {
-                    // Screen titles sit one step above the section headings (titleLarge) inside the screen.
-                    Text(bar.title, style = if (assistant) MaterialTheme.typography.titleLarge else KitchenHeroTitle,
-                        fontFamily = if (bar.title == "Bếp Nhà") androidx.compose.ui.text.font.FontFamily.Serif else androidx.compose.ui.text.font.FontFamily.SansSerif,
-                        modifier = Modifier.semantics { heading() }, color = KitchenGreen)
-                    if (bar.title == "Hỏi Bếp Nhà") Text("Trợ lý cho bữa cơm nhà", style = MaterialTheme.typography.bodySmall, color = KitchenMuted)
                     }
-                    }
-                    }
-                    }
-                    if (!assistant) Box {
-                        IconButton(onClick = { menu.value = true }, modifier = Modifier.testTag("more-menu")) {
-                            Icon(Icons.Outlined.MoreVert, "Thêm", tint = menuTint)
-                        }
-                        DropdownMenu(expanded = menu.value, onDismissRequest = { menu.value = false }) {
-                            DropdownMenuItem(text = { Text("Tủ lạnh & gợi ý món") }, onClick = { menu.value = false; onPantry() },
-                                modifier = Modifier.heightIn(min = 56.dp).testTag("tab-ask"))
-                            DropdownMenuItem(text = { Text("Gia đình") }, onClick = { menu.value = false; onFamily() },
-                                modifier = Modifier.heightIn(min = 56.dp).semantics { contentDescription = "Thông tin gia đình" })
-                            DropdownMenuItem(text = { Text("Nhắc nấu") }, onClick = { menu.value = false; onReminder() },
-                                modifier = Modifier.heightIn(min = 56.dp))
-                            DropdownMenuItem(text = { Text("Món đã lưu") }, onClick = { menu.value = false; onFavorites() },
-                                modifier = Modifier.heightIn(min = 56.dp))
-                        }
-                    }
-                }
-                KitchenReveal(visible = headerExtra != null, label = "header extra") {
-                    // Keeps drawing the last content while it collapses away (a plain holder, not state).
-                    val last = remember { arrayOfNulls<@Composable () -> Unit>(1) }
-                    if (headerExtra != null) last[0] = headerExtra
-                    last[0]?.invoke()
-                }
+                },
+                snackbarHost = {
+                    Box(Modifier.padding(bottom = (if (barVisible) 88.dp else 12.dp) + timerHeightDp)) { snackbarHost() }
+                },
+            ) { padding ->
+                val adjustedPadding = PaddingValues(
+                    start = padding.calculateStartPadding(androidx.compose.ui.platform.LocalLayoutDirection.current),
+                    top = padding.calculateTopPadding(),
+                    end = padding.calculateEndPadding(androidx.compose.ui.platform.LocalLayoutDirection.current),
+                    bottom = padding.calculateBottomPadding() + timerHeightDp,
+                )
+                if (padContent) {
+                    Box(Modifier.fillMaxSize().padding(adjustedPadding).consumeWindowInsets(adjustedPadding)) { content(adjustedPadding) }
+                } else {
+                    content(adjustedPadding)
                 }
             }
-        },
-        bottomBar = {
-            if (!assistant && !hideNavigation) {
-                Surface(color = KitchenPaper) {
-                    Column(Modifier.navigationBarsPadding()) {
-                        if (extraTimers != null) extraTimers() else timer?.let { KitchenTimerSummary(it, onCancelTimer) }
-                        KitchenNavigation(selected, onTab, onAssistant)
+
+            // Floating overlay Bottom Bar + active Timer summary so hide-on-scroll never relayouts lists.
+            if (!assistant && (showBottomBar || extraTimers != null || timer != null)) {
+                Column(
+                    modifier = Modifier.align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .navigationBarsPadding(),
+                ) {
+                    if (extraTimers != null || timer != null) {
+                        Box(
+                            Modifier.fillMaxWidth()
+                                .onSizeChanged { timerHeightPx = it.height }
+                                .graphicsLayer {
+                                    translationY = if (showBottomBar) barHideFraction * barHeightPx else 0f
+                                },
+                        ) {
+                            if (extraTimers != null) extraTimers() else timer?.let { KitchenTimerSummary(it, onCancelTimer) }
+                        }
+                    }
+                    if (showBottomBar) {
+                        Box(
+                            Modifier.fillMaxWidth()
+                                .onSizeChanged { barHeightPx = it.height }
+                                .graphicsLayer {
+                                    translationY = barHideFraction * (size.height + extraHidePx)
+                                    alpha = (1f - barHideFraction).coerceIn(0f, 1f)
+                                }
+                                .inactiveContent(!barVisible),
+                        ) {
+                            KitchenNavigation(selected = selected, onSelect = onTab)
+                        }
                     }
                 }
             }
-        },
-        snackbarHost = snackbarHost,
-    ) { padding ->
-        if (padContent) {
-            Box(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)) { content(padding) }
-        } else {
-            content(padding)
         }
-    }
     }
 }
 
@@ -356,6 +428,7 @@ private data class TopBarContent(val showBack: Boolean, val homeName: String?, v
         subtitle?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = KitchenMuted) }
     }
 }
+
 @Composable fun MealSelector(vm: PlannerViewModel) {
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         if (maxWidth < 300.dp || LocalDensity.current.fontScale > 1.25f) {
@@ -381,7 +454,7 @@ private data class TopBarContent(val showBack: Boolean, val homeName: String?, v
         Text("${vm.state.profile.people} người", style = MaterialTheme.typography.bodySmall, color = KitchenMuted)
     }
 }
-/** Picks the day and doubles as the week's menu at a glance for the selected meal. */
+
 @Composable fun WeekStrip(vm: PlannerViewModel) {
     val scroll = rememberLazyListState()
     val fontScale = LocalDensity.current.fontScale.coerceIn(1f, 1.5f)
@@ -424,8 +497,6 @@ private data class TopBarContent(val showBack: Boolean, val homeName: String?, v
     }
 }
 
-@Composable fun TodayScreen(vm: PlannerViewModel) { TodayDashboard(vm) }
-
 @Composable fun RecipeCard(vm: PlannerViewModel, recipe: Recipe, index: Int? = null) {
     val openInteraction = remember { MutableInteractionSource() }
     val swapInteraction = remember { MutableInteractionSource() }
@@ -448,10 +519,7 @@ private data class TopBarContent(val showBack: Boolean, val homeName: String?, v
             FilledTonalIconButton(
                 onClick = { vm.toggleFavorite(recipe.id) },
                 interactionSource = saveInteraction,
-                colors = IconButtonDefaults.filledTonalIconButtonColors(
-                    containerColor = favBg,
-                    contentColor = favTint,
-                ),
+                colors = IconButtonDefaults.filledTonalIconButtonColors(containerColor = favBg, contentColor = favTint),
             ) {
                 KitchenContentTransition(saved, "favorite icon", animateSize = false) { selected ->
                     Icon(if (selected) Icons.Outlined.Favorite else Icons.Outlined.FavoriteBorder,
@@ -471,7 +539,22 @@ private data class TopBarContent(val showBack: Boolean, val homeName: String?, v
             }
         }
         if (index == null) {
-            openRecipe(Modifier.fillMaxWidth())
+            KitchenActions(
+                first = openRecipe,
+                second = { modifier ->
+                    OutlinedButton(
+                        onClick = { vm.openPickMealForRecipe(recipe.id) },
+                        interactionSource = swapInteraction,
+                        modifier = modifier.heightIn(min = 48.dp),
+                        border = BorderStroke(1.dp, KitchenLine),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                    ) {
+                        Icon(Icons.Outlined.Add, null, Modifier.size(17.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Thêm thực đơn", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                },
+            )
         } else {
             KitchenActions(first = openRecipe, second = { modifier ->
                 OutlinedButton(
@@ -491,41 +574,15 @@ private data class TopBarContent(val showBack: Boolean, val homeName: String?, v
     }
 }
 
-/** Entry to the key feature: tell Bếp Nhà what is in the fridge and get a full meal. */
-@Composable fun FridgePromo(vm: PlannerViewModel) {
-    Surface(
-        onClick = { vm.openAsk(AskTab.FRIDGE) },
-        modifier = Modifier.fillMaxWidth().testTag("fridge-promo"),
-        color = KitchenPeach,
-        contentColor = KitchenInk,
-        shape = MaterialTheme.shapes.large,
-    ) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(44.dp).background(KitchenTerracotta, MaterialTheme.shapes.small), contentAlignment = Alignment.Center) {
-                    KitchenIcon(KitchenGlyph.FRIDGE, tint = Color.White)
-                }
-                Column(Modifier.weight(1f)) {
-                    Text("Tủ lạnh còn gì?", style = MaterialTheme.typography.titleMedium)
-                    Text("Chọn nguyên liệu có sẵn, Bếp Nhà gợi ý cả mâm cơm trưa hoặc tối.",
-                        style = MaterialTheme.typography.bodySmall, color = KitchenMuted)
-                }
-                Icon(Icons.AutoMirrored.Outlined.ArrowForward, null, Modifier.size(20.dp), tint = KitchenTerracotta)
-            }
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("Thịt heo", "Trứng", "Cá", "Đậu hũ", "Rau").forEach { item ->
-                    SuggestionChip(onClick = { vm.openFridgeWith(item) }, label = { Text(item) },
-                        colors = SuggestionChipDefaults.suggestionChipColors(containerColor = KitchenSurface, labelColor = KitchenTerracotta),
-                        border = BorderStroke(1.dp, KitchenTerracotta.copy(alpha = 0.25f)))
-                }
-            }
-        }
-    }
-}
-
 /** The whole week for one meal; the "Cả tuần" tab of [WeekScreen]. */
 @Composable fun WeekOverview(vm: PlannerViewModel, modifier: Modifier = Modifier) {
-    LazyColumn(modifier.fillMaxSize().testTag("week-list"), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+    val hasAnyPlanThisWeek = remember(vm.state.plans, vm.days) {
+        vm.days.any { d -> vm.engine.meals.any { m -> vm.engine.menu(vm.state, d, m).isNotEmpty() } }
+    }
+    LazyColumn(modifier.fillMaxSize().testTag("week-list"), contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 112.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        if (!hasAnyPlanThisWeek) {
+            item("empty-week") { EmptyWeekPlanCard(vm) }
+        }
         item { MealSelector(vm) }
         items(vm.days, key = { it.toString() }) { day ->
             val menu = vm.engine.menu(vm.state, day)
@@ -553,50 +610,61 @@ private data class TopBarContent(val showBack: Boolean, val homeName: String?, v
                     }
                 }
                 HorizontalDivider(color = KitchenLine)
-                KitchenContentTransition(menu, "weekly dishes", Modifier.fillMaxWidth()) { dishes ->
-                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        dishes.forEachIndexed { index, recipe ->
-                            val assessment = remember(recipe.id, vm.state.diet, day, vm.state.meal) {
-                                vm.assessRecipe(recipe, day, vm.state.meal)
-                            }
-                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Row(
-                                    Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small)
-                                        .clickable(role = Role.Button) { vm.openRecipe(recipe.id) }.heightIn(min = 52.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                ) {
-                                    RecipePortrait(recipe, 46.dp)
-                                    Column(Modifier.weight(1f)) {
-                                        Text(recipe.name, style = MaterialTheme.typography.labelLarge)
-                                        Text(recipe.kind.label, style = MaterialTheme.typography.bodySmall, color = KitchenMuted)
-                                    }
-                                    if (assessment.blocked) {
-                                        TextButton(
-                                            onClick = { vm.openMealSwap(day, vm.state.meal, index) },
-                                            contentPadding = PaddingValues(horizontal = 8.dp),
-                                        ) { Text("Đổi món", color = DietConflictInk) }
-                                    } else {
-                                        Icon(Icons.AutoMirrored.Outlined.ArrowForward, null, Modifier.size(16.dp), tint = KitchenMuted)
-                                    }
+                if (menu.isEmpty()) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("Chưa có món cho bữa này.", style = MaterialTheme.typography.bodyMedium, color = KitchenMuted)
+                        TextButton(onClick = { vm.openAddDish(day, vm.state.meal) }) {
+                            Icon(Icons.Outlined.Add, null, Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Thêm món")
+                        }
+                    }
+                } else {
+                    KitchenContentTransition(menu, "weekly dishes", Modifier.fillMaxWidth()) { dishes ->
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            dishes.forEachIndexed { index, recipe ->
+                                val assessment = remember(recipe.id, vm.state.diet, day, vm.state.meal) {
+                                    vm.assessRecipe(recipe, day, vm.state.meal)
                                 }
-                                if (assessment.hasAnyNotice) {
-                                    DishAssessmentBadges(assessment, compact = true)
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Row(
+                                        Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small)
+                                            .clickable(role = Role.Button) { vm.openRecipe(recipe.id) }.heightIn(min = 52.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    ) {
+                                        RecipePortrait(recipe, 46.dp)
+                                        Column(Modifier.weight(1f)) {
+                                            Text(recipe.name, style = MaterialTheme.typography.labelLarge)
+                                            Text(recipe.kind.label, style = MaterialTheme.typography.bodySmall, color = KitchenMuted)
+                                        }
+                                        if (assessment.blocked) {
+                                            TextButton(
+                                                onClick = { vm.openMealSwap(day, vm.state.meal, index) },
+                                                contentPadding = PaddingValues(horizontal = 8.dp),
+                                            ) { Text("Đổi món", color = DietConflictInk) }
+                                        } else {
+                                            Icon(Icons.AutoMirrored.Outlined.ArrowForward, null, Modifier.size(16.dp), tint = KitchenMuted)
+                                        }
+                                    }
+                                    if (assessment.hasAnyNotice) {
+                                        DishAssessmentBadges(assessment, compact = true)
+                                    }
                                 }
                             }
                         }
                     }
-                }
-                HorizontalDivider(color = KitchenLine)
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Column(Modifier.weight(1f)) {
-                        Text("Năng lượng / người", style = MaterialTheme.typography.bodySmall, color = KitchenMuted)
-                        Text(PlannerEngine.caloriesLabel(vm.engine.calories(menu)), style = MaterialTheme.typography.titleMedium, color = KitchenGreen)
+                    HorizontalDivider(color = KitchenLine)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Năng lượng / người", style = MaterialTheme.typography.bodySmall, color = KitchenMuted)
+                            Text(PlannerEngine.caloriesLabel(vm.engine.calories(menu)), style = MaterialTheme.typography.titleMedium, color = KitchenGreen)
+                        }
+                        TextButton(
+                            onClick = { vm.selectDate(day); vm.setPlanWeek(false) },
+                            contentPadding = PaddingValues(horizontal = 6.dp),
+                        ) { Text("Xem & chỉnh") }
                     }
-                    TextButton(
-                        onClick = { vm.selectDate(day); vm.setPlanWeek(false) },
-                        contentPadding = PaddingValues(horizontal = 6.dp),
-                    ) { Text("Xem và đổi món") }
                 }
             }
         }
@@ -605,13 +673,17 @@ private data class TopBarContent(val showBack: Boolean, val homeName: String?, v
 
 @Composable fun FavoritesScreen(vm: PlannerViewModel) {
     val favorites = vm.state.favorites.mapNotNull(vm.engine.recipes::get)
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+    LazyColumn(
+        Modifier.fillMaxSize().background(KitchenPaper),
+        contentPadding = PaddingValues(start = 20.dp, top = 20.dp, end = 20.dp, bottom = 112.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
         if (favorites.isEmpty()) item(key = "empty-favorites") {
             KitchenCard(Modifier.animateItem(fadeInSpec = tween(ComponentMotionMillis), fadeOutSpec = null)) {
                 Icon(Icons.Outlined.FavoriteBorder, null, modifier = Modifier.size(40.dp), tint = KitchenGreen)
                 Text("Chưa có món đã lưu", style = MaterialTheme.typography.titleMedium)
-                Text("Chạm vào trái tim bên cạnh món bạn muốn tìm lại.", color = KitchenMuted)
-                Button(onClick = { vm.navigate(Screen.PLAN) }) { Text("Xem thực đơn") }
+                Text("Chạm vào trái tim bên cạnh món bạn thích. Món đã lưu cũng sẽ hiện ở bộ lọc ❤️ khi tìm kiếm và chọn nấu.", color = KitchenMuted)
+                Button(onClick = { vm.selectTab(Screen.TODAY) }) { Text("Khám phá món ngon") }
             }
         }
         items(favorites, key = { it.id }) { recipe ->
@@ -643,11 +715,16 @@ private data class TopBarContent(val showBack: Boolean, val homeName: String?, v
 
 @Composable private fun TimerChip(vm: PlannerViewModel, timer: CookingTimer, modifier: Modifier, first: Boolean) {
     val seconds = ((timer.end - vm.now + 999) / 1000).coerceAtLeast(0)
+    val formatted = "%02d:%02d".format(seconds / 60, seconds % 60)
     Row(modifier.padding(start = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text(timer.label, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, color = KitchenOnGreen)
-            Text("%02d:%02d".format(seconds / 60, seconds % 60), fontSize = 22.sp, fontWeight = FontWeight.SemiBold,
-                modifier = if (first) Modifier.testTag("timer-countdown") else Modifier)
+            RollingDigitsText(
+                text = formatted,
+                style = MaterialTheme.typography.titleLarge.copy(fontSize = 22.sp, fontWeight = FontWeight.SemiBold),
+                color = Color.White,
+                modifier = if (first) Modifier.testTag("timer-countdown") else Modifier,
+            )
         }
         IconButton(onClick = { vm.cancelTimer(timer.id) }) { Icon(Icons.Outlined.Close, "Dừng hẹn giờ ${timer.label}") }
     }
