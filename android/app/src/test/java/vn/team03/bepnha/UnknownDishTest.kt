@@ -17,6 +17,8 @@ class UnknownDishTest {
             "doi mon man toi nay sang pho bo",
             "Tối nay mình muốn ăn phở bò",
         )) assertEquals(question, "pho bo", rules.unknownRequestedDish(question))
+        assertEquals("bo luc lac", rules.unknownRequestedDish("Đổi món mặn tối nay thành bò lúc lắc"))
+        assertEquals("ga nuong mat ong", rules.unknownRequestedDish("Đổi món mặn tối nay thành gà nướng mật ong"))
     }
 
     @Test fun catalogDishesAndGenericTargetsAreNotFlagged() {
@@ -57,12 +59,19 @@ class UnknownDishTest {
             "Mình nấu hơi chậm, đổi món mặn tối nay sang món khác",
             "Tối nay muốn ăn thịt lợn",
             "Muốn ăn canh chua thứ sáu",
+            "Tối nay nấu kịp không?",
+            "Đổi món mặn sang món khác, nấu mất khoảng 30 phút",
+            "Đổi món rau sang món khác, nấu khi về nhà",
         )) assertNull(question, rules.unknownRequestedDish(question))
     }
 
     @Test fun onlyWholeWeekRequestsGetTheWeekPlanFallback() {
-        for (question in listOf("Lên thực đơn cả tuần cho nhà mình", "len thuc don ca tuan", "Lập thực đơn tuần này cho cả nhà"))
-            assertTrue(question, rules.isWholeWeekPlanRequest(question))
+        for (question in listOf(
+            "Lên thực đơn cả tuần cho nhà mình",
+            "len thuc don ca tuan",
+            "Lập thực đơn tuần này cho cả nhà",
+            "Lên thực đơn cả tuần dùng đồ trong tủ lạnh",
+        )) assertTrue(question, rules.isWholeWeekPlanRequest(question))
         for (question in listOf(
             "Đổi hết các bữa tối tuần này, nấu nhanh dưới 45 phút",
             "Lên thực đơn 3 ngày tới, nhà không ăn được tôm",
@@ -79,6 +88,9 @@ class UnknownDishTest {
             "Lên thực đơn cả tuần, nấu nhanh dưới 30 phút",
             "Lên thực đơn cả tuần, ăn nhẹ và nấu nhanh",
             "Lên thực đơn cả tuần, ngân sách 100k mỗi bữa",
+            "Lên thực đơn cả tuần tiết kiệm cho 6 người",
+            "Thôi khỏi lên thực đơn cả tuần",
+            "thoi khoi len thuc don ca tuan",
         )) assertFalse(question, rules.isWholeWeekPlanRequest(question))
     }
 }

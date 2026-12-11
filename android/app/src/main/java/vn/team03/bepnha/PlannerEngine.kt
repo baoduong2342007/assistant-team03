@@ -103,10 +103,9 @@ class PlannerEngine(
             }
         }
 
-        /**
-         * Everyday names people type, mapped to ingredient names in the recipes. Written with Vietnamese marks so
-         * search can tell "cá" from "cà"; the fridge matcher uses the accent-free view in [aliases].
-         */
+        /** Matches [token] as a whole word in [text], keeping plain rice ("gạo") distinct from sticky rice ("gạo nếp"). */
+        private fun matchesToken(text: String, token: String): Boolean =
+            if (token == "gao") hasWord(text, "gao") && !hasWord(text, "gao nep") else hasWord(text, token)
         internal val searchSynonyms: Map<String, List<String>> = buildMap {
             fun alias(vararg names: String, to: List<String>) = names.forEach { put(it, to) }
             alias("thịt heo", "thịt lợn", "heo", "thịt", "thịt nạc", to = listOf("thịt heo", "thịt ba chỉ"))
@@ -397,7 +396,7 @@ class PlannerEngine(
     private fun uses(recipe: Recipe, tokens: List<String>): Boolean {
         val nameW = recipeNameWords[recipe.id] ?: words(recipe.name)
         val ingW = recipeIngredientWords[recipe.id] ?: recipe.ingredients.map { words(it.name) }
-        return tokens.any { token -> hasWord(nameW, token) || ingW.any { hasWord(it, token) } }
+        return tokens.any { token -> matchesToken(nameW, token) || ingW.any { matchesToken(it, token) } }
     }
 
     /** Fridge items (as the user wrote them) that this dish uses. */
@@ -462,7 +461,7 @@ class PlannerEngine(
             recipe.id to recipe.ingredients.indices
                 .filter { idx ->
                     val ing = recipe.ingredients[idx]
-                    ing.group !in pantry && allTokens.none { token -> hasWord(ingWords[idx], token) }
+                    ing.group !in pantry && allTokens.none { token -> matchesToken(ingWords[idx], token) }
                 }
                 .map { recipe.ingredients[it].name }
         }

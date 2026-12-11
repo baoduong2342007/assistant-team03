@@ -59,6 +59,11 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
     var wipeInProgress by mutableStateOf(false); private set
     @Volatile private var wipeInProgressFlag = false
     var authError by mutableStateOf<String?>(null); private set
+    var passwordResetBusy by mutableStateOf(false); private set
+    var passwordResetError by mutableStateOf<String?>(null); private set
+    var passwordResetSentTo by mutableStateOf<String?>(null); private set
+    var passwordResetSentCount by mutableIntStateOf(0); private set
+    private var resetSeq = 0
     var pendingWelcomeAccount by mutableStateOf<AccountProfile?>(null); private set
     private var authEpoch = 0
     @Volatile private var authEpochCounter = 0
@@ -67,6 +72,10 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
     private fun bumpAuthEpoch(): Int {
         authEpoch++
         authEpochCounter = authEpoch
+        resetSeq++
+        passwordResetBusy = false
+        passwordResetError = null
+        passwordResetSentTo = null
         return authEpoch
     }
     fun currentAuthEpoch(): Int = authEpochCounter
@@ -773,6 +782,9 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
         wipeInProgress = true
         wipeInProgressFlag = true
         authError = null
+        passwordResetBusy = false
+        passwordResetError = null
+        passwordResetSentTo = null
         pendingWelcomeAccount = null
         showWelcome = true
         message = null
@@ -1773,17 +1785,48 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
     }
 
     /** After a reload: picks up a verification the user finished in their mail app, or reports a network/auth error. */
-    fun onAccountRefreshed(result: AccountRefreshResult) {
-        when (result) {
-            is AccountRefreshResult.Error -> message = result.message
-            is AccountRefreshResult.Loaded -> {
-                val profile = result.profile
-                val current = state.account
-                if (profile == null || !current.isSignedIn || profile.uid != current.uid) return
-                if (profile != current) update(state.copy(account = profile))
-                if (profile.needsEmailVerification) message = "Email vẫn chưa được xác minh. Bạn mở thư của Bếp Nhà và bấm vào link nhé."
-                else if (current.needsEmailVerification) message = "Đã xác minh email ${profile.email}."
+    fun onAccountRefreshed(result: AccountRefreshResult, expectedEpoch: Int? = null) {
+        if (expectedEpoch != null && expectedEpoch != authEpoch) return
+        val current = state.account
+        val (nextAccount, note) = AccountSessionLogic.applyAccountRefresh(current, result)
+        if (nextAccount != current) update(state.copy(account = nextAccount))
+        if (note != null) message = note
+    }
+
+    /** Sends a password reset link while keeping in-flight and completion state across configuration changes. */
+    fun requestPasswordReset(email: String, send: (String, (String?) -> Unit) -> Unit) {
+        if (passwordResetBusy) return
+        val target = email.trim()
+        val seq = ++resetSeq
+        val capturedEpoch = authEpoch
+        passwordResetBusy = true
+        passwordResetError = null
+        passwordResetSentTo = null
+        send(target) { error ->
+            if (seq != resetSeq) return@send
+            passwordResetBusy = false
+            if (capturedEpoch != authEpoch) return@send
+            if (error == null) {
+                passwordResetSentTo = target
+                passwordResetSentCount++
+            } else {
+                passwordResetError = error
             }
+        }
+    }
+
+    fun consumePasswordResetSent() {
+        passwordResetSentTo = null
+    }
+
+    fun clearPasswordResetError() {
+        if (!passwordResetBusy) passwordResetError = null
+    }
+
+    fun clearPasswordResetState() {
+        if (!passwordResetBusy) {
+            passwordResetError = null
+            passwordResetSentTo = null
         }
     }
 
@@ -1804,6 +1847,9 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
         authBusy = false
         authSigningOut = false
         authError = null
+        passwordResetBusy = false
+        passwordResetError = null
+        passwordResetSentTo = null
         pendingWelcomeAccount = null
         if (showWelcome && state.account.isSignedIn) {
             update(AccountSessionLogic.continueAsGuest(state))
@@ -1818,6 +1864,9 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
         authBusy = false
         authSigningOut = false
         authError = null
+        passwordResetBusy = false
+        passwordResetError = null
+        passwordResetSentTo = null
         pendingWelcomeAccount = null
         val guestState = AccountSessionLogic.continueAsGuest(state)
         if (guestState != state) update(guestState)

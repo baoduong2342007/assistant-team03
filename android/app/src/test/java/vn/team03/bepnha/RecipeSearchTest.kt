@@ -74,10 +74,18 @@ class RecipeSearchTest {
     }
 
     @Test fun threeWordSynonymMatchesAndComDoesNotMatchPorridgeViaRice() {
-        val broccoli = names("súp lơ xanh", prefix = false)
+        val fullEngine = RecipeRepository.parse(
+            checkNotNull(javaClass.getResourceAsStream("/recipes.json")).bufferedReader().use { it.readText() },
+        )
+        val broccoli = fullEngine.search.search("súp lơ xanh", fullEngine.recipes.values, prefixLastWord = false).map { it.recipe.name }
         assertTrue(broccoli.toString(), broccoli.any { "bông cải" in it.lowercase() })
-        val com = names("cơm", prefix = false)
+        val com = fullEngine.search.search("cơm", fullEngine.recipes.values, prefixLastWord = false).map { it.recipe.name }
+        assertTrue(com.toString(), com.any { "cơm" in it.lowercase() })
         assertFalse(com.toString(), com.any { it.lowercase().startsWith("cháo") || it.lowercase().startsWith("xôi") })
+        // Leftover rice in the fridge matches plain rice dishes ("gạo"), never sticky-rice ("gạo nếp" / xôi).
+        val fridgeCom = fullEngine.suggestTrays(listOf("cơm nguội"), Meal.BREAKFAST)
+        assertTrue(fridgeCom.isNotEmpty())
+        assertFalse(fridgeCom.toString(), fridgeCom.any { "xoi" in it.ids })
     }
 
     @Test fun relevanceAndPersonalBonusStaySeparateForDietSafeSorting() {

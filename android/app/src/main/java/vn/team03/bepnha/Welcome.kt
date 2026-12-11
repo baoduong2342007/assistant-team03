@@ -81,6 +81,9 @@ private val FieldBackground = Color(0xFFF4F1EA)
                         val token = vm.onGoogleSignInStarted()
                         if (token != null) {
                             actions.signInWithGoogle { result -> vm.onGoogleSignInResult(result, fromWelcome = true, token = token) }
+                            true
+                        } else {
+                            false
                         }
                     },
                     onGuest = {

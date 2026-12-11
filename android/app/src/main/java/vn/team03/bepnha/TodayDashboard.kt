@@ -84,12 +84,13 @@ import androidx.compose.ui.unit.dp
         val inCategory = catalog.filter { category == null || it.kind.name == category }
         // Best text match first; among equal text matches, dishes fitting the family's diet come before personal boosts.
         vm.engine.search.search(query, inCategory, personal = personal)
+            .map { it to vm.assessRecipe(it.recipe).blocked }
             .sortedWith(
-                compareByDescending<RecipeMatch> { it.relevance }
-                    .thenBy { vm.assessRecipe(it.recipe).blocked }
-                    .thenByDescending { it.personalBonus },
+                compareByDescending<Pair<RecipeMatch, Boolean>> { it.first.relevance }
+                    .thenBy { it.second }
+                    .thenByDescending { it.first.personalBonus },
             )
-            .map { it.recipe }
+            .map { it.first.recipe }
     }
     val keyboard = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current

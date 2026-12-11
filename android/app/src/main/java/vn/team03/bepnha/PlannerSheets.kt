@@ -365,7 +365,14 @@ import java.time.LocalTime
                     modifier = Modifier.heightIn(min = 48.dp).testTag("account-verify-resend"),
                 ) { Text(if (sending) "Đang gửi…" else "Gửi lại thư") }
                 TextButton(
-                    onClick = { checking = true; actions.refreshAccount { result -> checking = false; vm.onAccountRefreshed(result) } },
+                    onClick = {
+                        val epoch = vm.currentAuthEpoch()
+                        checking = true
+                        actions.refreshAccount { result ->
+                            checking = false
+                            vm.onAccountRefreshed(result, expectedEpoch = epoch)
+                        }
+                    },
                     enabled = !checking,
                     modifier = Modifier.heightIn(min = 48.dp).testTag("account-verify-check"),
                 ) { Text(if (checking) "Đang kiểm tra…" else "Tôi đã xác minh") }
@@ -493,9 +500,10 @@ import java.time.LocalTime
             KitchenOutlinedButton(
                 onClick = {
                     vm.clearAuthError()
+                    vm.clearPasswordResetState()
                     showEmailAuth = true
                 },
-                enabled = !vm.authBusy && !vm.wipeInProgress,
+                enabled = !vm.authBusy && !vm.wipeInProgress && !vm.syncDeleting,
                 modifier = Modifier.fillMaxWidth().testTag("account-email-signin"),
             ) {
                 Text("Đăng nhập / Đăng ký bằng Email", style = MaterialTheme.typography.bodyLarge)
@@ -504,14 +512,16 @@ import java.time.LocalTime
     }
 
     if (showEmailAuth && !account.isSignedIn) {
+        val modalBusy = vm.authBusy || vm.passwordResetBusy
         Dialog(
             onDismissRequest = {
-                if (!vm.authBusy) {
+                if (!modalBusy) {
                     vm.clearAuthError()
+                    vm.clearPasswordResetState()
                     showEmailAuth = false
                 }
             },
-            properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnBackPress = !vm.authBusy, dismissOnClickOutside = false),
+            properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnBackPress = !modalBusy, dismissOnClickOutside = false),
         ) {
             WelcomeAuth(
                 vm = vm,
@@ -521,6 +531,7 @@ import java.time.LocalTime
                 showGuest = false,
                 onClose = {
                     vm.clearAuthError()
+                    vm.clearPasswordResetState()
                     showEmailAuth = false
                 },
             )

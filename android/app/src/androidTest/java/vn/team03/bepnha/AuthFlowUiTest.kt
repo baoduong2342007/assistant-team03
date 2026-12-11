@@ -176,21 +176,97 @@ class AuthFlowUiTest {
         compose.onNodeWithTag("family-list").performScrollToNode(hasTestTag("account-email-signin"))
         compose.onNodeWithTag("account-email-signin").performClick()
 
-        // Modal opens without Guest/Google buttons; wrong password shows inline error inside modal.
+        // Modal opens without Guest/Google buttons; wrong password shows inline error inside modal
+        // and submit button returns to its idle label (never stuck on "Đang đăng nhập…").
         compose.onNodeWithTag("auth-close").assertIsDisplayed()
         compose.onNodeWithTag("welcome-guest").assertDoesNotExist()
         compose.onNodeWithTag("auth-email").performTextInput("nha@example.com")
         compose.onNodeWithTag("auth-password").performTextInput("sai-mat-khau")
         compose.onNodeWithTag("auth-submit").performScrollTo().performClick()
         compose.onNodeWithTag("welcome-auth-error").assertIsDisplayed()
+        compose.onNodeWithTag("auth-submit").assertTextEquals("Đăng nhập")
+
+        // Closing the modal clears authError cleanly; reopening has no stale error banner.
+        compose.onNodeWithTag("auth-close").performClick()
+        compose.onNodeWithTag("auth-close").assertDoesNotExist()
+        compose.runOnIdle { assertNull(vm.authError) }
+        compose.onNodeWithTag("account-email-signin").performClick()
+        compose.onNodeWithTag("welcome-auth-error").assertDoesNotExist()
 
         // Retry succeeds, closes the modal, and shows signed-in email status on AccountCard.
+        compose.onNodeWithTag("auth-email").performTextInput("nha@example.com")
+        compose.onNodeWithTag("auth-password").performTextInput("Matkhau123")
         compose.onNodeWithTag("auth-submit").performScrollTo().performClick()
         compose.onNodeWithTag("auth-close").assertDoesNotExist()
         compose.onNodeWithTag("family-list").performScrollToNode(hasTestTag("account-card"))
         compose.onNodeWithTag("account-status").assertTextEquals("Đã đăng nhập bằng email")
         compose.onNodeWithTag("account-email").assertTextEquals("nha@example.com")
         compose.runOnIdle { assertEquals(emailAccount, vm.state.account) }
+    }
+
+    @Test fun emailModalDisablesCloseAndTabsWhileAuthIsInFlight() {
+        val vm = PlannerViewModel(app, SavedStateHandle())
+        val emailAccount = AccountProfile(AuthMode.EMAIL, "uid-email-busy", "busy@example.com", "", emailVerified = true)
+        var pendingDone: ((AuthResult) -> Unit)? = null
+        setAppContent(vm, fakeActions(onEmail = { _, _, _, done -> pendingDone = done }))
+
+        compose.onNodeWithTag("welcome-guest").performScrollTo().performClick()
+        compose.onNodeWithTag("more-menu").performClick()
+        compose.onNodeWithContentDescription("Thông tin gia đình").performClick()
+        compose.onNodeWithTag("family-list").performScrollToNode(hasTestTag("account-email-signin"))
+        compose.onNodeWithTag("account-email-signin").performClick()
+
+        compose.onNodeWithTag("auth-email").performTextInput("busy@example.com")
+        compose.onNodeWithTag("auth-password").performTextInput("Matkhau123")
+        compose.onNodeWithTag("auth-submit").performScrollTo().performClick()
+
+        compose.onNodeWithTag("auth-close").assertIsNotEnabled()
+        compose.onNodeWithTag("auth-tab-signup").assertIsNotEnabled()
+        compose.onNodeWithTag("auth-submit").assertTextEquals("Đang đăng nhập…")
+
+        compose.runOnIdle { pendingDone?.invoke(AuthResult.SignedIn(emailAccount)) }
+        compose.onNodeWithTag("auth-close").assertDoesNotExist()
+        compose.runOnIdle { assertEquals(emailAccount, vm.state.account) }
+    }
+
+    @Test fun passwordResetLocksNavigationWhileInFlightAndStaleRefreshErrorIsIgnored() {
+        val vm = PlannerViewModel(app, SavedStateHandle())
+        var pendingReset: ((String?) -> Unit)? = null
+        setAppContent(vm, fakeActions(onReset = { _, done -> pendingReset = done }))
+
+        // Open Forgot Password, start a reset, and verify Back is locked while in flight.
+        compose.onNodeWithTag("auth-email").performTextInput("reset@example.com")
+        compose.onNodeWithTag("auth-forgot").performClick()
+        compose.onNodeWithTag("auth-reset-send").performClick()
+        compose.onNodeWithTag("auth-back").assertIsNotEnabled()
+        compose.onNodeWithTag("auth-reset-send").assertIsNotEnabled()
+        compose.runOnIdle { assertTrue(vm.passwordResetBusy) }
+
+        // Completing with an error surfaces the banner and re-enables Back.
+        compose.runOnIdle { pendingReset?.invoke(GoogleAuthManager.EMAIL_NETWORK_MESSAGE) }
+        compose.onNodeWithTag("auth-reset-error").assertIsDisplayed()
+        compose.onNodeWithTag("auth-back").assertIsEnabled()
+
+        // Retry succeeds and transitions to SentPage cleanly.
+        compose.onNodeWithTag("auth-reset-send").performClick()
+        compose.runOnIdle { pendingReset?.invoke(null) }
+        compose.onNodeWithTag("auth-sent-text").assertIsDisplayed()
+        compose.runOnIdle { assertFalse(vm.passwordResetBusy) }
+
+        // Epoch guard: switching accounts invalidates an in-flight refresh error from the previous session.
+        compose.runOnIdle {
+            val firstAccount = AccountProfile(AuthMode.EMAIL, "uid-r1", "reset@example.com", "", emailVerified = false)
+            val secondAccount = AccountProfile(AuthMode.EMAIL, "uid-r2", "other@example.com", "", emailVerified = false)
+            val token1 = vm.onGoogleSignInStarted()
+            vm.onGoogleSignInResult(AuthResult.SignedIn(firstAccount), fromWelcome = false, token = token1)
+            val refreshEpoch = vm.currentAuthEpoch()
+            vm.signOutAccount()
+            val token2 = vm.onGoogleSignInStarted()
+            vm.onGoogleSignInResult(AuthResult.SignedIn(secondAccount), fromWelcome = false, token = token2)
+            val signedInMessage = vm.message
+            vm.onAccountRefreshed(AccountRefreshResult.Error(GoogleAuthManager.EMAIL_NETWORK_MESSAGE), expectedEpoch = refreshEpoch)
+            assertEquals(signedInMessage, vm.message)
+        }
     }
 
     @Test fun staleSignInCallbackAfterWipeIsIgnoredEvenWhenNewerSignInStartsWithSameUid() {

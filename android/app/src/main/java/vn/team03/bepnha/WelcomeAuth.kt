@@ -95,7 +95,7 @@ private enum class AuthMethod { NONE, EMAIL, GOOGLE }
 @Composable fun WelcomeAuth(
     vm: PlannerViewModel,
     actions: NativeActions,
-    onGoogle: () -> Unit = {},
+    onGoogle: () -> Boolean = { false },
     onGuest: () -> Unit = {},
     fromWelcome: Boolean = true,
     showGoogle: Boolean = true,
@@ -105,16 +105,26 @@ private enum class AuthMethod { NONE, EMAIL, GOOGLE }
     var page by rememberSaveable { mutableStateOf(AuthPage.LOGIN) }
     var email by rememberSaveable { mutableStateOf("") }
     var method by rememberSaveable { mutableStateOf(AuthMethod.NONE) }
+    val stepBusy = vm.authBusy || vm.passwordResetBusy
     LaunchedEffect(vm.authBusy) { if (!vm.authBusy && method != AuthMethod.NONE) method = AuthMethod.NONE }
+    LaunchedEffect(vm.passwordResetSentTo, vm.passwordResetSentCount) {
+        val sent = vm.passwordResetSentTo ?: return@LaunchedEffect
+        email = sent
+        vm.consumePasswordResetSent()
+        page = AuthPage.SENT
+    }
     // A sign-in error belongs to the step that produced it; moving to another tab or step clears it.
     val go: (AuthPage) -> Unit = { next ->
-        if (!vm.authBusy) {
-            if (next != page) vm.clearAuthError()
+        if (!stepBusy) {
+            if (next != page) {
+                vm.clearAuthError()
+                vm.clearPasswordResetError()
+            }
             page = next
         }
     }
-    BackHandler(enabled = !vm.authBusy && (page == AuthPage.FORGOT || page == AuthPage.SENT)) {
-        go(if (page == AuthPage.SENT) AuthPage.FORGOT else AuthPage.LOGIN)
+    BackHandler(enabled = stepBusy || page == AuthPage.FORGOT || page == AuthPage.SENT) {
+        if (!stepBusy) go(if (page == AuthPage.SENT) AuthPage.FORGOT else AuthPage.LOGIN)
     }
     val submitEmail: (Boolean, String) -> Unit = { signUp, password ->
         val token = vm.onGoogleSignInStarted()
@@ -132,8 +142,8 @@ private enum class AuthMethod { NONE, EMAIL, GOOGLE }
             .background(if (onClose != null) KitchenGreen else KitchenGreen.copy(alpha = 0.6f)).statusBarsPadding()) {
             if (onClose != null) {
                 IconButton(
-                    onClick = { if (!vm.authBusy) onClose() },
-                    enabled = !vm.authBusy,
+                    onClick = { if (!stepBusy) onClose() },
+                    enabled = !stepBusy,
                     modifier = Modifier.align(Alignment.CenterStart).padding(start = 8.dp).testTag("auth-close"),
                     colors = IconButtonDefaults.iconButtonColors(containerColor = Color.Black.copy(alpha = 0.22f), contentColor = Color.White),
                 ) {
@@ -163,11 +173,11 @@ private enum class AuthMethod { NONE, EMAIL, GOOGLE }
                 Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).navigationBarsPadding().imePadding()
                     .padding(horizontal = 24.dp, vertical = 20.dp)) {
                     when (shown) {
-                        AuthPage.FORGOT -> ForgotPage(email, { email = it }, actions, onBack = { go(AuthPage.LOGIN) }, onSent = { go(AuthPage.SENT) })
-                        AuthPage.SENT -> SentPage(email, actions, onBack = { go(AuthPage.FORGOT) }, onDone = { go(AuthPage.LOGIN) })
+                        AuthPage.FORGOT -> ForgotPage(vm, email, { email = it }, actions, onBack = { go(AuthPage.LOGIN) })
+                        AuthPage.SENT -> SentPage(vm, email, actions, onBack = { go(AuthPage.FORGOT) }, onDone = { go(AuthPage.LOGIN) })
                         else -> {
                             // The tab bar stays put; only the form below slides, towards the tab that was picked.
-                            AuthTabs(page == AuthPage.SIGNUP, enabled = !vm.authBusy, go)
+                            AuthTabs(page == AuthPage.SIGNUP, enabled = !stepBusy, go)
                             AnimatedContent(
                                 targetState = page == AuthPage.SIGNUP,
                                 transitionSpec = {
@@ -184,12 +194,13 @@ private enum class AuthMethod { NONE, EMAIL, GOOGLE }
                                 Column {
                                     CredentialsPage(
                                         vm = vm, signUp = signUp, email = email, onEmail = { email = it },
-                                        emailBusy = method == AuthMethod.EMAIL, googleBusy = method == AuthMethod.GOOGLE,
+                                        emailBusy = vm.authBusy && method == AuthMethod.EMAIL,
+                                        googleBusy = vm.authBusy && method == AuthMethod.GOOGLE,
                                         showGoogle = showGoogle, showGuest = showGuest,
                                         onTab = go,
                                         onSubmit = { password -> submitEmail(signUp, password) },
                                         onForgot = { go(AuthPage.FORGOT) },
-                                        onGoogle = { method = AuthMethod.GOOGLE; onGoogle() },
+                                        onGoogle = { if (onGoogle()) method = AuthMethod.GOOGLE },
                                         onGuest = onGuest,
                                     )
                                 }
@@ -281,7 +292,7 @@ private enum class AuthMethod { NONE, EMAIL, GOOGLE }
         }
     }
     Spacer(Modifier.height(if (signUp) 24.dp else 12.dp))
-    PrimaryAuthButton(if (signUp) "Tạo tài khoản" else "Đăng nhập", busy = emailBusy, enabled = !busy && !vm.wipeInProgress,
+    PrimaryAuthButton(if (signUp) "Tạo tài khoản" else "Đăng nhập", busy = emailBusy, enabled = !busy && !vm.wipeInProgress && !vm.syncDeleting,
         busyText = if (signUp) "Đang tạo tài khoản…" else "Đang đăng nhập…", tag = "auth-submit", onClick = submit)
     if (showGoogle || showGuest) {
         Spacer(Modifier.height(28.dp))
@@ -295,7 +306,7 @@ private enum class AuthMethod { NONE, EMAIL, GOOGLE }
     if (showGoogle) {
         OutlinedButton(
             onClick = onGoogle,
-            enabled = !busy && !vm.wipeInProgress,
+            enabled = !busy && !vm.wipeInProgress && !vm.syncDeleting,
             shape = FieldShape,
             border = BorderStroke(2.dp, FieldBorder),
             colors = ButtonDefaults.outlinedButtonColors(contentColor = KitchenInk),
@@ -481,9 +492,11 @@ internal object PasswordRules {
 }
 
 /** The template's round back button above a step title. */
-@Composable private fun StepHeader(title: String, subtitle: String, onBack: () -> Unit) {
-    Surface(onClick = onBack, shape = CircleShape, color = Color(0xFFECECEC), modifier = Modifier.size(42.dp).testTag("auth-back")) {
-        Box(contentAlignment = Alignment.Center) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Quay lại", Modifier.size(20.dp), tint = KitchenInk) }
+@Composable private fun StepHeader(title: String, subtitle: String, enabled: Boolean = true, onBack: () -> Unit) {
+    Surface(onClick = onBack, enabled = enabled, shape = CircleShape, color = Color(0xFFECECEC), modifier = Modifier.size(42.dp).testTag("auth-back")) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Quay lại", Modifier.size(20.dp), tint = if (enabled) KitchenInk else TabInactive)
+        }
     }
     Spacer(Modifier.height(26.dp))
     Text(title, color = KitchenInk, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.semantics { heading() })
@@ -493,30 +506,22 @@ internal object PasswordRules {
     } else Spacer(Modifier.height(12.dp))
 }
 
-@Composable private fun ForgotPage(email: String, onEmail: (String) -> Unit, actions: NativeActions, onBack: () -> Unit, onSent: () -> Unit) {
+@Composable private fun ForgotPage(vm: PlannerViewModel, email: String, onEmail: (String) -> Unit, actions: NativeActions, onBack: () -> Unit) {
     var tried by rememberSaveable { mutableStateOf(false) }
-    var sending by remember { mutableStateOf(false) }
-    var failure by rememberSaveable { mutableStateOf<String?>(null) }
-    var alive by remember { mutableStateOf(true) }
-    DisposableEffect(Unit) { onDispose { alive = false } }
+    val sending = vm.passwordResetBusy
+    val failure = vm.passwordResetError
     val focus = LocalFocusManager.current
     val valid = Patterns.EMAIL_ADDRESS.matcher(email.trim()).matches()
     val send = {
         tried = true
         if (valid && !sending) {
             focus.clearFocus()
-            sending = true
-            failure = null
-            actions.sendPasswordReset(email.trim()) { error ->
-                if (!alive) return@sendPasswordReset
-                sending = false
-                if (error == null) onSent() else failure = error
-            }
+            vm.requestPasswordReset(email, actions.sendPasswordReset)
         }
     }
-    StepHeader("Quên mật khẩu", "Nhập email bạn dùng cho Bếp Nhà. Mình sẽ gửi link để bạn đặt mật khẩu mới.", onBack)
+    StepHeader("Quên mật khẩu", "Nhập email bạn dùng cho Bếp Nhà. Mình sẽ gửi link để bạn đặt mật khẩu mới.", enabled = !sending, onBack = onBack)
     Spacer(Modifier.height(28.dp))
-    AuthField("Email", email, { onEmail(it); failure = null }, "Nhập email của bạn",
+    AuthField("Email", email, { onEmail(it); vm.clearPasswordResetError() }, "Nhập email của bạn",
         if (tried && !valid) "Email chưa đúng định dạng." else null, ContentType.EmailAddress,
         KeyboardType.Email, ImeAction.Send, tag = "auth-reset-email") { send() }
     failure?.let { Spacer(Modifier.height(12.dp)); AuthBanner(it, tag = "auth-reset-error") }
@@ -524,15 +529,28 @@ internal object PasswordRules {
     PrimaryAuthButton("Gửi link đặt lại", busy = sending, enabled = !sending, busyText = "Đang gửi…", tag = "auth-reset-send", onClick = send)
 }
 
-@Composable private fun SentPage(email: String, actions: NativeActions, onBack: () -> Unit, onDone: () -> Unit) {
+@Composable private fun SentPage(vm: PlannerViewModel, email: String, actions: NativeActions, onBack: () -> Unit, onDone: () -> Unit) {
     val context = LocalContext.current
     var wait by rememberSaveable { mutableIntStateOf(RESEND_SECONDS) }
-    var resending by remember { mutableStateOf(false) }
     var note by rememberSaveable { mutableStateOf<String?>(null) }
-    var alive by remember { mutableStateOf(true) }
-    DisposableEffect(Unit) { onDispose { alive = false } }
+    var lastSentCount by rememberSaveable { mutableIntStateOf(vm.passwordResetSentCount) }
+    val resending = vm.passwordResetBusy
+    val error = vm.passwordResetError
+    LaunchedEffect(vm.passwordResetSentCount) {
+        if (vm.passwordResetSentCount < lastSentCount) {
+            // Process death restored lastSentCount while the new ViewModel started at 0.
+            lastSentCount = vm.passwordResetSentCount
+        } else if (vm.passwordResetSentCount > lastSentCount) {
+            lastSentCount = vm.passwordResetSentCount
+            note = "Đã gửi lại. Bạn xem cả mục Thư rác nhé."
+            wait = RESEND_SECONDS
+        }
+    }
+    LaunchedEffect(error) {
+        if (error != null) note = error
+    }
     LaunchedEffect(wait) { if (wait > 0) { delay(1_000); wait-- } }
-    StepHeader("Kiểm tra email", "", onBack)
+    StepHeader("Kiểm tra email", "", enabled = !resending, onBack = onBack)
     // Same wording whether or not the address has an account, so the screen never reveals who is registered.
     Text(buildAnnotatedString {
         append("Nếu ")
@@ -551,20 +569,12 @@ internal object PasswordRules {
         val intent = Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_EMAIL).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         if (runCatching { context.startActivity(intent) }.isFailure) note = "Chưa tìm thấy ứng dụng email trên máy. Bạn mở hộp thư bằng trình duyệt nhé."
     }
-    note?.let { Spacer(Modifier.height(12.dp)); Text(it, color = KitchenMuted, fontSize = 14.sp) }
+    note?.let { Spacer(Modifier.height(12.dp)); Text(it, color = if (error != null) DietConflictInk else KitchenMuted, fontSize = 14.sp) }
     Spacer(Modifier.height(16.dp))
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
         Text("Chưa nhận được thư?", color = KitchenMuted, fontSize = 15.sp)
         TextButton(
-            onClick = {
-                resending = true
-                actions.sendPasswordReset(email.trim()) { error ->
-                    if (!alive) return@sendPasswordReset
-                    resending = false
-                    note = error ?: "Đã gửi lại. Bạn xem cả mục Thư rác nhé."
-                    if (error == null) wait = RESEND_SECONDS
-                }
-            },
+            onClick = { vm.requestPasswordReset(email, actions.sendPasswordReset) },
             enabled = wait == 0 && !resending,
             modifier = Modifier.heightIn(min = 48.dp).testTag("auth-resend"),
         ) {
@@ -572,7 +582,7 @@ internal object PasswordRules {
                 color = if (wait > 0 || resending) TabInactive else KitchenGreen, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
         }
     }
-    TextButton(onClick = onDone, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("auth-back-to-login")) {
-        Text("Quay lại đăng nhập", color = KitchenGreen, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+    TextButton(onClick = onDone, enabled = !resending, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("auth-back-to-login")) {
+        Text("Quay lại đăng nhập", color = if (resending) TabInactive else KitchenGreen, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
     }
 }

@@ -57,8 +57,10 @@ object AssistantLinks {
     private class Prompt(prompt: String) {
         private val accented = PlannerEngine.normalize(prompt) != prompt.lowercase(PlannerEngine.locale)
         private val plain = PlannerEngine.words(prompt)
-        // "hôm qua" (yesterday) is never "qua" (go to).
-        private val words = " ${form(prompt)} ".replace(" ${form("hôm qua")} ", " ")
+        // "hôm qua" (yesterday) is never "qua" (go to); keep clause breaks (comma/period/semicolon) separate for negation checks.
+        private val clauses = prompt.split(CLAUSE_SPLIT).map { clause ->
+            " ${form(clause)} ".replace(" ${form("hôm qua")} ", " ")
+        }
         val question = '?' in prompt || QUESTION.any { Regex("(?:^| )$it(?: |$)").containsMatchIn(plain) }
 
         fun form(text: String): String = if (!accented) PlannerEngine.words(text)
@@ -67,15 +69,20 @@ object AssistantLinks {
         fun any(phrases: List<String>) = phrases.joinToString("|", "(?:", ")") { phrase(it) }
         fun has(pattern: String): Boolean {
             val regex = Regex(" (?:$pattern) ")
-            return regex.findAll(words).any { match ->
-                val before = PlannerEngine.words(words.substring(0, match.range.first))
-                !NEGATION_BEFORE.containsMatchIn(before)
+            val negation = if (accented) NEGATION_BEFORE_ACCENTED else NEGATION_BEFORE_PLAIN
+            return clauses.any { clause ->
+                regex.findAll(clause).any { match ->
+                    val before = clause.substring(0, match.range.first).trim()
+                    !negation.containsMatchIn(before)
+                }
             }
         }
     }
 
     private val NON_WORD = Regex("[^\\p{L}\\p{N}]+")
-    private val NEGATION_BEFORE = Regex("""(?:^| )(?:dung|khoi|khong|thoi)(?: [a-z0-9]+){0,2}$""")
+    private val CLAUSE_SPLIT = Regex("[,.;!?]+")
+    private val NEGATION_BEFORE_PLAIN = Regex("""(?:^| )(?:dung|khoi|khong|thoi)(?: [a-z0-9]+){0,2}$""")
+    private val NEGATION_BEFORE_ACCENTED = Regex("""(?:^| )(?:đừng|khỏi|không|thôi)(?: [\p{L}\p{N}]+){0,2}$""")
     // Short words that also mean something else ("tôi", "về", "sáng", "vào") are not verbs here, so
     // "tôi đi chợ mua gì", "hỏi về thực đơn" or "vào bếp lúc mấy giờ" are not requests.
     private val OPEN = listOf("mở", "mở ra", "chuyển sang", "chuyển qua", "chuyển tới", "chuyển đến", "qua", "đi tới", "đi đến")

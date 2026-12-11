@@ -120,6 +120,24 @@ internal object AccountSessionLogic {
         message = SIGNED_OUT_MESSAGE,
     )
 
+    /** Pure handler for reloading an email account's verification status (JVM-testable). */
+    fun applyAccountRefresh(current: AccountProfile, result: AccountRefreshResult): Pair<AccountProfile, String?> {
+        if (!current.isSignedIn) return current to null
+        return when (result) {
+            is AccountRefreshResult.Error -> current to result.message
+            is AccountRefreshResult.Loaded -> {
+                val profile = result.profile ?: return current to GoogleAuthManager.SESSION_EXPIRED_MESSAGE
+                if (profile.uid != current.uid) return current to GoogleAuthManager.SESSION_EXPIRED_MESSAGE
+                val note = when {
+                    profile.needsEmailVerification -> "Email vẫn chưa được xác minh. Bạn mở thư của Bếp Nhà và bấm vào link nhé."
+                    current.needsEmailVerification -> "Đã xác minh email ${profile.email}."
+                    else -> null
+                }
+                profile to note
+            }
+        }
+    }
+
     /**
      * Reconciles persisted account metadata with the live Firebase Auth session on startup.
      * - When Firebase is unavailable in the build, leaves persisted state untouched.
@@ -369,16 +387,25 @@ object GoogleAuthManager : AuthGateway {
     /** Reloads the signed-in user, so a verification done in the mail app shows up; surfaces network/auth errors. */
     suspend fun refreshAccount(context: Context): AccountRefreshResult {
         if (!isFirebaseAvailable(context)) return AccountRefreshResult.Error(EMAIL_NOT_CONFIGURED_MESSAGE)
-        val user = FirebaseAuth.getInstance().currentUser ?: return AccountRefreshResult.Loaded(null)
+        val user = FirebaseAuth.getInstance().currentUser ?: return AccountRefreshResult.Error(SESSION_EXPIRED_MESSAGE)
         return try {
             user.reload().awaitTask()
-            AccountRefreshResult.Loaded(FirebaseAuth.getInstance().currentUser?.let(::profileOf))
+            val refreshed = FirebaseAuth.getInstance().currentUser?.let(::profileOf)
+                ?: return AccountRefreshResult.Error(SESSION_EXPIRED_MESSAGE)
+            AccountRefreshResult.Loaded(refreshed)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
             if (BuildConfig.DEBUG) Log.w(TAG, "Account reload failed: ${(error as? FirebaseAuthException)?.errorCode ?: error.javaClass.simpleName}")
-            AccountRefreshResult.Error(emailErrorMessage(error))
+            AccountRefreshResult.Error(refreshErrorMessage(error))
         }
+    }
+
+    private fun refreshErrorMessage(error: Exception): String = when (error) {
+        is FirebaseNetworkException, is IOException -> EMAIL_NETWORK_MESSAGE
+        is FirebaseTooManyRequestsException -> EMAIL_ERRORS.getValue("ERROR_TOO_MANY_REQUESTS")
+        is FirebaseAuthException -> mapAccountRefreshError(error.errorCode)
+        else -> EMAIL_GENERIC_MESSAGE
     }
 
     private suspend fun emailAuth(context: Context, exchange: suspend () -> FirebaseUser?): AuthResult {
@@ -403,6 +430,7 @@ object GoogleAuthManager : AuthGateway {
     const val EMAIL_NOT_CONFIGURED_MESSAGE = "Chưa cấu hình đăng nhập bằng email trên bản cài này. Bạn có thể chọn Dùng thử."
     const val EMAIL_NETWORK_MESSAGE = "Không có kết nối mạng. Bạn kiểm tra mạng rồi thử lại nhé."
     const val EMAIL_GENERIC_MESSAGE = "Chưa thể xử lý lúc này. Bạn thử lại sau nhé."
+    const val SESSION_EXPIRED_MESSAGE = "Phiên đăng nhập đã hết hạn hoặc tài khoản không còn hoạt động. Bạn hãy đăng xuất rồi đăng nhập lại."
     private const val WRONG_CREDENTIALS = "Email hoặc mật khẩu chưa đúng."
 
     /** Firebase Auth error codes for email accounts, in the words shown to the family. */
@@ -421,6 +449,12 @@ object GoogleAuthManager : AuthGateway {
     )
 
     internal fun mapEmailAuthError(errorCode: String?): String = EMAIL_ERRORS[errorCode] ?: EMAIL_GENERIC_MESSAGE
+
+    internal fun mapAccountRefreshError(errorCode: String?): String = when (errorCode) {
+        "ERROR_USER_NOT_FOUND", "ERROR_USER_DISABLED", "ERROR_USER_TOKEN_EXPIRED", "ERROR_INVALID_USER_TOKEN" ->
+            SESSION_EXPIRED_MESSAGE
+        else -> mapEmailAuthError(errorCode)
+    }
 
     private suspend fun <T> Task<T>.awaitTask(): T = suspendCoroutine { cont ->
         addOnSuccessListener { cont.resume(it) }

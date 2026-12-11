@@ -53,12 +53,38 @@ class EmailAccountTest {
         assertNull(modalSignedIn.authError)
     }
 
-    @Test fun refreshResultCarriesErrorsSeparatelyFromUnverifiedProfile() {
-        val error: AccountRefreshResult = AccountRefreshResult.Error(GoogleAuthManager.EMAIL_NETWORK_MESSAGE)
-        assertTrue(error is AccountRefreshResult.Error)
-        assertEquals(GoogleAuthManager.EMAIL_NETWORK_MESSAGE, (error as AccountRefreshResult.Error).message)
-        val loaded: AccountRefreshResult = AccountRefreshResult.Loaded(email)
-        assertEquals(email, (loaded as AccountRefreshResult.Loaded).profile)
+    @Test fun accountRefreshUpdatesVerificationAndSurfacesErrorsCleanly() {
+        // Network/auth error keeps the current account and surfaces the error message.
+        val (errAccount, errNote) = AccountSessionLogic.applyAccountRefresh(email, AccountRefreshResult.Error(GoogleAuthManager.EMAIL_NETWORK_MESSAGE))
+        assertEquals(email, errAccount)
+        assertEquals(GoogleAuthManager.EMAIL_NETWORK_MESSAGE, errNote)
+
+        // Null user while signed in reports session expired instead of silently doing nothing.
+        val (nullAccount, nullNote) = AccountSessionLogic.applyAccountRefresh(email, AccountRefreshResult.Loaded(null))
+        assertEquals(email, nullAccount)
+        assertEquals(GoogleAuthManager.SESSION_EXPIRED_MESSAGE, nullNote)
+
+        // Mismatched UID reports session expired instead of silently doing nothing.
+        val other = email.copy(uid = "uid-other", emailVerified = true)
+        val (otherAccount, otherNote) = AccountSessionLogic.applyAccountRefresh(email, AccountRefreshResult.Loaded(other))
+        assertEquals(email, otherAccount)
+        assertEquals(GoogleAuthManager.SESSION_EXPIRED_MESSAGE, otherNote)
+
+        // Still unverified reminds the user.
+        val (stillAccount, stillNote) = AccountSessionLogic.applyAccountRefresh(email, AccountRefreshResult.Loaded(email))
+        assertEquals(email, stillAccount)
+        assertTrue(stillNote.orEmpty().contains("chưa được xác minh"))
+
+        // Unverified -> verified updates the profile and confirms verification.
+        val verified = email.copy(emailVerified = true)
+        val (doneAccount, doneNote) = AccountSessionLogic.applyAccountRefresh(email, AccountRefreshResult.Loaded(verified))
+        assertEquals(verified, doneAccount)
+        assertTrue(doneNote.orEmpty().contains("Đã xác minh"))
+
+        // Reload error mapping maps deleted/expired accounts to session expired, not wrong password.
+        for (code in listOf("ERROR_USER_NOT_FOUND", "ERROR_USER_DISABLED", "ERROR_USER_TOKEN_EXPIRED", "ERROR_INVALID_USER_TOKEN")) {
+            assertEquals(code, GoogleAuthManager.SESSION_EXPIRED_MESSAGE, GoogleAuthManager.mapAccountRefreshError(code))
+        }
     }
 
     @Test fun emailErrorsAreExplainedInVietnameseWithoutRevealingAccounts() {
