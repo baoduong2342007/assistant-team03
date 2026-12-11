@@ -1767,6 +1767,19 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
         }
     }
 
+    /** After a reload: picks up a verification the user finished in their mail app. Other accounts are ignored. */
+    fun onAccountRefreshed(profile: AccountProfile?) {
+        val current = state.account
+        if (profile == null || !current.isSignedIn || profile.uid != current.uid) return
+        if (profile != current) update(state.copy(account = profile))
+        if (profile.needsEmailVerification) message = "Email vẫn chưa được xác minh. Bạn mở thư của Bếp Nhà và bấm vào link nhé."
+        else if (current.needsEmailVerification) message = "Đã xác minh email ${profile.email}."
+    }
+
+    fun onVerificationEmailSent(error: String?) {
+        message = error ?: "Đã gửi lại thư xác minh tới ${state.account.email}."
+    }
+
     fun cancelWelcomeSignIn(token: Int? = null) {
         if (token != null && token != authEpoch) return
         stopSync()

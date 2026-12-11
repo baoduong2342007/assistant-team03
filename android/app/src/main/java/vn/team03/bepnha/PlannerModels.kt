@@ -143,7 +143,9 @@ data class SecuritySettings(
 
 enum class AuthMode(val value: String) {
     GUEST("guest"),
-    GOOGLE("google");
+    GOOGLE("google"),
+    /** Email and password through Firebase Auth. */
+    EMAIL("email");
 
     companion object {
         fun from(value: String?) = entries.firstOrNull { it.value == value } ?: GUEST
@@ -155,8 +157,11 @@ data class AccountProfile(
     val uid: String = "",
     val email: String = "",
     val displayName: String = "",
+    /** False only for an email account whose address has not been confirmed yet; Google addresses are verified. */
+    val emailVerified: Boolean = true,
 ) {
-    val isSignedIn: Boolean get() = mode == AuthMode.GOOGLE && email.isNotBlank()
+    val isSignedIn: Boolean get() = mode != AuthMode.GUEST && email.isNotBlank()
+    val needsEmailVerification: Boolean get() = mode == AuthMode.EMAIL && isSignedIn && !emailVerified
     val suggestedFamilyName: String get() = displayName.trim().take(35)
 }
 

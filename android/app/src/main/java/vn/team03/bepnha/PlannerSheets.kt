@@ -347,6 +347,31 @@ import java.time.LocalTime
     }
 }
 
+/** An email account that is not verified yet: a gentle reminder; the app keeps working and syncing meanwhile. */
+@Composable private fun EmailVerificationBanner(vm: PlannerViewModel, actions: NativeActions) {
+    var sending by remember { mutableStateOf(false) }
+    var checking by remember { mutableStateOf(false) }
+    Surface(color = KitchenPeach, shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth().testTag("account-verify-banner")) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("Email chưa xác minh", style = MaterialTheme.typography.titleSmall, color = KitchenTerracotta)
+            Text("Mở thư Bếp Nhà gửi tới ${vm.state.account.email} và bấm vào link để xác minh. Bạn vẫn dùng app bình thường trong lúc chờ.",
+                style = MaterialTheme.typography.bodyMedium, color = KitchenInk)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(
+                    onClick = { sending = true; actions.sendEmailVerification { error -> sending = false; vm.onVerificationEmailSent(error) } },
+                    enabled = !sending,
+                    modifier = Modifier.heightIn(min = 48.dp).testTag("account-verify-resend"),
+                ) { Text(if (sending) "Đang gửi…" else "Gửi lại thư") }
+                TextButton(
+                    onClick = { checking = true; actions.refreshAccount { profile -> checking = false; vm.onAccountRefreshed(profile) } },
+                    enabled = !checking,
+                    modifier = Modifier.heightIn(min = 48.dp).testTag("account-verify-check"),
+                ) { Text(if (checking) "Đang kiểm tra…" else "Tôi đã xác minh") }
+            }
+        }
+    }
+}
+
 @Composable private fun AccountCard(vm: PlannerViewModel, actions: NativeActions) {
     val account = vm.state.account
     var confirmSignOut by rememberSaveable { mutableStateOf(false) }
@@ -369,7 +394,11 @@ import java.time.LocalTime
                 shape = RoundedCornerShape(50),
             ) {
                 Text(
-                    if (account.isSignedIn) "Đã đăng nhập Gmail" else "Đang dùng thử (Khách)",
+                    when {
+                        !account.isSignedIn -> "Đang dùng thử (Khách)"
+                        account.mode == AuthMode.EMAIL -> "Đã đăng nhập bằng email"
+                        else -> "Đã đăng nhập Gmail"
+                    },
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp).testTag("account-status"),
                     style = MaterialTheme.typography.labelMedium,
                     color = if (account.isSignedIn) KitchenGreen else KitchenTerracotta,
@@ -390,6 +419,7 @@ import java.time.LocalTime
                     )
                 }
             }
+            if (account.needsEmailVerification) EmailVerificationBanner(vm, actions)
             Text(
                 "Thực đơn, gia đình, dị ứng, món đã lưu, đồ đi chợ và trò chuyện được đồng bộ với tài khoản này trên mọi máy bạn đăng nhập.",
                 style = MaterialTheme.typography.bodyMedium,

@@ -213,18 +213,21 @@ internal fun accountJson(account: AccountProfile): JSONObject = JSONObject()
     .put("uid", account.uid)
     .put("email", account.email)
     .put("display_name", account.displayName)
+    .put("email_verified", account.emailVerified)
 
 /** Defensive parse; older state payloads without "account" default to GUEST. */
 internal fun accountFrom(json: JSONObject?): AccountProfile {
     if (json == null) return AccountProfile()
     val mode = AuthMode.from(json.optString("mode"))
     val email = json.optString("email", "").trim().take(254)
-    if (mode != AuthMode.GOOGLE || email.isBlank()) return AccountProfile(mode = AuthMode.GUEST)
+    if (mode == AuthMode.GUEST || email.isBlank()) return AccountProfile(mode = AuthMode.GUEST)
     return AccountProfile(
-        mode = AuthMode.GOOGLE,
+        mode = mode,
         uid = json.optString("uid", "").trim().take(128),
         email = email,
         displayName = json.optString("display_name", "").trim().take(80),
+        // Payloads written before email accounts existed are Google accounts, which are verified.
+        emailVerified = mode != AuthMode.EMAIL || json.optBoolean("email_verified", false),
     )
 }
 

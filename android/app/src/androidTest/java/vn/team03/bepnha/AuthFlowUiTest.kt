@@ -32,6 +32,8 @@ class AuthFlowUiTest {
     private fun fakeActions(
         onSignIn: ((AuthResult) -> Unit) -> Unit = { it(AuthResult.Cancelled) },
         onSignOut: (() -> Unit) -> Unit = { it() },
+        onEmail: (Boolean, String, String, (AuthResult) -> Unit) -> Unit = { _, _, _, done -> done(AuthResult.Cancelled) },
+        onReset: (String, (String?) -> Unit) -> Unit = { _, done -> done(null) },
     ) = NativeActions(
         notifications = {},
         exactAlarms = {},
@@ -40,6 +42,8 @@ class AuthFlowUiTest {
         pickTime = { _, _ -> },
         signInWithGoogle = onSignIn,
         signOutGoogle = onSignOut,
+        emailAuth = onEmail,
+        sendPasswordReset = onReset,
     )
 
     private fun setAppContent(vm: PlannerViewModel, actions: NativeActions) {
@@ -77,8 +81,8 @@ class AuthFlowUiTest {
         setAppContent(vm, actions)
 
         // Welcome intro displays primary Login and secondary Guest actions.
-        compose.onNodeWithTag("welcome-login").assertIsDisplayed().assertTextContains("Đăng nhập")
-        compose.onNodeWithTag("welcome-guest").assertIsDisplayed().assertTextContains("Dùng thử ngay")
+        compose.onNodeWithTag("welcome-login").assertIsDisplayed().assertTextContains("Tiếp tục với Google")
+        compose.onNodeWithTag("welcome-guest").performScrollTo().assertIsDisplayed().assertTextContains("Dùng thử", substring = true)
 
         // First tap returns network error and renders inline banner.
         compose.onNodeWithTag("welcome-login").performClick()
@@ -126,7 +130,7 @@ class AuthFlowUiTest {
         setAppContent(vm, actions)
 
         // Enter as guest.
-        compose.onNodeWithTag("welcome-guest").performClick()
+        compose.onNodeWithTag("welcome-guest").performScrollTo().performClick()
         compose.onNodeWithTag("home-greeting").assertIsDisplayed()
 
         // Navigate to Family screen and bring AccountCard cleanly into view.
@@ -142,6 +146,7 @@ class AuthFlowUiTest {
         compose.onNodeWithTag("account-email").assertTextEquals("bepnha.family@gmail.com")
 
         // Sign out via confirmation dialog and return to Guest mode.
+        compose.onNodeWithTag("family-list").performScrollToNode(hasTestTag("account-sign-out"))
         compose.onNodeWithTag("account-sign-out").assertIsDisplayed().performClick()
         compose.onNodeWithText("Đăng xuất tài khoản?").assertIsDisplayed()
         compose.onNode(hasText("Đăng xuất") and hasClickAction() and !hasTestTag("account-sign-out")).performClick()
@@ -182,5 +187,71 @@ class AuthFlowUiTest {
             assertEquals(sameUidAccount, vm.pendingWelcomeAccount)
             assertFalse(vm.authBusy)
         }
+    }
+
+    @Test fun signUpTabValidatesFieldsThenOpensFamilySetup() {
+        val vm = PlannerViewModel(app, SavedStateHandle())
+        val created = AccountProfile(AuthMode.EMAIL, "uid-email-ui", "me@example.com", "", emailVerified = false)
+        var request: Triple<Boolean, String, String>? = null
+        setAppContent(vm, fakeActions(onEmail = { signUp, email, password, done ->
+            request = Triple(signUp, email, password)
+            done(AuthResult.SignedIn(created))
+        }))
+
+        compose.onNodeWithTag("auth-tab-signup").performClick()
+        compose.onNodeWithTag("auth-submit").performScrollTo().performClick()
+        compose.onNodeWithText("Bạn nhập email nhé.").assertIsDisplayed()
+
+        compose.onNodeWithTag("auth-email").performTextInput("me@example.com")
+        compose.onNodeWithTag("auth-password").performTextInput("ngan")
+        compose.onNodeWithTag("auth-confirm").performTextInput("khac")
+        compose.onNodeWithTag("auth-submit").performScrollTo().performClick()
+        compose.onNodeWithText("Mật khẩu cần ít nhất 8 ký tự.").assertExists()
+        compose.onNodeWithText("Mật khẩu nhập lại chưa khớp.").assertExists()
+        compose.runOnIdle { assertNull(request) }
+
+        compose.onNodeWithTag("auth-password").performTextClearance()
+        compose.onNodeWithTag("auth-password").performTextInput("matkhau123")
+        compose.onNodeWithTag("auth-confirm").performTextClearance()
+        compose.onNodeWithTag("auth-confirm").performTextInput("matkhau123")
+        compose.onNodeWithTag("auth-submit").performScrollTo().performClick()
+
+        compose.onNodeWithTag("welcome-setup").assertIsDisplayed()
+        compose.onNodeWithTag("welcome-signed-in-email").assertTextContains("me@example.com", substring = true)
+        compose.runOnIdle {
+            assertEquals(Triple(true, "me@example.com", "matkhau123"), request)
+            assertEquals(created, vm.pendingWelcomeAccount)
+        }
+    }
+
+    @Test fun wrongPasswordShowsBannerOnLoginTab() {
+        val vm = PlannerViewModel(app, SavedStateHandle())
+        setAppContent(vm, fakeActions(onEmail = { _, _, _, done ->
+            done(AuthResult.Error(GoogleAuthManager.mapEmailAuthError("ERROR_INVALID_CREDENTIAL")))
+        }))
+        compose.onNodeWithTag("auth-email").performTextInput("me@example.com")
+        compose.onNodeWithTag("auth-password").performTextInput("sai-mat-khau")
+        compose.onNodeWithTag("auth-submit").performScrollTo().performClick()
+        compose.onNodeWithTag("welcome-auth-error").assertIsDisplayed()
+        compose.onNodeWithText("Email hoặc mật khẩu chưa đúng.").assertIsDisplayed()
+        compose.runOnIdle { assertNull(vm.pendingWelcomeAccount) }
+    }
+
+    @Test fun forgotPasswordSendsALinkAndKeepsTheWordingNeutral() {
+        val vm = PlannerViewModel(app, SavedStateHandle())
+        val sentTo = mutableListOf<String>()
+        setAppContent(vm, fakeActions(onReset = { email, done -> sentTo += email; done(null) }))
+
+        compose.onNodeWithTag("auth-email").performTextInput("me@example.com")
+        compose.onNodeWithTag("auth-forgot").performClick()
+        // The email typed on the login tab is carried over.
+        compose.onNodeWithTag("auth-reset-email").assertTextContains("me@example.com")
+        compose.onNodeWithTag("auth-reset-send").performClick()
+
+        compose.onNodeWithTag("auth-sent-text").assertTextContains("Nếu me@example.com có tài khoản", substring = true)
+        compose.onNodeWithTag("auth-resend").assertIsNotEnabled()
+        compose.onNodeWithTag("auth-back-to-login").performScrollTo().performClick()
+        compose.onNodeWithTag("auth-tab-login").assertIsDisplayed().assertIsSelected()
+        compose.runOnIdle { assertEquals(listOf("me@example.com"), sentTo) }
     }
 }
