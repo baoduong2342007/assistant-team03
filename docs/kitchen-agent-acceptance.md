@@ -57,6 +57,36 @@ Ghi nhận ngày 17/11/2026 (emulator, project `bep-nha-team03-20261116-21eb9`):
 
 Ghi nhận ngày 18/11/2026 (cùng emulator và project, model `gemini-3.5-flash-lite`): `generateContent` khoảng 1,7 giây. `AgentEvalTest` **23/23 đạt**, mỗi câu 2–8 giây. Gói miễn phí chỉ cho 15 lượt gọi mỗi phút, mà một câu có thể tốn tới 4 lượt, nên chạy cả bộ với `-e evalPauseMs 20000` (khoảng 8 phút).
 
+### Đo tốc độ trả lời
+
+`AssistantLatencyBenchmark` hỏi 10 câu tiêu biểu (chào hỏi, xem thực đơn/đi chợ, đổi món, dinh dưỡng, hẹn giờ) với đúng cấu hình của app, ghi tổng thời gian, lúc chữ đầu tiên hiện ra và từng lần gọi model:
+
+```powershell
+adb shell am instrument -w -e class vn.team03.bepnha.AssistantLatencyBenchmark -e latencyBench true vn.team03.bepnha.test/androidx.test.runner.AndroidJUnitRunner
+adb shell run-as vn.team03.bepnha cat files/latency-bench.json
+```
+
+Ghi nhận ngày 11/12/2026 (emulator `Medium_Phone_API_37.0`, project `bep-nha-dev`, `gemini-3.5-flash-lite`), mỗi phiên 3 lần chạy × 10 câu:
+
+| | Trước khi sửa | Sau khi sửa |
+|---|---|---|
+| Câu đầu tiên sau khi mở app | 4,3 · 4,5 giây · **25,1 giây (treo, hết giờ, chuyển sang trợ lý trên máy)** | 2,3 · 2,7 giây · 14,7 giây (treo, tự gửi lại, AI vẫn trả lời) |
+| Các câu sau: trung vị / p90 | 1,8 / 5,1 giây | 4,2 / 10,0 giây (*) |
+| Số lần treo / số lần phải dùng trợ lý trên máy | 1 / 1 | 3 / 0 |
+| Câu dinh dưỡng có tra cứu (`lookup_nutrition`, 2 lần gọi model) | 4,0–9,0 giây | 4,0–13,6 giây (*) |
+
+(*) Phiên "sau" chạy khoảng 1 giờ sau phiên "trước"; các câu thường đi qua code không đổi nhưng chữ đầu tiên đến muộn gấp đôi ngay từ phía server, nên phần chênh này là do server Gemini lúc đó chậm hơn, không phải do code.
+
+Nguyên nhân và cách sửa:
+
+- **Câu đầu chậm hơn các câu sau** (4,3 giây so với khoảng 1,6 giây): kết nối tới model chưa mở. `FirebaseAssistantProvider.warmUp()` nay gửi thêm một yêu cầu `countTokens` nhỏ khi mở màn Hỏi bếp (lúc người dùng còn đang gõ), và làm lại nếu kết nối đã nghỉ quá 1 phút.
+- **Thỉnh thoảng model treo, không trả chữ nào**: trước đây phải chờ hết 25 giây rồi chuyển sang trợ lý trên máy. Nay lượt gọi đầu tiên không có phản hồi sau 8 giây sẽ được huỷ và gửi lại một lần bằng phiên chat mới (chỉ lượt đầu, vì các lượt sau mang kết quả công cụ gắn với phiên cũ).
+- **Câu dinh dưỡng luôn cần 2 lần gọi model** vì system prompt bắt tra số liệu có nguồn trước khi trả lời; giữ nguyên để không đổi độ tin cậy của số liệu sức khoẻ.
+
+`AgentEvalTest` sau khi sửa: **20/23 đạt**. Ba câu fail (`pantry-only`, `app-cook-along`, `clarify-meal`) cũng fail khi chạy lại trên code trước khi sửa, do model chọn sai thao tác (ví dụ mở tab Vào bếp thay vì bắt đầu "Nấu cùng tôi"), không phải do thay đổi về thời gian chờ.
+
+Ghi nhận ngày 11/12/2026, sau các lượt sửa prompt và kiểm tra trong app: `AgentEvalTest` **23/23 đạt** (chạy cả bộ với `-e evalPauseMs 20000`). Những chỗ model hay làm sai được app tự chặn, có unit test riêng: câu về bệnh luôn có lời khuyên hỏi bác sĩ (`withMedicalAdvice`); "mở <màn hình>" luôn có nút (`withRequestedScreen`); món không có trong kho thì không tự đổi sang món khác (`unknownRequestedDish` trong `advise`); "lên thực đơn cả tuần" mà model chỉ trả lời bằng chữ thì app tự lập đề xuất để người dùng xác nhận (`weekPlanFallback`).
+
 ## 3. Kịch bản thủ công trên điện thoại
 
 Dùng chữ hệ thống 200% và bật TalkBack ít nhất một lần.

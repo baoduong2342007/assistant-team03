@@ -42,7 +42,7 @@ import androidx.compose.ui.unit.dp
 
 private val FieldBackground = Color(0xFFF4F1EA)
 
-/** First run only: sign in with Gmail or continue as guest, then a one-card family setup. */
+/** First run only: sign in with email or Google, or continue as guest, then a one-card family setup. */
 @Composable fun WelcomeFlow(vm: PlannerViewModel, actions: NativeActions) {
     var setup by rememberSaveable { mutableStateOf(vm.pendingWelcomeAccount != null) }
     LaunchedEffect(vm.pendingWelcomeAccount) {
@@ -74,15 +74,16 @@ private val FieldBackground = Color(0xFFF4F1EA)
                     onBack = cancelSignIn,
                 )
             } else {
-                WelcomeIntro(
-                    busy = vm.authBusy,
-                    signingOut = vm.authSigningOut,
-                    loginEnabled = !vm.authBusy && !vm.wipeInProgress,
-                    error = vm.authError,
-                    onLogin = {
+                WelcomeAuth(
+                    vm = vm,
+                    actions = actions,
+                    onGoogle = {
                         val token = vm.onGoogleSignInStarted()
                         if (token != null) {
                             actions.signInWithGoogle { result -> vm.onGoogleSignInResult(result, fromWelcome = true, token = token) }
+                            true
+                        } else {
+                            false
                         }
                     },
                     onGuest = {
@@ -105,85 +106,6 @@ private val FieldBackground = Color(0xFFF4F1EA)
 @Composable private fun WelcomeLogo(size: androidx.compose.ui.unit.Dp) {
     Box(Modifier.size(size).background(Color.White, CircleShape), contentAlignment = Alignment.Center) {
         KitchenIcon(KitchenGlyph.BOWL, Modifier.size(size * 0.5f), KitchenGreen)
-    }
-}
-
-@Composable private fun WelcomeIntro(
-    busy: Boolean,
-    signingOut: Boolean,
-    loginEnabled: Boolean,
-    error: String?,
-    onLogin: () -> Unit,
-    onGuest: () -> Unit,
-) {
-    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
-        0f to KitchenGreen.copy(alpha = 0.15f), 0.45f to KitchenGreen.copy(alpha = 0.55f), 1f to KitchenGreen.copy(alpha = 0.97f)))) {
-        Column(Modifier.fillMaxSize().systemBarsPadding().padding(horizontal = 24.dp, vertical = 24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally) {
-            Spacer(Modifier.weight(1f))
-            WelcomeLogo(76.dp)
-            Spacer(Modifier.height(16.dp))
-            Text("Bếp Nhà", style = MaterialTheme.typography.headlineMedium, color = Color.White,
-                modifier = Modifier.semantics { heading() })
-            Spacer(Modifier.height(6.dp))
-            Text("Lên thực đơn · Đi chợ · Vào bếp", style = MaterialTheme.typography.bodyLarge, color = KitchenOnGreen, textAlign = TextAlign.Center)
-            Spacer(Modifier.weight(1f))
-            if (!error.isNullOrBlank()) {
-                Surface(
-                    color = Color.White.copy(alpha = 0.95f),
-                    shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.dp, DietConflictInk.copy(alpha = 0.35f)),
-                    modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)
-                        .semantics { liveRegion = LiveRegionMode.Polite }
-                        .testTag("welcome-auth-error"),
-                ) {
-                    Text(
-                        error,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = DietConflictInk,
-                    )
-                }
-            }
-            Button(
-                onClick = onLogin,
-                enabled = loginEnabled,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = Color.White,
-                    contentColor = KitchenGreen,
-                    disabledContainerColor = Color.White.copy(alpha = 0.85f),
-                    disabledContentColor = KitchenGreen.copy(alpha = 0.7f),
-                ),
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp).testTag("welcome-login"),
-            ) {
-                if (busy) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = KitchenGreen)
-                        Text(if (signingOut) "Đang đăng xuất…" else "Đang đăng nhập…", style = MaterialTheme.typography.titleSmall)
-                    }
-                } else {
-                    Text("Đăng nhập", style = MaterialTheme.typography.titleSmall)
-                }
-            }
-            Spacer(Modifier.height(12.dp))
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                HorizontalDivider(Modifier.weight(1f), color = Color.White.copy(alpha = 0.3f))
-                Text("hoặc", Modifier.padding(horizontal = 12.dp), style = MaterialTheme.typography.bodySmall, color = KitchenOnGreen)
-                HorizontalDivider(Modifier.weight(1f), color = Color.White.copy(alpha = 0.3f))
-            }
-            TextButton(
-                onClick = onGuest,
-                enabled = !busy,
-                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("welcome-guest"),
-                colors = ButtonDefaults.textButtonColors(
-                    contentColor = Color.White,
-                    disabledContentColor = Color.White.copy(alpha = 0.55f),
-                ),
-            ) {
-                Text("Dùng thử ngay", style = MaterialTheme.typography.labelLarge)
-            }
-        }
     }
 }
 

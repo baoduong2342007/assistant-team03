@@ -22,6 +22,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.res.imageResource
@@ -51,6 +52,15 @@ data class NativeActions(
         onResult(AuthResult.Error(GoogleAuthManager.NOT_CONFIGURED_MESSAGE))
     },
     val signOutGoogle: (onDone: () -> Unit) -> Unit = { it() },
+    /** Email and password: sign in to an existing account, or create one when signUp is true. */
+    val emailAuth: (signUp: Boolean, email: String, password: String, onResult: (AuthResult) -> Unit) -> Unit = { _, _, _, onResult ->
+        onResult(AuthResult.Error(GoogleAuthManager.EMAIL_NOT_CONFIGURED_MESSAGE))
+    },
+    /** Sends a password reset link; onDone gets null when sent, or a message. */
+    val sendPasswordReset: (email: String, onDone: (String?) -> Unit) -> Unit = { _, onDone -> onDone(GoogleAuthManager.EMAIL_NOT_CONFIGURED_MESSAGE) },
+    val sendEmailVerification: (onDone: (String?) -> Unit) -> Unit = { it(GoogleAuthManager.EMAIL_NOT_CONFIGURED_MESSAGE) },
+    /** Reloads the signed-in account, e.g. after the email was verified in the mail app. */
+    val refreshAccount: (onResult: (AccountRefreshResult) -> Unit) -> Unit = { it(AccountRefreshResult.Loaded(null)) },
 )
 
 /** Entirely native Android entry point. UI is rendered by Jetpack Compose. */
@@ -145,20 +155,52 @@ class MainActivity : FragmentActivity() {
                     onDone = onDone,
                 )
             },
+            emailAuth = { signUp, email, password, onResult ->
+                val capturedEpoch = planner.currentAuthEpoch()
+                val appContext = applicationContext
+                planner.launchAuthTask {
+                    val proceed = { planner.isAuthEpochActive(capturedEpoch) }
+                    val result = try {
+                        if (signUp) GoogleAuthManager.signUpWithEmail(appContext, email, password, proceed)
+                        else GoogleAuthManager.signInWithEmail(appContext, email, password, proceed)
+                    } catch (cancelled: CancellationException) {
+                        onResult(AuthResult.Cancelled)
+                        throw cancelled
+                    }
+                    onResult(result)
+                }
+            },
+            sendPasswordReset = { email, onDone ->
+                val appContext = applicationContext
+                planner.launchAuthTask { onDone(GoogleAuthManager.sendPasswordReset(appContext, email)) }
+            },
+            sendEmailVerification = { onDone ->
+                val appContext = applicationContext
+                planner.launchAuthTask { onDone(GoogleAuthManager.sendEmailVerification(appContext)) }
+            },
+            refreshAccount = { onResult ->
+                val appContext = applicationContext
+                planner.launchAuthTask { onResult(GoogleAuthManager.refreshAccount(appContext)) }
+            },
         )
         if (planner.state.security.screenProtectionEnabled) window.setFlags(FLAG_SECURE, FLAG_SECURE)
         setContent {
             BepNhaTheme {
                 val darkHeader = !planner.appLocked &&
-                    (planner.showWelcome || (planner.screen == Screen.TODAY && !planner.todayBrowsing && !planner.assistantVisible && planner.cookAlong == null))
+                    (planner.showWelcome || (planner.screen.isTodayHub && !planner.todayBrowsing && !planner.assistantVisible && planner.cookAlong == null))
                 val screenProtectionEnabled = planner.state.security.screenProtectionEnabled
+                // Matches the top bar's color fade on Android versions that paint the status bar separately.
+                val statusBarColor by androidx.compose.animation.animateColorAsState(
+                    if (darkHeader) KitchenGreen else KitchenPaper,
+                    androidx.compose.animation.core.tween(240, easing = KitchenFastEase), label = "status bar",
+                )
                 SideEffect {
                     if (screenProtectionEnabled) window.setFlags(FLAG_SECURE, FLAG_SECURE)
                     else window.clearFlags(FLAG_SECURE)
                     androidx.core.view.WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars = !darkHeader
                     if (Build.VERSION.SDK_INT < 35) {
                         @Suppress("DEPRECATION")
-                        window.statusBarColor = if (darkHeader) KitchenGreen.toArgb() else paper
+                        window.statusBarColor = statusBarColor.toArgb()
                     }
                 }
                 val mealPhoto = ImageBitmap.imageResource(R.drawable.family_meal)

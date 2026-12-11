@@ -365,9 +365,12 @@ private fun PathBuilder.circle(x: Float, y: Float, radius: Float) {
     }
 }
 
-/** Floating dock: four destinations surround the raised assistant action. Labels reflow at large text sizes. */
+/**
+ * Floating dock: "Hôm nay" and "Thực đơn" sit either side of the raised assistant action. Shopping and cooking
+ * live as sub-tabs inside "Hôm nay". Labels reflow at large text sizes.
+ */
 @Composable fun KitchenNavigation(selected: Screen, onSelect: (Screen) -> Unit, onAssistant: () -> Unit = {}) {
-    val destinations = listOf(Screen.TODAY, Screen.PLAN, null, Screen.SHOPPING, Screen.COOK)
+    val destinations = listOf(Screen.TODAY, null, Screen.PLAN)
     val shape = RoundedCornerShape(28.dp)
     val largeText = LocalDensity.current.fontScale > 1.3f
     Box(Modifier.fillMaxWidth().padding(horizontal = if (largeText) 4.dp else 12.dp).padding(top = 16.dp, bottom = 8.dp)) {
@@ -391,7 +394,7 @@ private fun PathBuilder.circle(x: Float, y: Float, radius: Float) {
                             color = KitchenGold, fontWeight = FontWeight.SemiBold)
                     }
                 } else {
-                    val active = selected == screen
+                    val active = selected == screen || (screen == Screen.TODAY && selected.isTodayHub)
                     val motion = rememberMotionEnabled()
                     val interaction = remember { MutableInteractionSource() }
                     val tint by animateColorAsState(
@@ -421,16 +424,7 @@ private fun PathBuilder.circle(x: Float, y: Float, radius: Float) {
                                 .background(pillColor, RoundedCornerShape(12.dp)),
                                 contentAlignment = Alignment.Center) {
                                 val iconModifier = Modifier.size(23.dp).graphicsLayer { scaleX = iconScale; scaleY = iconScale }
-                                if (screen == Screen.COOK) {
-                                    KitchenIcon(KitchenGlyph.POT, iconModifier, tint = tint)
-                                } else {
-                                    val icon = when (screen) {
-                                        Screen.TODAY -> Icons.Outlined.Home
-                                        Screen.PLAN -> Icons.Outlined.DateRange
-                                        else -> Icons.Outlined.ShoppingCart
-                                    }
-                                    Icon(icon, null, iconModifier, tint = tint)
-                                }
+                                Icon(if (screen == Screen.PLAN) Icons.Outlined.DateRange else Icons.Outlined.Home, null, iconModifier, tint = tint)
                             }
                         }
                         Text(screen.title, textAlign = TextAlign.Center, style = MaterialTheme.typography.labelMedium,

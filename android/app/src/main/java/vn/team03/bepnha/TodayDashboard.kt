@@ -7,6 +7,7 @@ import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -20,6 +21,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyItemScope
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -43,6 +45,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -66,13 +70,30 @@ import androidx.compose.ui.unit.dp
     val catalog = remember(vm.engine) { vm.engine.recipes.values.toList() }
     var filters by remember { mutableStateOf(false) }
     val browsing = vm.todayBrowsing
-    val results = remember(catalog, query, category) {
-        val words = PlannerEngine.words(query).split(' ').filter(String::isNotBlank)
-        catalog.filter { recipe ->
-            (category == null || recipe.kind.name == category) && vm.engine.matchesSearch(recipe.id, words)
-        }
+    val diet = vm.state.diet
+    val mealKey = vm.state.key
+    val favorites = vm.state.favorites
+    val plans = vm.state.plans
+    val done = vm.state.done
+    val currentMeal = vm.currentTimeMeal
+    // Saved, recently cooked and in-season dishes get a small boost, also when nothing is typed yet.
+    val personal = remember(favorites, plans, done, currentMeal, vm.today) {
+        SearchPersonalization(favorites, vm.engine.cookCounts(vm.state, vm.today), currentMeal)
+    }
+    val results = remember(catalog, query, category, diet, mealKey, personal) {
+        val inCategory = catalog.filter { category == null || it.kind.name == category }
+        // Best text match first; among equal text matches, dishes fitting the family's diet come before personal boosts.
+        vm.engine.search.search(query, inCategory, personal = personal)
+            .map { it to vm.assessRecipe(it.recipe).blocked }
+            .sortedWith(
+                compareByDescending<Pair<RecipeMatch, Boolean>> { it.first.relevance }
+                    .thenBy { it.second }
+                    .thenByDescending { it.first.personalBonus },
+            )
+            .map { it.first.recipe }
     }
     val keyboard = LocalSoftwareKeyboardController.current
+    val focusManager = LocalFocusManager.current
     val searchFocus = remember { FocusRequester() }
     val scroll = androidx.compose.foundation.lazy.rememberLazyListState()
     val scope = rememberCoroutineScope()
@@ -80,18 +101,25 @@ import androidx.compose.ui.unit.dp
     val motion = rememberMotionEnabled()
     val selectCategory: (String?) -> Unit = { value -> vm.selectTodayCategory(value); keyboard?.hide(); scope.launch { scroll.scrollToItem(0) } }
     val browseAll = { vm.browseAllRecipes(); keyboard?.hide(); scope.launch { scroll.scrollToItem(0) }; Unit }
+    var wasBrowsing by remember { mutableStateOf(browsing) }
     LaunchedEffect(browsing) {
-        if (!browsing) {
+        if (wasBrowsing && !browsing) {
             keyboard?.hide()
+            // Drop focus so tapping the search bar again re-enters search mode.
+            focusManager.clearFocus()
             scroll.scrollToItem(0)
         }
+        wasBrowsing = browsing
     }
+    // The home header's green band shrinks away and the card settles a little lower as search opens.
+    val bandHeight by animateDpAsState(if (browsing) 0.dp else 32.dp, tween(240, easing = KitchenFastEase), label = "search band")
+    val cardTop by animateDpAsState(if (browsing) 8.dp else 0.dp, tween(240, easing = KitchenFastEase), label = "search top")
     LazyColumn(Modifier.fillMaxSize().testTag("today-list"), state = scroll, contentPadding = PaddingValues(bottom = 28.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)) {
         item("intro") {
             // The green header continues behind the top half of the search card, so the card straddles its rounded edge.
-            Box(Modifier.fillMaxWidth().padding(top = if (browsing) 8.dp else 0.dp)) {
-                if (!browsing) Box(Modifier.fillMaxWidth().height(32.dp)
+            Box(Modifier.fillMaxWidth().padding(top = cardTop)) {
+                if (bandHeight > 0.dp) Box(Modifier.fillMaxWidth().height(bandHeight)
                     .background(KitchenGreen, RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp)))
                 Surface(shape = RoundedCornerShape(16.dp), color = Color.White, shadowElevation = 6.dp,
                     modifier = Modifier.padding(horizontal = 20.dp).fillMaxWidth()) {
@@ -100,7 +128,9 @@ import androidx.compose.ui.unit.dp
                         Icon(Icons.Outlined.Search, null, Modifier.size(26.dp), tint = SearchHint)
                         Spacer(Modifier.width(12.dp))
                         BasicTextField(value = query, onValueChange = { vm.updateTodayQuery(it) },
-                            modifier = Modifier.weight(1f).focusRequester(searchFocus).testTag("today-search"), singleLine = true,
+                            modifier = Modifier.weight(1f).focusRequester(searchFocus)
+                                .onFocusChanged { if (it.isFocused) vm.startTodaySearch() }
+                                .testTag("today-search"), singleLine = true,
                             textStyle = MaterialTheme.typography.bodyLarge.copy(color = KitchenInk), cursorBrush = SolidColor(KitchenGreen),
                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                             keyboardActions = KeyboardActions(onSearch = { keyboard?.hide() }),
@@ -111,7 +141,7 @@ import androidx.compose.ui.unit.dp
                                     field()
                                 }
                             })
-                        if (query.isNotEmpty()) IconButton(onClick = { vm.updateTodayQuery("") }) { Icon(Icons.Outlined.Close, "Xóa tìm kiếm", tint = KitchenMuted) }
+                        if (query.isNotEmpty()) IconButton(onClick = { vm.updateTodayQuery(""); searchFocus.requestFocus() }) { Icon(Icons.Outlined.Close, "Xóa tìm kiếm", tint = KitchenMuted) }
                         Box {
                             Surface(onClick = { filters = true }, shape = RoundedCornerShape(12.dp), color = SearchFilter,
                                 modifier = Modifier.size(48.dp).testTag("today-filters").semantics { contentDescription = "Lọc nhóm món" }) {
@@ -128,10 +158,11 @@ import androidx.compose.ui.unit.dp
                 }
             }
         }
+        // Every block fades and slides into place, so switching between home and search results is animated.
         if (browsing) {
-            item("categories") { TodayCategories(catalog, category, selectCategory) }
+            item("categories") { Box(searchSwapItem(motion)) { TodayCategories(catalog, category, selectCategory) } }
             item("results-heading") {
-                Column(Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(Modifier.then(searchSwapItem(motion)).padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("${results.size} công thức", style = MaterialTheme.typography.titleLarge,
                         modifier = Modifier.semantics { heading() })
                     if (results.isEmpty()) Text("Chưa tìm thấy món phù hợp. Bạn thử tên món hoặc nguyên liệu khác nhé.", color = KitchenMuted)
@@ -139,23 +170,23 @@ import androidx.compose.ui.unit.dp
                 }
             }
             items(results, key = { "result-${it.id}" }) { recipe ->
-                Box(Modifier.padding(horizontal = 20.dp).then(kitchenItemModifier(motion))) { RecipeCard(vm, recipe) }
+                Box(Modifier.padding(horizontal = 20.dp).then(searchSwapItem(motion))) { RecipeCard(vm, recipe) }
             }
         } else {
             item("explore-heading") {
-                Box(Modifier.padding(horizontal = 20.dp)) { KitchenSection("Khám phá nhóm món", "Tất cả") { browseAll() } }
+                Box(Modifier.then(searchSwapItem(motion)).padding(horizontal = 20.dp)) { KitchenSection("Khám phá nhóm món", "Tất cả") { browseAll() } }
             }
-            item("categories") { TodayCategories(catalog, category, selectCategory) }
-            item("fridge") { Box(Modifier.padding(horizontal = 20.dp)) { FridgePromo(vm) } }
+            item("categories") { Box(searchSwapItem(motion)) { TodayCategories(catalog, category, selectCategory) } }
+            item("fridge") { Box(Modifier.then(searchSwapItem(motion)).padding(horizontal = 20.dp)) { FridgePromo(vm) } }
             val recommendations = catalog.filterNot { recipe ->
                 vm.assessRecipe(recipe).blocked
             }.take(6)
             if (recommendations.isNotEmpty()) {
                 item("recipes-heading") {
-                    Box(Modifier.padding(horizontal = 20.dp)) { KitchenSection("Khám phá công thức", "Tất cả") { browseAll() } }
+                    Box(Modifier.then(searchSwapItem(motion)).padding(horizontal = 20.dp)) { KitchenSection("Khám phá công thức", "Tất cả") { browseAll() } }
                 }
                 items(recommendations.chunked(columns), key = { "discover-${it.first().id}" }) { row ->
-                    Row(Modifier.padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(Modifier.then(searchSwapItem(motion)).padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         row.forEach { recipe -> Box(Modifier.weight(1f)) { TodayDiscoveryCard(vm, recipe) } }
                         if (row.size < columns) Spacer(Modifier.weight(1f))
                     }
@@ -164,6 +195,17 @@ import androidx.compose.ui.unit.dp
         }
     }
 }
+
+/**
+ * Item motion for the home ↔ search swap: outgoing blocks fade first and incoming ones fade in just after,
+ * so the two layouts do not show on top of each other mid-transition.
+ */
+private fun LazyItemScope.searchSwapItem(motion: Boolean): Modifier =
+    if (motion) Modifier.animateItem(
+        fadeInSpec = tween(200, delayMillis = 110, easing = KitchenFastEase),
+        fadeOutSpec = tween(110, easing = KitchenFastEase),
+        placementSpec = placementSpring,
+    ) else Modifier
 
 private val SearchHint = Color(0xFF9A9A9A)
 /** Light-green filter key; dark enough that its white glyph keeps 3:1 contrast. */

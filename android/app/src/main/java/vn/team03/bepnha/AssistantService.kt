@@ -60,6 +60,40 @@ class AssistantService(
         const val MODEL_HISTORY_CHAR_LIMIT = 600
         const val GAVE_UP = "Mình chưa làm được yêu cầu này. Bạn nói rõ hơn ngày, bữa hoặc món giúp mình nhé."
         const val UNSURE = "Mình chưa chắc đã hiểu đúng món bạn muốn đổi hay giữ. Bạn nói lại giúp mình món và bữa nhé."
+        const val WEEK_PLAN_PROPOSAL = "Mình đề xuất thực đơn cả tuần từ hôm nay, bạn xem và xác nhận nhé."
+        private const val LOCAL_UNSUPPORTED_ACTION = "Trợ lý trên máy chưa xử lý chắc chắn thao tác này. Bạn có thể mở Thực đơn, Đi chợ, Vào bếp hoặc Gia đình để thao tác trực tiếp."
+        const val MEDICAL_ADVICE ="Với bệnh lý, bạn nên hỏi bác sĩ hoặc chuyên gia dinh dưỡng để biết chế độ ăn phù hợp cho từng người nhé."
+        /** Health conditions people name in chat, accent-free. Food preferences ("ít đường") are not on this list. */
+        private val medicalCondition = Regex(
+            """\b(?:tieu duong|dai thao duong|huyet ap|cao huyet ap|suy than|benh than|gout|gut|mo mau|cholesterol|""" +
+                """benh tim|tim mach|da day|trao nguoc|ung thu|beo phi|mang thai|co thai|thai ky)\b""",
+        )
+        private val mentionsDoctor = Regex("""\b(?:bac si|chuyen gia)\b""")
+
+        /**
+         * A reply about a health condition must point to a doctor. The system prompt asks for it, but the model
+         * sometimes leaves it out, so the app adds one sentence when it is missing.
+         */
+        internal fun withMedicalAdvice(question: String, reply: AssistantReply): AssistantReply {
+            if (!medicalCondition.containsMatchIn(MealPlanning.normalize(question))) return reply
+            if (mentionsDoctor.containsMatchIn(MealPlanning.normalize(reply.text))) return reply
+            val text = reply.text.trimEnd()
+            return reply.copy(text = if (text.isEmpty()) MEDICAL_ADVICE else "$text\n\n$MEDICAL_ADVICE")
+        }
+
+        /**
+         * "Mở danh sách đi chợ" must leave a way to get there. The model sometimes only writes "bấm Mở Đi chợ" without
+         * the navigate action that makes that button; when the user's own words plainly asked for exactly one screen
+         * and the reply offers no way out of the chat, the app adds it.
+         */
+        internal fun withRequestedScreen(question: String, reply: AssistantReply, state: PlannerState): AssistantReply {
+            if (reply.suggestions.isNotEmpty() || reply.actions.size >= AssistantAction.MAX_ACTIONS) return reply
+            if (reply.actions.any(AssistantLinks::leavesChat)) return reply
+            val asked = Screen.entries.map { screen -> AssistantAction(AssistantActionType.navigate, state.date, state.meal, screen = screen) }
+                .filter { AssistantLinks.requested(question, it) }
+            return asked.singleOrNull()?.let { reply.copy(actions = reply.actions + it) } ?: reply
+        }
+
         fun streamablePreview(accumulated: String): String? {
             val preview = accumulated.trimStart()
             return preview.takeUnless {
@@ -98,7 +132,8 @@ class AssistantService(
         }
         return try {
             withTimeoutOrNull(turnTimeoutMillis) {
-                agent(provider, question, recent, context, state, security.piiRedactionEnabled, onProgress)
+                val reply = agent(provider, question, recent, context, state, security.piiRedactionEnabled, onProgress)
+                withMedicalAdvice(question, withRequestedScreen(question, reply, state))
             }
                 ?: localTurn(question, recent, context, AssistantFailureKind.TIMEOUT) { state }
         } catch (e: CancellationException) { throw e
@@ -115,11 +150,17 @@ class AssistantService(
         retryAfterSeconds: Int? = null, state: () -> PlannerState,
     ): AssistantReply {
         val comparison = if (MealPlanning.isComparison(question)) compare(context) else null
-        val reply = comparison ?: run {
+        val raw = comparison ?: run {
             val scope = rules.scope(question, context, rules.previousQuestion(history))
             rules.clarification(question, history, context, scope)?.let { AssistantReply(it, emptyList()) }
                 ?: local(question, history, context, scope, state)
         }
+        val withNav = withRequestedScreen(question, raw, state())
+        val cleaned = if (raw.actions.isEmpty() && withNav.actions.isNotEmpty() && raw.text == LOCAL_UNSUPPORTED_ACTION) {
+            val title = withNav.actions.firstOrNull()?.screen?.title
+            withNav.copy(text = if (title != null) "Mình mở $title cho bạn nhé." else withNav.text)
+        } else withNav
+        val reply = withMedicalAdvice(question, cleaned)
         val notice = if (retryAfterSeconds == null) kind.explanation
             else "${kind.explanation} Vui lòng chờ $retryAfterSeconds giây trước khi thử AI lại."
         return reply.copy(source = AssistantSource.LOCAL, notice = notice)
@@ -165,7 +206,7 @@ class AssistantService(
                 val text = reply.text?.trim().orEmpty()
                 if (text.isEmpty() || text.length > 8000) throw AssistantFailure(AssistantFailureKind.INVALID)
                 logPerf("chat_turn", rounds, clock() - turnStart, payloadChars, tools)
-                val data = ModelText.structured(text) ?: return AssistantReply(text, emptyList())
+                val data = ModelText.structured(text) ?: return weekPlanFallback(question, text, history, state, today) ?: AssistantReply(text, emptyList())
                 return written(data, question, history, context, state, today)
             }
             if (reply.calls.size > MAX_CALLS_PER_REPLY) throw AssistantFailure(AssistantFailureKind.INVALID)
@@ -360,11 +401,43 @@ class AssistantService(
         return advice to notes
     }
 
+    /**
+     * "Lên thực đơn cả tuần": the model sometimes answers "đã lên thực đơn rồi" in text without calling plan_meals,
+     * so nothing changes. For an unambiguous whole-week request the app plans the week itself, exactly as plan_meals
+     * would (constraints from the user's words included); the family still confirms the proposal.
+     */
+    private fun weekPlanFallback(question: String, modelText: String, history: List<AssistantChatMessage>, state: PlannerState, today: LocalDate): AssistantReply? {
+        if ('?' in modelText) return null
+        if (medicalCondition.containsMatchIn(MealPlanning.normalize(question))) return null
+        if (!rules.isWholeWeekPlanRequest(question)) return null
+        val args = JSONObject().put("from", today.toString()).put("to", today.plusDays(6).toString())
+        val actions = runCatching { planMeals(args, question, history, state, today) }.getOrNull()?.takeIf { it.isNotEmpty() } ?: return null
+        return AssistantReply(WEEK_PLAN_PROPOSAL, actions)
+    }
+
     /** High-precision checks on the user's own words, sent back once as advice to the model. */
     private fun advise(actions: List<AssistantAction>, question: String, history: List<AssistantChatMessage>): String? {
         val swaps = actions.filter { it.type == AssistantActionType.swap_recipe }
-        if (swaps.isEmpty() || swaps.map { it.date to it.meal }.distinct().size != 1) return null
+        if (swaps.isEmpty()) return null
         val request = "${rules.previousQuestion(history)} $question"
+        // "Mai muốn ăn canh chua cá": one named dish, no meal given. Ask lunch or dinner instead of changing both.
+        if (rules.mentionedMeals(question).isEmpty() && rules.mentionedMeals(rules.previousQuestion(history)).isEmpty()) {
+            val named = rules.requestedRecipes(request).values.toSet()
+            swaps.groupBy { it.recipeId }.entries.firstOrNull { (id, list) -> id in named && list.map { it.date to it.meal }.distinct().size > 1 }?.let {
+                return "Người dùng chưa nói bữa nào cho món ${engine.recipes[it.key]?.name}. Đừng đổi món vào nhiều bữa; hãy hỏi lại bằng văn bản là bữa trưa hay bữa tối."
+            }
+        }
+        if (swaps.map { it.date to it.meal }.distinct().size != 1) return null
+        // "Đổi món mặn tối nay thành phở bò": a dish we do not have. Suggest in words, never swap in something else.
+        rules.unknownRequestedDish(question)?.let { unknown ->
+            val asked = MealPlanning.normalize(question)
+            val choseCatalogDish = Regex("""\b(?:hay|hoac)\b""").containsMatchIn(asked) && swaps.any { swap ->
+                engine.recipes[swap.recipeId]?.let { Regex("""\b${Regex.escape(MealPlanning.normalize(it.name))}\b""").containsMatchIn(asked) } == true
+            }
+            if (!choseCatalogDish) return "Món \"$unknown\" người dùng gọi không có trong catalog. Đừng tạo swap_recipe hay tự đổi sang món khác " +
+                "(để danh sách actions rỗng); chỉ trả lời bằng văn bản rằng nhà mình chưa có món đó, gợi ý 1–2 món gần giống có trong catalog " +
+                "và hỏi người dùng muốn chọn món nào."
+        }
         val text = MealPlanning.normalize(request)
         fun slot(index: Int?) = if (swaps.first().meal.tray) RecipeKind.trayKinds[requireNotNull(index)].label.lowercase()
             else RecipeKind.BREAKFAST.label.lowercase()
@@ -496,7 +569,7 @@ class AssistantService(
         }
         // Other mutations require the online agent or explicit app controls.
         if (Regex("""\b(?:nhac|hen gio|dong ho|khau phan|nguoi|danh dau|da mua|da xong|luu mon|mo)\b""").containsMatchIn(text))
-            return AssistantReply("Trợ lý trên máy chưa xử lý chắc chắn thao tác này. Bạn có thể mở Thực đơn, Đi chợ, Vào bếp hoặc Gia đình để thao tác trực tiếp.", emptyList())
+            return AssistantReply(LOCAL_UNSUPPORTED_ACTION, emptyList())
         return AssistantReply(answer.text, emptyList(), recipeIds = answer.recipes)
     }
 

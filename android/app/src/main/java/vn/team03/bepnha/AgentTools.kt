@@ -33,7 +33,7 @@ object AgentTools {
         "type" to ToolParam("enum", values = AssistantActionType.entries.map { it.name }),
         "date" to ToolParam("string", "Ngày YYYY-MM-DD; bỏ trống để dùng bữa đang chọn"),
         "meal" to ToolParam("enum", values = Meal.entries.map { it.value }),
-        "screen" to ToolParam("enum", values = Screen.entries.map { it.name }),
+        "screen" to ToolParam("enum", "navigate: màn hình cần mở. Muốn được đọc hoặc hướng dẫn từng bước nấu thì dùng type start_cook_along, không navigate COOK", values = Screen.entries.map { it.name }),
         "recipe_id" to ToolParam("string", "ID công thức lấy từ catalog hoặc search_recipes"),
         "index" to ToolParam("integer", "Bữa sáng: 0. Bữa trưa và tối: 0=món mặn, 1=món canh, 2=món rau"),
         "people" to ToolParam("integer", "Số người từ 1 đến 12"),
@@ -111,10 +111,6 @@ object AgentTools {
 
 /** Runs read-only tools against a planner state. Never changes state. */
 class AgentReadTools(private val engine: PlannerEngine, private val rules: MealPlanning) {
-    private val searchableNames = engine.recipes.mapValues { (_, recipe) ->
-        (listOf(recipe.name) + recipe.ingredients.map { it.name }).map(MealPlanning::normalize)
-    }
-
     fun run(name: String, args: JSONObject, state: PlannerState, today: LocalDate): JSONObject = when (name) {
         "get_meals" -> {
             val from = args.optDate("from") ?: today; val to = args.optDate("to") ?: today.plusDays(6)
@@ -130,7 +126,10 @@ class AgentReadTools(private val engine: PlannerEngine, private val rules: MealP
             }))
         }
         "search_recipes" -> {
-            val query = args.optString("query").takeIf { it.isNotBlank() }?.let(MealPlanning::normalize)
+            val query = args.optString("query").takeIf { it.isNotBlank() }
+            val scores = query?.let { q ->
+                engine.search.search(q, engine.recipes.values, prefixLastWord = false).associate { it.recipe.id to it.score }
+            }
             val kind = args.optString("kind").takeIf { it.isNotBlank() }
             val include = rules.ingredientNames(args.optStrings("include_ingredients"))
             val exclude = rules.ingredientNames(args.optStrings("exclude_ingredients"))
@@ -140,11 +139,12 @@ class AgentReadTools(private val engine: PlannerEngine, private val rules: MealP
             val found = engine.recipes.values.map { recipe -> recipe to engine.evaluator.assessRecipe(recipe, diet, state.key) }.filter { (recipe, assessment) ->
                 val ingredients = recipe.ingredients.map { it.name }
                 (kind == null || AgentTools.kindName(recipe.kind) == kind) &&
-                    (query == null || searchableNames.getValue(recipe.id).any { it.contains(query) }) &&
+                    (scores == null || recipe.id in scores) &&
                     include.all { it in ingredients } && exclude.none { it in ingredients } &&
                     (maxMinutes == null || recipe.minutes <= maxMinutes) && (maxCost == null || recipe.cost <= maxCost) &&
                     recipe.tags.containsAll(tags) && !assessment.blocked
-            }.sortedWith(compareBy<Pair<Recipe, RecipeAssessment>> { it.second.preferencePenalty }.thenBy { it.first.minutes }).take(12)
+            }.sortedWith(compareByDescending<Pair<Recipe, RecipeAssessment>> { scores?.get(it.first.id) ?: 0 }
+                .thenBy { it.second.preferencePenalty }.thenBy { it.first.minutes }).take(12)
             JSONObject().put("recipes", JSONArray(found.map { (recipe, _) ->
                 val actual = engine.evaluator.assessRecipe(recipe, state.diet, state.key)
                 JSONObject().put("id", recipe.id).put("name", recipe.name).put("kind", AgentTools.kindName(recipe.kind))

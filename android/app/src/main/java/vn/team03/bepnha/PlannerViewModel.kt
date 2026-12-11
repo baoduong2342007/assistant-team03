@@ -59,6 +59,11 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
     var wipeInProgress by mutableStateOf(false); private set
     @Volatile private var wipeInProgressFlag = false
     var authError by mutableStateOf<String?>(null); private set
+    var passwordResetBusy by mutableStateOf(false); private set
+    var passwordResetError by mutableStateOf<String?>(null); private set
+    var passwordResetSentTo by mutableStateOf<String?>(null); private set
+    var passwordResetSentCount by mutableIntStateOf(0); private set
+    private var resetSeq = 0
     var pendingWelcomeAccount by mutableStateOf<AccountProfile?>(null); private set
     private var authEpoch = 0
     @Volatile private var authEpochCounter = 0
@@ -67,6 +72,10 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
     private fun bumpAuthEpoch(): Int {
         authEpoch++
         authEpochCounter = authEpoch
+        resetSeq++
+        passwordResetBusy = false
+        passwordResetError = null
+        passwordResetSentTo = null
         return authEpoch
     }
     fun currentAuthEpoch(): Int = authEpochCounter
@@ -97,7 +106,9 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
     val todayCategory: String? get() = todayCategoryState
     private var todayShowAllState by mutableStateOf(savedState.get<Boolean>("today-show-all") ?: false)
     val todayShowAll: Boolean get() = todayShowAllState
-    val todayBrowsing: Boolean get() = todayShowAllState || todayQueryState.isNotBlank() || todayCategoryState != null
+    /** Set when the user focuses or types in the home search bar; clearing the text keeps the search page open. */
+    private var todaySearchingState by mutableStateOf(savedState.get<Boolean>("today-searching") ?: false)
+    val todayBrowsing: Boolean get() = todayShowAllState || todaySearchingState || todayQueryState.isNotBlank() || todayCategoryState != null
     val todayBrowseTitle: String
         get() = RecipeKind.entries.firstOrNull { it.name == todayCategoryState }?.label
             ?: if (todayShowAllState) "Tất cả công thức" else "Tìm công thức"
@@ -771,6 +782,9 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
         wipeInProgress = true
         wipeInProgressFlag = true
         authError = null
+        passwordResetBusy = false
+        passwordResetError = null
+        passwordResetSentTo = null
         pendingWelcomeAccount = null
         showWelcome = true
         message = null
@@ -833,7 +847,14 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
         if (next == Screen.TODAY) exitTodayBrowse()
         nav = nav.navigate(next)
     }
-    fun updateTodayQuery(value: String) { todayQuery = value }
+    fun updateTodayQuery(value: String) {
+        todayQuery = value
+        if (value.isNotBlank()) startTodaySearch()
+    }
+    fun startTodaySearch() {
+        todaySearchingState = true
+        savedState["today-searching"] = true
+    }
     fun selectTodayCategory(kind: String?) {
         if (kind == null) {
             browseAllRecipes()
@@ -854,6 +875,8 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
         savedState["today-category"] = null
         todayShowAllState = false
         savedState["today-show-all"] = false
+        todaySearchingState = false
+        savedState["today-searching"] = false
     }
     fun setPlanWeek(week: Boolean) {
         planWeekMode = week
@@ -1721,7 +1744,12 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
         return token
     }
 
-    fun onGoogleSignInResult(result: AuthResult, fromWelcome: Boolean, token: Int? = null) {
+    /** Runs Activity-independent auth work (email sign-in/up, reset, reload) in [viewModelScope] so rotation never drops it. */
+    fun launchAuthTask(block: suspend () -> Unit) {
+        viewModelScope.launch { block() }
+    }
+
+    fun onGoogleSignInResult(result: AuthResult, fromWelcome: Boolean, token: Int? = null, inlineError: Boolean = fromWelcome) {
         val expected = activeSignInEpoch
         val stale = expected == null || expected != authEpoch || (token != null && token != expected)
         if (stale) {
@@ -1737,7 +1765,7 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
         activeSignInEpoch = null
         authBusy = false
         authSigningOut = false
-        val transition = AccountSessionLogic.applyAuthResult(state, result, fromWelcome)
+        val transition = AccountSessionLogic.applyAuthResult(state, result, fromWelcome, inlineError = inlineError)
         if (transition.state != state) update(transition.state)
         if (result !is AuthResult.SignedIn && !state.account.isSignedIn && pendingWelcomeAccount == null) {
             writes.trySend(LocalWrite.SignOutUnauthenticated(authEpochCounter))
@@ -1748,12 +1776,67 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
             }
             authError = transition.authError
         } else {
-            authError = null
+            authError = if (inlineError) transition.authError else null
             transition.message?.let { message = it }
         }
         if (result is AuthResult.SignedIn && (transition.state.account.isSignedIn || transition.pendingWelcomeAccount?.isSignedIn == true)) {
             bindSyncIfSignedIn()
         }
+    }
+
+    /** After a reload: picks up a verification the user finished in their mail app, or reports a network/auth error. */
+    fun onAccountRefreshed(result: AccountRefreshResult, expectedEpoch: Int? = null) {
+        if (expectedEpoch != null && expectedEpoch != authEpoch) return
+        val current = state.account
+        val (nextAccount, note) = AccountSessionLogic.applyAccountRefresh(current, result)
+        if (nextAccount != current) update(state.copy(account = nextAccount))
+        if (note != null) message = note
+    }
+
+    /** Sends a password reset link while keeping in-flight and completion state across configuration changes. */
+    fun requestPasswordReset(email: String, send: (String, (String?) -> Unit) -> Unit) {
+        if (passwordResetBusy) return
+        val target = email.trim()
+        val seq = ++resetSeq
+        val capturedEpoch = authEpoch
+        passwordResetBusy = true
+        passwordResetError = null
+        passwordResetSentTo = null
+        send(target) { error ->
+            if (seq != resetSeq) return@send
+            passwordResetBusy = false
+            if (capturedEpoch != authEpoch) return@send
+            if (error == null) {
+                passwordResetSentTo = target
+                passwordResetSentCount++
+            } else {
+                passwordResetError = error
+            }
+        }
+    }
+
+    fun consumePasswordResetSent() {
+        passwordResetSentTo = null
+    }
+
+    fun clearPasswordResetError() {
+        if (!passwordResetBusy) passwordResetError = null
+    }
+
+    fun clearPasswordResetState() {
+        if (!passwordResetBusy) {
+            passwordResetError = null
+            passwordResetSentTo = null
+        }
+    }
+
+    /** Clears a sign-in error when the user moves to another welcome tab or step; kept while a sign-in runs. */
+    fun clearAuthError() {
+        if (!authBusy) authError = null
+    }
+
+    fun onVerificationEmailSent(error: String?) {
+        message = error ?: "Đã gửi lại thư xác minh tới ${state.account.email}."
     }
 
     fun cancelWelcomeSignIn(token: Int? = null) {
@@ -1764,6 +1847,9 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
         authBusy = false
         authSigningOut = false
         authError = null
+        passwordResetBusy = false
+        passwordResetError = null
+        passwordResetSentTo = null
         pendingWelcomeAccount = null
         if (showWelcome && state.account.isSignedIn) {
             update(AccountSessionLogic.continueAsGuest(state))
@@ -1778,6 +1864,9 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
         authBusy = false
         authSigningOut = false
         authError = null
+        passwordResetBusy = false
+        passwordResetError = null
+        passwordResetSentTo = null
         pendingWelcomeAccount = null
         val guestState = AccountSessionLogic.continueAsGuest(state)
         if (guestState != state) update(guestState)
@@ -1927,9 +2016,12 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
     internal fun backDestination(): PlannerPage? = when {
         sheet != null -> null
         cookAlong != null && assistantVisible -> PlannerPage.Chat
-        cookAlong != null || assistantVisible -> PlannerPage.ScreenPage(screen)
+        cookAlong != null || assistantVisible -> screen.page
         screen == Screen.TODAY && todayBrowsing -> null
-        else -> nav.backTarget()?.let(PlannerPage::ScreenPage)
+        else -> nav.backTarget()?.let { target ->
+            // Moving between "Hôm nay" sub-tabs stays on one page; a plain BackHandler switches the sub-tab.
+            if (screen.isTodayHub && target.isTodayHub) null else target.page
+        }
     }
     fun back(): Boolean {
         if (sheet != null) { dismissSheet(); return true }

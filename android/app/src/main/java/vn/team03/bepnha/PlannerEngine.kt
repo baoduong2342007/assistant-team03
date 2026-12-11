@@ -41,6 +41,8 @@ class PlannerEngine(
         const val PANTRY = "Gia vị & đồ khô"
         const val MAX_TIMERS = 4
         const val SHOPPING_ITEMS = 6
+        /** Timeline step keys for cooking each dish of a meal, in the order of the meal's recipe ids. */
+        private val COOKED_STEPS = listOf("main", "soup", "veg")
         fun key(date: LocalDate, meal: Meal) = "$date|${meal.value}"
         fun shopKey(date: LocalDate) = "$date|shop"
         fun mealOf(key: String) = Meal.from(key.substringAfter('|', ""))
@@ -87,28 +89,51 @@ class PlannerEngine(
 
         /** Lowercase, accent-free words separated by single spaces; punctuation becomes a space. */
         fun words(text: String): String = normalize(text).replace("[^a-z0-9]+".toRegex(), " ").trim()
-        private fun hasWord(text: String, phrase: String) = Regex("(^| )${Regex.escape(phrase)}( |$)").containsMatchIn(text)
-
-        /** Everyday names people type for what is in the fridge, mapped to ingredient names in the recipes. */
-        private val aliases: Map<String, List<String>> = buildMap {
-            fun alias(vararg names: String, to: List<String>) = names.forEach { put(it, to) }
-            alias("thit heo", "thit lon", "heo", "thit", "thit nac", to = listOf("thit heo", "thit ba chi"))
-            alias("thit bam", "thit xay", to = listOf("thit heo bam"))
-            alias("ga", "thit ga", "uc ga", "dui ga", to = listOf("thit ga"))
-            alias("ca", "ca basa", "ca phi le", to = listOf("ca basa"))
-            alias("trung", "trung ga", "hot ga", to = listOf("trung ga"))
-            alias("dau hu", "dau phu", "tau hu", to = listOf("dau hu"))
-            alias("rau", "rau xanh", to = listOf("rau muong", "cai xanh", "bap cai", "bong cai xanh"))
-            alias("cai", "rau cai", to = listOf("cai xanh", "bap cai"))
-            alias("bi", "bi ngo", to = listOf("bi do"))
-            alias("bong cai", "sup lo", "sup lo xanh", to = listOf("bong cai xanh"))
-            alias("pho", "banh pho", to = listOf("banh pho"))
-            alias("nep", "gao nep", "xoi", to = listOf("gao nep"))
-            alias("mi", "mi goi", "mi trung", to = listOf("mi trung"))
-            alias("com", "com nguoi", "com thua", "gao", to = listOf("gao"))
-            alias("dua chuot", to = listOf("dua leo"))
-            alias("khom", "trai thom", to = listOf("thom"))
+        private fun hasWord(text: String, phrase: String): Boolean {
+            if (phrase.isEmpty()) return false
+            var from = 0
+            while (true) {
+                val idx = text.indexOf(phrase, from)
+                if (idx < 0) return false
+                val startOk = idx == 0 || text[idx - 1] == ' '
+                val end = idx + phrase.length
+                val endOk = end == text.length || text[end] == ' '
+                if (startOk && endOk) return true
+                from = idx + 1
+            }
         }
+
+        /** Matches [token] as a whole word in [text], keeping plain rice ("gạo") distinct from sticky rice ("gạo nếp"). */
+        private fun matchesToken(text: String, token: String): Boolean =
+            if (token == "gao") hasWord(text, "gao") && !hasWord(text, "gao nep") else hasWord(text, token)
+        internal val searchSynonyms: Map<String, List<String>> = buildMap {
+            fun alias(vararg names: String, to: List<String>) = names.forEach { put(it, to) }
+            alias("thịt heo", "thịt lợn", "heo", "thịt", "thịt nạc", to = listOf("thịt heo", "thịt ba chỉ"))
+            alias("thịt bằm", "thịt xay", to = listOf("thịt heo bằm"))
+            alias("gà", "thịt gà", "ức gà", "đùi gà", to = listOf("thịt gà"))
+            alias("cá", "cá basa", "cá phi lê", to = listOf("cá basa"))
+            alias("trứng", "trứng gà", "hột gà", to = listOf("trứng gà"))
+            alias("đậu hũ", "đậu phụ", "tàu hũ", to = listOf("đậu hũ"))
+            alias("rau", "rau xanh", to = listOf("rau muống", "cải xanh", "bắp cải", "bông cải xanh"))
+            alias("cải", "rau cải", to = listOf("cải xanh", "bắp cải"))
+            alias("bí", "bí ngô", to = listOf("bí đỏ"))
+            alias("bông cải", "súp lơ", "súp lơ xanh", to = listOf("bông cải xanh"))
+            alias("phở", "bánh phở", to = listOf("bánh phở"))
+            alias("nếp", "gạo nếp", "xôi", to = listOf("gạo nếp"))
+            alias("mì", "mì gói", "mì trứng", to = listOf("mì trứng"))
+            alias("dưa chuột", to = listOf("dưa leo"))
+            alias("khóm", "trái thơm", to = listOf("thơm"))
+        }
+        /** Fridge-only aliases that are too broad for free-text recipe search ("cơm" should not find porridge). */
+        private val fridgeOnlySynonyms: Map<String, List<String>> = mapOf(
+            "cơm" to listOf("gạo"),
+            "cơm nguội" to listOf("gạo"),
+            "cơm thừa" to listOf("gạo"),
+            "gạo" to listOf("gạo"),
+        )
+        /** Accent-free view of [searchSynonyms] + [fridgeOnlySynonyms] for fridge items, which people often type without marks. */
+        private val aliases: Map<String, List<String>> =
+            (searchSynonyms + fridgeOnlySynonyms).entries.associate { (name, targets) -> words(name) to targets.map(::words) }
         private val fillerWords = setOf("it", "chut", "mot", "con", "cai", "qua", "trai", "goi", "hop", "kg", "g", "gam",
             "lang", "nua", "thoi", "thi", "a", "nhe", "nha", "voi", "va", "them", "minh", "toi")
     }
@@ -118,15 +143,29 @@ class PlannerEngine(
     private val combinationsSet: Set<List<String>> = combinations.toSet()
     private val recipeNameWords: Map<String, String> = recipes.mapValues { (_, r) -> words(r.name) }
     private val recipeIngredientWords: Map<String, List<String>> = recipes.mapValues { (_, r) -> r.ingredients.map { words(it.name) } }
-    private val recipeSearchBlob: Map<String, String> = recipes.mapValues { (id, _) ->
-        recipeNameWords.getValue(id) + " " + recipeIngredientWords.getValue(id).joinToString(" ")
-    }
     private val knownNames: Set<String> = (recipeNameWords.values + recipeIngredientWords.values.flatten()).toSet()
 
-    fun matchesSearch(recipeId: String, queryWords: List<String>): Boolean {
-        if (queryWords.isEmpty()) return true
-        val blob = recipeSearchBlob[recipeId] ?: return false
-        return queryWords.all { it in blob }
+    /** Ranked free-text search over dish and ingredient names, shared by the home search bar and the assistant. */
+    val search: RecipeSearch = RecipeSearch(recipes.values, searchSynonyms)
+
+    /**
+     * How many times each recipe was cooked in the last [days] days, counted from the cooking steps the family
+     * ticked off. A tray's "main", "soup" and "veg" steps belong to its first, second and third dish, the same order
+     * [timeline] builds them in; a breakfast's "main" step belongs to its one dish.
+     */
+    fun cookCounts(state: PlannerState, today: LocalDate, days: Long = SyncSections.HISTORY_DAYS): Map<String, Int> {
+        val from = today.minusDays(days)
+        val counts = mutableMapOf<String, Int>()
+        state.plans.forEach { (key, ids) ->
+            val date = runCatching { LocalDate.parse(key.substringBefore('|')) }.getOrNull() ?: return@forEach
+            if (date < from || date > today) return@forEach
+            val done = state.done[key].orEmpty()
+            COOKED_STEPS.forEachIndexed { index, step ->
+                val id = ids.getOrNull(index)
+                if (id != null && step in done) counts[id] = (counts[id] ?: 0) + 1
+            }
+        }
+        return counts
     }
 
     val meals: List<Meal> = if (breakfasts.isEmpty()) listOf(Meal.LUNCH, Meal.DINNER) else Meal.entries
@@ -357,7 +396,7 @@ class PlannerEngine(
     private fun uses(recipe: Recipe, tokens: List<String>): Boolean {
         val nameW = recipeNameWords[recipe.id] ?: words(recipe.name)
         val ingW = recipeIngredientWords[recipe.id] ?: recipe.ingredients.map { words(it.name) }
-        return tokens.any { token -> hasWord(nameW, token) || ingW.any { hasWord(it, token) } }
+        return tokens.any { token -> matchesToken(nameW, token) || ingW.any { matchesToken(it, token) } }
     }
 
     /** Fridge items (as the user wrote them) that this dish uses. */
@@ -422,23 +461,38 @@ class PlannerEngine(
             recipe.id to recipe.ingredients.indices
                 .filter { idx ->
                     val ing = recipe.ingredients[idx]
-                    ing.group !in pantry && allTokens.none { token -> hasWord(ingWords[idx], token) }
+                    ing.group !in pantry && allTokens.none { token -> matchesToken(ingWords[idx], token) }
                 }
                 .map { recipe.ingredients[it].name }
         }
+        val missingNameIndex = HashMap<String, Int>()
+        missingByRecipe.values.forEach { list ->
+            list.forEach { name -> missingNameIndex.putIfAbsent(name, missingNameIndex.size) }
+        }
+        val useBitmaskMissing = missingNameIndex.size <= 128
 
         class Scored(
-            val dishes: List<Recipe>,
+            val main: Recipe,
+            val soup: Recipe?,
+            val veg: Recipe?,
             val coverMask: Int,
             val coverCount: Int,
             val mainCover: Int,
             val penalty: Int,
-            val missing: List<String>,
+            val missingCount: Int,
             val minutes: Int,
             val inCatalogCombo: Boolean,
         ) {
-            val ids = dishes.map { it.id }
-            val key = ids.joinToString("|")
+            val key: String by lazy(LazyThreadSafetyMode.NONE) {
+                if (soup == null || veg == null) main.id else "${main.id}|${soup.id}|${veg.id}"
+            }
+            fun dishes(): List<Recipe> = if (soup == null || veg == null) listOf(main) else listOf(main, soup, veg)
+            fun ids(): List<String> = if (soup == null || veg == null) listOf(main.id) else listOf(main.id, soup.id, veg.id)
+            fun missing(): List<String> = if (soup == null || veg == null) {
+                missingByRecipe.getValue(main.id)
+            } else {
+                (missingByRecipe.getValue(main.id) + missingByRecipe.getValue(soup.id) + missingByRecipe.getValue(veg.id)).distinct()
+            }
         }
 
         val maxMinutes = diet.maxMinutes
@@ -449,27 +503,73 @@ class PlannerEngine(
             allowedByKind[RecipeKind.BREAKFAST].orEmpty().forEach { dish ->
                 val mask = masks.getValue(dish.id)
                 if (mask == 0) return@forEach
-                val list = listOf(dish)
-                val mins = minutes(list)
+                val mins = dish.minutes + 5
                 if (maxMinutes != null && mins > maxMinutes) {
                     hiddenMatchingDishes++
                     hiddenReasons += "Nấu khoảng $mins phút — vượt giới hạn $maxMinutes phút"
                     return@forEach
                 }
-                val c = cost(list, people)
+                val c = (dish.cost * people / 4.0).roundToLong()
                 if (maxCost != null && c > maxCost) {
                     hiddenMatchingDishes++
                     hiddenReasons += "Ước tính ${money(c)} — vượt giới hạn ${money(maxCost)}"
                     return@forEach
                 }
                 val penalty = assessments.getValue(dish.id).preferencePenalty
-                scored += Scored(list, mask, Integer.bitCount(mask), Integer.bitCount(mask), penalty, missingByRecipe.getValue(dish.id), mins, false)
+                val count = Integer.bitCount(mask)
+                val missCount = missingByRecipe.getValue(dish.id).distinct().size
+                scored += Scored(dish, null, null, mask, count, count, penalty, missCount, mins, false)
             }
         } else {
             val mains = allowedByKind[RecipeKind.MAIN].orEmpty()
             val soups = allowedByKind[RecipeKind.SOUP].orEmpty()
             val vegs = allowedByKind[RecipeKind.VEG].orEmpty()
-            val vegsWithCover = vegs.filter { masks.getValue(it.id) != 0 }
+            val vegsWithCoverIdx = IntArray(vegs.size)
+            var vegsWithCoverCount = 0
+            val mainMasks = IntArray(mains.size) { masks.getValue(mains[it].id) }
+            val soupMasks = IntArray(soups.size) { masks.getValue(soups[it].id) }
+            val vegMasks = IntArray(vegs.size) { i ->
+                val m = masks.getValue(vegs[i].id)
+                if (m != 0) vegsWithCoverIdx[vegsWithCoverCount++] = i
+                m
+            }
+            val mainPen = IntArray(mains.size) { assessments.getValue(mains[it].id).preferencePenalty }
+            val soupPen = IntArray(soups.size) { assessments.getValue(soups[it].id).preferencePenalty }
+            val vegPen = IntArray(vegs.size) { assessments.getValue(vegs[it].id).preferencePenalty }
+            val mainMissLo = LongArray(mains.size); val mainMissHi = LongArray(mains.size)
+            val soupMissLo = LongArray(soups.size); val soupMissHi = LongArray(soups.size)
+            val vegMissLo = LongArray(vegs.size); val vegMissHi = LongArray(vegs.size)
+            if (useBitmaskMissing) {
+                fun fillBits(list: List<Recipe>, lo: LongArray, hi: LongArray) {
+                    for (i in list.indices) {
+                        var bLo = 0L; var bHi = 0L
+                        for (name in missingByRecipe.getValue(list[i].id)) {
+                            val idx = missingNameIndex.getValue(name)
+                            if (idx < 64) bLo = bLo or (1L shl idx) else bHi = bHi or (1L shl (idx - 64))
+                        }
+                        lo[i] = bLo; hi[i] = bHi
+                    }
+                }
+                fillBits(mains, mainMissLo, mainMissHi)
+                fillBits(soups, soupMissLo, soupMissHi)
+                fillBits(vegs, vegMissLo, vegMissHi)
+            }
+            val mainIdIdx = HashMap<String, Int>(mains.size * 2).apply { mains.forEachIndexed { i, r -> put(r.id, i) } }
+            val soupIdIdx = HashMap<String, Int>(soups.size * 2).apply { soups.forEachIndexed { i, r -> put(r.id, i) } }
+            val vegIdIdx = HashMap<String, Int>(vegs.size * 2).apply { vegs.forEachIndexed { i, r -> put(r.id, i) } }
+            val totalTriples = mains.size.toLong() * soups.size * vegs.size
+            val comboFlags = if (totalTriples in 1..200_000L) BooleanArray(totalTriples.toInt()) else null
+            val comboStrideM = soups.size * vegs.size
+            val comboStrideS = vegs.size
+            if (comboFlags != null) {
+                for (combo in combinations) {
+                    val mi = mainIdIdx[combo[0]] ?: continue
+                    val si = soupIdIdx[combo[1]] ?: continue
+                    val vi = vegIdIdx[combo[2]] ?: continue
+                    comboFlags[mi * comboStrideM + si * comboStrideS + vi] = true
+                }
+            }
+
             val costLimitRaw = maxCost?.let { (it + 0.5) * 4.0 / people }
             val minSoupVegCost = if (soups.isEmpty() || vegs.isEmpty()) 0L else soups.minOf { it.cost } + vegs.minOf { it.cost }
             val minVegCost = if (vegs.isEmpty()) 0L else vegs.minOf { it.cost }
@@ -481,55 +581,79 @@ class PlannerEngine(
             val minSoupVegMinutes = if (soups.isEmpty() || vegs.isEmpty()) 0 else minSoupMinutes + minVegMinutes
             var minRejectedMinutes: Int? = null
             var minRejectedCost: Long? = null
+            val trackUsed = maxMinutes != null || maxCost != null
+            val usedMain = if (trackUsed) BooleanArray(mains.size) else null
+            val usedSoup = if (trackUsed) BooleanArray(soups.size) else null
+            val usedVeg = if (trackUsed) BooleanArray(vegs.size) else null
 
-            for (main in mains) {
-                val mMask = masks.getValue(main.id)
+            for (mi in mains.indices) {
+                val main = mains[mi]
+                val mMask = mainMasks[mi]
                 if (maxMinutes != null && main.minutes + 15 > maxMinutes) continue
                 if (costLimitRaw != null && main.cost + minSoupVegCost > costLimitRaw) continue
-                val mPen = assessments.getValue(main.id).preferencePenalty
+                val mPen = mainPen[mi]
                 val mCover = Integer.bitCount(mMask)
+                val mLo = mainMissLo[mi]; val mHi = mainMissHi[mi]
+                val mBase = mi * comboStrideM
 
-                for (soup in soups) {
-                    val msMask = mMask or masks.getValue(soup.id)
+                for (si in soups.indices) {
+                    val soup = soups[si]
+                    val msMask = mMask or soupMasks[si]
                     if (maxMinutes != null && soup.minutes + 15 > maxMinutes) continue
                     if (costLimitRaw != null && main.cost + soup.cost + minVegCost > costLimitRaw) continue
-                    val msPen = mPen + assessments.getValue(soup.id).preferencePenalty
-                    // Prune zero-coverage branches: if neither main nor soup covers any item, only check vegs that do.
-                    val vegLoop = if (msMask == 0) vegsWithCover else vegs
+                    val msPen = mPen + soupPen[si]
+                    val msLo = mLo or soupMissLo[si]; val msHi = mHi or soupMissHi[si]
+                    val msBase = mBase + si * comboStrideS
+                    val vegLoopCount = if (msMask == 0) vegsWithCoverCount else vegs.size
 
-                    for (veg in vegLoop) {
-                        val coverMask = msMask or masks.getValue(veg.id)
+                    for (vk in 0 until vegLoopCount) {
+                        val vi = if (msMask == 0) vegsWithCoverIdx[vk] else vk
+                        val coverMask = msMask or vegMasks[vi]
                         if (coverMask == 0) continue
+                        val veg = vegs[vi]
                         val mins = maxOf(main.minutes, soup.minutes + veg.minutes) + 15
                         if (maxMinutes != null && mins > maxMinutes) {
                             minRejectedMinutes = minOf(minRejectedMinutes ?: Int.MAX_VALUE, mins)
                             continue
                         }
-                        val totalCost = ((main.cost + soup.cost + veg.cost) * people / 4.0).roundToLong()
-                        if (maxCost != null && totalCost > maxCost) {
-                            minRejectedCost = minOf(minRejectedCost ?: Long.MAX_VALUE, totalCost)
-                            continue
+                        if (maxCost != null) {
+                            val totalCost = ((main.cost + soup.cost + veg.cost) * people / 4.0).roundToLong()
+                            if (totalCost > maxCost) {
+                                minRejectedCost = minOf(minRejectedCost ?: Long.MAX_VALUE, totalCost)
+                                continue
+                            }
                         }
-                        val dishes = listOf(main, soup, veg)
-                        val missing = (missingByRecipe.getValue(main.id) + missingByRecipe.getValue(soup.id) + missingByRecipe.getValue(veg.id)).distinct()
-                        val ids = listOf(main.id, soup.id, veg.id)
+                        if (trackUsed) {
+                            usedMain!![mi] = true; usedSoup!![si] = true; usedVeg!![vi] = true
+                        }
+                        val missCount = if (useBitmaskMissing) {
+                            java.lang.Long.bitCount(msLo or vegMissLo[vi]) + java.lang.Long.bitCount(msHi or vegMissHi[vi])
+                        } else {
+                            (missingByRecipe.getValue(main.id) + missingByRecipe.getValue(soup.id) + missingByRecipe.getValue(veg.id)).distinct().size
+                        }
+                        val inCombo = if (comboFlags != null) comboFlags[msBase + vi] else listOf(main.id, soup.id, veg.id) in combinationsSet
                         scored += Scored(
-                            dishes = dishes,
+                            main = main,
+                            soup = soup,
+                            veg = veg,
                             coverMask = coverMask,
                             coverCount = Integer.bitCount(coverMask),
                             mainCover = mCover,
-                            penalty = msPen + assessments.getValue(veg.id).preferencePenalty,
-                            missing = missing,
+                            penalty = msPen + vegPen[vi],
+                            missingCount = missCount,
                             minutes = mins,
-                            inCatalogCombo = ids in combinationsSet,
+                            inCatalogCombo = inCombo,
                         )
                     }
                 }
             }
 
-            if (maxMinutes != null || maxCost != null) {
-                val usedInScored = scored.flatMapTo(HashSet()) { it.ids }
-                val missedMatching = (mains + soups + vegs).filter { masks.getValue(it.id) != 0 && it.id !in usedInScored }
+            if (trackUsed) {
+                val missedMatching = buildList {
+                    for (i in mains.indices) if (mainMasks[i] != 0 && !usedMain!![i]) add(mains[i])
+                    for (i in soups.indices) if (soupMasks[i] != 0 && !usedSoup!![i]) add(soups[i])
+                    for (i in vegs.indices) if (vegMasks[i] != 0 && !usedVeg!![i]) add(vegs[i])
+                }
                 if (missedMatching.isNotEmpty()) {
                     hiddenMatchingDishes += missedMatching.size
                     if (maxMinutes != null && mains.isNotEmpty() && soups.isNotEmpty() && vegs.isNotEmpty()) {
@@ -563,26 +687,32 @@ class PlannerEngine(
             }
         }
 
-        scored.sortWith(
-            compareByDescending<Scored> { it.coverCount }
-                .thenBy { it.penalty }
-                .thenByDescending { it.mainCover }
-                .thenBy { it.missing.size }
-                .thenByDescending { it.inCatalogCombo }
-                .thenBy { it.minutes }
-                .thenBy { it.key },
-        )
+        scored.sortWith { a, b ->
+            var cmp = b.coverCount.compareTo(a.coverCount)
+            if (cmp != 0) return@sortWith cmp
+            cmp = a.penalty.compareTo(b.penalty)
+            if (cmp != 0) return@sortWith cmp
+            cmp = b.mainCover.compareTo(a.mainCover)
+            if (cmp != 0) return@sortWith cmp
+            cmp = a.missingCount.compareTo(b.missingCount)
+            if (cmp != 0) return@sortWith cmp
+            cmp = b.inCatalogCombo.compareTo(a.inCatalogCombo)
+            if (cmp != 0) return@sortWith cmp
+            cmp = a.minutes.compareTo(b.minutes)
+            if (cmp != 0) return@sortWith cmp
+            a.key.compareTo(b.key)
+        }
 
         val picked = mutableListOf<Scored>()
         // Different main dishes first so the three ideas really differ, then fill with the next best.
-        scored.forEach { if (picked.size < limit && picked.none { p -> p.ids[0] == it.ids[0] }) picked += it }
+        scored.forEach { if (picked.size < limit && picked.none { p -> p.main.id == it.main.id }) picked += it }
         scored.forEach { if (picked.size < limit && it !in picked) picked += it }
 
         val trays = picked.map { item ->
             val matched = wanted.filterIndexed { idx, _ -> (item.coverMask and (1 shl idx)) != 0 }
-            val notices = item.dishes.flatMap { d -> assessments.getValue(d.id).issues }
+            val notices = item.dishes().flatMap { d -> assessments.getValue(d.id).issues }
                 .distinctBy { "${it.severity}:${it.message}" }
-            TraySuggestion(item.ids, matched, item.missing, notices)
+            TraySuggestion(item.ids(), matched, item.missing(), notices)
         }
         return FridgeSuggestionResult(trays, hiddenMatchingDishes, hiddenReasons.take(4))
     }

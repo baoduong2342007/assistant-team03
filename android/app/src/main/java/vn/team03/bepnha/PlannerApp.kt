@@ -3,8 +3,15 @@ package vn.team03.bepnha
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -101,10 +108,13 @@ import kotlinx.coroutines.isActive
     }
     val cooking = vm.cookAlong != null
     val todayBrowsing = !cooking && !vm.assistantVisible && vm.screen == Screen.TODAY && vm.todayBrowsing
+    // Shopping and cooking are sub-tabs of "Hôm nay": the three share one page, so switching between them
+    // animates inside TodayHub instead of sliding the whole screen.
+    val inTodayHub = !cooking && !vm.assistantVisible && vm.screen.isTodayHub
     val page = when {
         cooking -> PlannerPage.Cooking
         vm.assistantVisible -> PlannerPage.Chat
-        else -> PlannerPage.ScreenPage(vm.screen)
+        else -> vm.screen.page
     }
     val activeSheet = vm.sheet?.let { SheetPresentation(vm.sheetSessionId, it) }
     var closingSheet by remember(page, vm.notificationVersion) {
@@ -119,6 +129,10 @@ import kotlinx.coroutines.isActive
         keyboard?.hide()
         vm.back()
     }
+    // Back from "Đi chợ" or "Vào bếp" returns to the "Khám phá" sub-tab of the same page.
+    BackHandler(enabled = inTodayHub && vm.screen != Screen.TODAY && shownSheet == null && !imeOpen && !menu.value) {
+        vm.back()
+    }
     KitchenFrame(
         title = when {
             cooking -> "Nấu cùng tôi"
@@ -128,8 +142,9 @@ import kotlinx.coroutines.isActive
             else -> vm.screen.title
         },
         selected = vm.screen,
-        homeName = if (!cooking && !vm.assistantVisible && vm.screen == Screen.TODAY && !todayBrowsing) vm.state.profile.name else null,
+        homeName = if (inTodayHub && !todayBrowsing) vm.state.profile.name else null,
         homeMeal = vm.currentTimeMeal.title,
+        headerExtra = if (inTodayHub && !todayBrowsing) ({ TodayHubTabs(vm.screen, vm::selectTab) }) else null,
         assistant = vm.assistantVisible || cooking,
         showBack = cooking || vm.assistantVisible || todayBrowsing || vm.screen.isDetail,
         hideNavigation = imeOpen,
@@ -148,10 +163,8 @@ import kotlinx.coroutines.isActive
                 PlannerPage.Cooking -> CookAlongScreen(vm, active)
                 PlannerPage.Chat -> AssistantScreen(vm, active)
                 is PlannerPage.ScreenPage -> when (destination.screen) {
-                    Screen.TODAY -> TodayScreen(vm)
+                    Screen.TODAY, Screen.SHOPPING, Screen.COOK -> TodayHub(vm, actions)
                     Screen.PLAN -> WeekScreen(vm)
-                    Screen.SHOPPING -> ShoppingScreen(vm, actions)
-                    Screen.COOK -> CookScreen(vm, actions)
                     Screen.ASK -> AskScreen(vm, actions)
                     Screen.FAMILY -> FamilyScreen(vm, actions)
                     Screen.FAVORITES -> FavoritesScreen(vm)
@@ -209,10 +222,15 @@ import kotlinx.coroutines.isActive
 
 private data class SheetPresentation(val sessionId: Int, val content: PlannerSheet)
 
+/** What the top bar shows; kept whole so an outgoing header keeps its own text while it fades out. */
+private data class TopBarContent(val showBack: Boolean, val homeName: String?, val title: String)
+
 /** The same scaffold is used by device screens and full-screen design previews. */
 @Composable fun KitchenFrame(
     title: String, selected: Screen = Screen.TODAY, assistant: Boolean = false, homeName: String? = null, homeMeal: String = "bữa ăn",
     showBack: Boolean = false, hideNavigation: Boolean = false, timer: KitchenTimerUi? = null,
+    /** Drawn under the home greeting inside the green header, e.g. the "Hôm nay" sub-tabs. */
+    headerExtra: (@Composable () -> Unit)? = null,
     onBack: () -> Unit = {}, onTab: (Screen) -> Unit = {}, onAssistant: () -> Unit = {},
     onPantry: () -> Unit = {}, onFamily: () -> Unit = {}, onReminder: () -> Unit = {}, onFavorites: () -> Unit = {},
     onCancelTimer: () -> Unit = {}, extraTimers: (@Composable () -> Unit)? = null, snackbarHost: @Composable () -> Unit = {},
@@ -222,21 +240,45 @@ private data class SheetPresentation(val sessionId: Int, val content: PlannerShe
 ) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
     val compactKeyboard = assistant && maxHeight < 480.dp && WindowInsets.ime.getBottom(LocalDensity.current) > 0
-    Scaffold(modifier = Modifier.testTag("native-root"), containerColor = if (homeName != null) Color.White else KitchenPaper,
+    val motion = rememberMotionEnabled()
+    val home = homeName != null
+    // Colors ease between the green home header and the plain screen header instead of flipping in one frame.
+    val headerColorTarget = if (home) KitchenGreen else if (assistant) KitchenSurface else KitchenPaper
+    val headerColor by animateColorAsState(headerColorTarget, tween(240, easing = KitchenFastEase), label = "header color")
+    val pageColor by animateColorAsState(if (home) Color.White else KitchenPaper, tween(240, easing = KitchenFastEase), label = "page color")
+    val menuTint by animateColorAsState(if (home) Color.White else KitchenInk, tween(240, easing = KitchenFastEase), label = "menu tint")
+    Scaffold(modifier = Modifier.testTag("native-root"), containerColor = pageColor,
         topBar = {
-            if (!compactKeyboard) Surface(color = if (homeName != null) KitchenGreen else if (assistant) KitchenSurface else KitchenPaper,
+            if (!compactKeyboard) Surface(color = headerColor, contentColor = contentColorFor(headerColorTarget),
                 // Home: the dashboard draws the header's rounded bottom behind its search card.
                 shape = RoundedCornerShape(0.dp)) {
-                Row(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 8.dp, vertical = 8.dp),
+                Column(Modifier.fillMaxWidth().statusBarsPadding()) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically) {
-                    if (showBack) IconButton(onClick = onBack,
+                    // Cross-fade only when the header changes shape (greeting ↔ title, back button shown or hidden);
+                    // a plain title change keeps the same content.
+                    AnimatedContent(
+                        targetState = TopBarContent(showBack, homeName, title),
+                        contentKey = { (it.homeName != null) to it.showBack },
+                        modifier = Modifier.weight(1f),
+                        transitionSpec = {
+                            if (!motion) (EnterTransition.None togetherWith ExitTransition.None).using(null)
+                            else (fadeIn(tween(220, delayMillis = 60, easing = KitchenFastEase)) togetherWith
+                                fadeOut(tween(120, easing = KitchenFastEase)))
+                                .using(SizeTransform(clip = false) { _, _ -> layoutSpring })
+                        },
+                        contentAlignment = Alignment.CenterStart,
+                        label = "top bar",
+                    ) { bar ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (bar.showBack) IconButton(onClick = onBack,
                         colors = IconButtonDefaults.iconButtonColors(containerColor = if (assistant) KitchenSoft.copy(alpha = 0.6f) else Color.Transparent)) {
                         Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Quay lại", Modifier.size(20.dp))
                     }
-                    if (homeName != null) {
+                    if (bar.homeName != null) {
                         Column(Modifier.weight(1f).padding(horizontal = 12.dp, vertical = 12.dp).testTag("home-greeting")) {
                             val hour = java.time.LocalTime.now().hour
-                            Text((when (hour) { in 5..10 -> "Chào buổi sáng"; in 11..13 -> "Chào buổi trưa"; in 14..17 -> "Chào buổi chiều"; else -> "Chào buổi tối" }) + ", $homeName",
+                            Text((when (hour) { in 5..10 -> "Chào buổi sáng"; in 11..13 -> "Chào buổi trưa"; in 14..17 -> "Chào buổi chiều"; else -> "Chào buổi tối" }) + ", ${bar.homeName}",
                                 style = MaterialTheme.typography.bodyMedium, color = KitchenOnGreen)
                             Spacer(Modifier.height(4.dp))
                             Text("Cùng chuẩn bị ${homeMeal.lowercase(PlannerEngine.locale)}", style = KitchenHeroTitle, color = Color.White)
@@ -247,17 +289,17 @@ private data class SheetPresentation(val sessionId: Int, val content: PlannerShe
                     } else {
                     Column(Modifier.weight(1f).padding(horizontal = 8.dp)) {
                     // Screen titles sit one step above the section headings (titleLarge) inside the screen.
-                    Text(title, style = if (assistant) MaterialTheme.typography.titleLarge else KitchenHeroTitle,
-                        fontFamily = if (title == "Bếp Nhà") androidx.compose.ui.text.font.FontFamily.Serif else androidx.compose.ui.text.font.FontFamily.SansSerif,
+                    Text(bar.title, style = if (assistant) MaterialTheme.typography.titleLarge else KitchenHeroTitle,
+                        fontFamily = if (bar.title == "Bếp Nhà") androidx.compose.ui.text.font.FontFamily.Serif else androidx.compose.ui.text.font.FontFamily.SansSerif,
                         modifier = Modifier.semantics { heading() }, color = KitchenGreen)
-                    if (title == "Hỏi Bếp Nhà") Text("Trợ lý cho bữa cơm nhà", style = MaterialTheme.typography.bodySmall, color = KitchenMuted)
+                    if (bar.title == "Hỏi Bếp Nhà") Text("Trợ lý cho bữa cơm nhà", style = MaterialTheme.typography.bodySmall, color = KitchenMuted)
+                    }
+                    }
                     }
                     }
                     if (!assistant) Box {
-                        if (homeName != null) IconButton(onClick = { menu.value = true }, modifier = Modifier.testTag("more-menu")) {
-                            Icon(Icons.Outlined.MoreVert, "Thêm", tint = Color.White)
-                        } else IconButton(onClick = { menu.value = true }, modifier = Modifier.testTag("more-menu")) {
-                            Icon(Icons.Outlined.MoreVert, "Thêm", tint = KitchenInk)
+                        IconButton(onClick = { menu.value = true }, modifier = Modifier.testTag("more-menu")) {
+                            Icon(Icons.Outlined.MoreVert, "Thêm", tint = menuTint)
                         }
                         DropdownMenu(expanded = menu.value, onDismissRequest = { menu.value = false }) {
                             DropdownMenuItem(text = { Text("Tủ lạnh & gợi ý món") }, onClick = { menu.value = false; onPantry() },
@@ -270,6 +312,13 @@ private data class SheetPresentation(val sessionId: Int, val content: PlannerShe
                                 modifier = Modifier.heightIn(min = 56.dp))
                         }
                     }
+                }
+                KitchenReveal(visible = headerExtra != null, label = "header extra") {
+                    // Keeps drawing the last content while it collapses away (a plain holder, not state).
+                    val last = remember { arrayOfNulls<@Composable () -> Unit>(1) }
+                    if (headerExtra != null) last[0] = headerExtra
+                    last[0]?.invoke()
+                }
                 }
             }
         },

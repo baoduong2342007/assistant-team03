@@ -23,6 +23,12 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class NativeAppTest {
     private val compose = createAndroidComposeRule<MainActivity>()
+
+    /** Shopping and cooking are sub-tabs of "Hôm nay": open that page first when another tab is showing. */
+    private fun openTodayTab(tag: String) {
+        if (compose.onAllNodesWithTag(tag).fetchSemanticsNodes().isEmpty()) compose.onNodeWithTag("tab-today").performClick()
+        compose.onNodeWithTag(tag).performClick()
+    }
     private val reset = object : ExternalResource() {
         override fun before() {
             val context = InstrumentationRegistry.getInstrumentation().targetContext
@@ -94,7 +100,7 @@ class NativeAppTest {
             vm.selectDate(PlannerEngine.today().plusDays(3))
             vm.selectMeal(Meal.LUNCH)
         }
-        compose.onNodeWithTag("tab-cook").performClick()
+        openTodayTab("tab-cook")
         compose.runOnIdle {
             assertEquals(PlannerEngine.today(), vm.state.date)
             assertEquals(Meal.DINNER, vm.state.meal)
@@ -141,7 +147,7 @@ class NativeAppTest {
         compose.onNodeWithText("Cách nấu từng bước").performScrollTo().assertIsDisplayed()
         capture("native-recipe.png")
         compose.onNodeWithContentDescription("Đóng").performClick()
-        compose.onNodeWithTag("tab-shopping").performClick()
+        openTodayTab("tab-shopping")
         compose.onNodeWithTag("shopping-list").assertExists()
         compose.onNodeWithText("Tiến độ đi chợ").assertIsDisplayed()
         capture("native-shopping.png")
@@ -155,20 +161,40 @@ class NativeAppTest {
         compose.onNodeWithText("+").performClick().performClick()
         compose.onNodeWithText("Lưu thông tin gia đình").performScrollTo().performClick()
         compose.onNodeWithTag("family-people").assertTextEquals("6 người")
-        compose.onNodeWithTag("tab-shopping").performClick()
+        openTodayTab("tab-shopping")
         compose.onNodeWithTag("shopping-list").performScrollToNode(hasTestTag("ingredient-Thịt ba chỉ"))
         compose.onNodeWithTag("ingredient-Thịt ba chỉ").assertTextContains("600 g")
-        compose.onNodeWithTag("tab-cook").performClick()
+        openTodayTab("tab-cook")
         compose.onNodeWithText("Dọn cơm lúc 18:30").assertIsDisplayed()
         capture("native-cook.png")
     }
 
     @Test fun switchingTabsRestoresTheHomeScrollPosition() {
-        onToday("fridge-promo").assertIsDisplayed()
+        val vm = ViewModelProvider(compose.activity)[PlannerViewModel::class.java]
+        val bottomId = compose.runOnIdle { vm.engine.recipes.values.take(6).last().id }
+        onToday("discover-$bottomId").assertIsDisplayed()
+        openTodayTab("tab-shopping")
+        compose.onNodeWithTag("shopping-list").assertExists()
+        compose.onNodeWithTag("hub-tab-today").performClick()
+        compose.onNodeWithTag("discover-$bottomId").assertIsDisplayed()
+    }
+
+    @Test fun todayHoldsShoppingAndCookingAsSubTabs() {
+        // The bottom bar keeps only "Hôm nay" and "Thực đơn" around the assistant button.
+        compose.onNodeWithTag("tab-today").assertIsSelected()
+        compose.onNodeWithTag("tab-plan").assertExists()
+        compose.onNodeWithTag("hub-tab-today").assertIsSelected()
         compose.onNodeWithTag("tab-shopping").performClick()
         compose.onNodeWithTag("shopping-list").assertExists()
-        compose.onNodeWithTag("tab-today").performClick()
-        compose.onNodeWithTag("fridge-promo").assertIsDisplayed()
+        compose.onNodeWithTag("tab-shopping").assertIsSelected()
+        compose.onNodeWithTag("tab-today").assertIsSelected()
+        compose.onNodeWithTag("tab-cook").performClick()
+        compose.onNodeWithTag("cook-list").assertExists()
+        // Back from a sub-tab returns to "Khám phá" instead of leaving the app.
+        compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        onToday("fridge-promo").assertIsDisplayed()
+        compose.onNodeWithTag("hub-tab-today").assertIsSelected()
+        compose.runOnIdle { assertEquals(Screen.TODAY, ViewModelProvider(compose.activity)[PlannerViewModel::class.java].screen) }
     }
 
     @Test fun rapidTabChangesRetargetAndRestoreHomeScroll() {
@@ -261,11 +287,11 @@ class NativeAppTest {
     @Test fun ingredientRowIsOneAccessibleCheckboxAndKeepsItsState() {
         val vm = ViewModelProvider(compose.activity)[PlannerViewModel::class.java]
         compose.runOnIdle { vm.clockTime = { LocalTime.of(19, 18) } }
-        compose.onNodeWithTag("tab-shopping").performClick()
+        openTodayTab("tab-shopping")
         compose.onNodeWithTag("shopping-list").performScrollToNode(hasTestTag("ingredient-Thịt ba chỉ"))
         compose.onNodeWithTag("ingredient-Thịt ba chỉ").assertIsOff().performClick().assertIsOn()
-        compose.onNodeWithTag("tab-cook").performClick()
-        compose.onNodeWithTag("tab-shopping").performClick()
+        openTodayTab("tab-cook")
+        openTodayTab("tab-shopping")
         compose.onNodeWithTag("ingredient-Thịt ba chỉ").performScrollTo().assertIsOn().performClick().assertIsOff()
     }
 
@@ -316,7 +342,7 @@ class NativeAppTest {
     }
 
     @Test fun shoppingCanCoverLunchAndDinnerTogether() {
-        compose.onNodeWithTag("tab-shopping").performClick()
+        openTodayTab("tab-shopping")
         val list = compose.onNodeWithTag("shopping-list")
         list.performScrollToNode(hasTestTag("ingredient-Gạo"))
         compose.onNodeWithTag("ingredient-Gạo").assertTextContains("360 g", substring = true)
@@ -346,7 +372,7 @@ class NativeAppTest {
 
     @Test fun askScreenHasBackButtonAndMultiStepStackPopsInOrder() {
         val vm = ViewModelProvider(compose.activity)[PlannerViewModel::class.java]
-        compose.onNodeWithTag("tab-shopping").performClick()
+        openTodayTab("tab-shopping")
         compose.onNodeWithTag("more-menu").performClick()
         compose.onNodeWithContentDescription("Thông tin gia đình").performClick()
         compose.onNodeWithTag("family-list").performScrollToNode(hasText("Xem món đã lưu"))
@@ -359,7 +385,7 @@ class NativeAppTest {
         compose.runOnIdle { assertEquals(Screen.SHOPPING, vm.screen) }
         compose.onNodeWithTag("shopping-list").assertIsDisplayed()
 
-        compose.onNodeWithTag("tab-cook").performClick()
+        openTodayTab("tab-cook")
         compose.onNodeWithTag("more-menu").performClick()
         compose.onNodeWithTag("tab-ask").performClick()
         compose.runOnIdle { assertEquals(Screen.ASK, vm.screen) }
@@ -369,7 +395,7 @@ class NativeAppTest {
     }
 
     @Test fun addShoppingItemSheetHasCloseButtonAndWeekOverviewOpensDayPlan() {
-        compose.onNodeWithTag("tab-shopping").performClick()
+        openTodayTab("tab-shopping")
         compose.onNodeWithTag("shopping-add").performClick()
         compose.onNodeWithTag("shopping-add-sheet").assertIsDisplayed()
         compose.onNodeWithContentDescription("Đóng").assertIsDisplayed().performClick()

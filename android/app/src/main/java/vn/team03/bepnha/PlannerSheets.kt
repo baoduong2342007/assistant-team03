@@ -37,6 +37,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import java.time.LocalDate
 import java.time.LocalTime
 
@@ -347,11 +349,47 @@ import java.time.LocalTime
     }
 }
 
+/** An email account that is not verified yet: a gentle reminder; the app keeps working and syncing meanwhile. */
+@Composable private fun EmailVerificationBanner(vm: PlannerViewModel, actions: NativeActions) {
+    var sending by remember { mutableStateOf(false) }
+    var checking by remember { mutableStateOf(false) }
+    Surface(color = KitchenPeach, shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth().testTag("account-verify-banner")) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("Email chưa xác minh", style = MaterialTheme.typography.titleSmall, color = KitchenTerracotta)
+            Text("Mở thư Bếp Nhà gửi tới ${vm.state.account.email} và bấm vào link để xác minh. Bạn vẫn dùng app bình thường trong lúc chờ.",
+                style = MaterialTheme.typography.bodyMedium, color = KitchenInk)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(
+                    onClick = { sending = true; actions.sendEmailVerification { error -> sending = false; vm.onVerificationEmailSent(error) } },
+                    enabled = !sending,
+                    modifier = Modifier.heightIn(min = 48.dp).testTag("account-verify-resend"),
+                ) { Text(if (sending) "Đang gửi…" else "Gửi lại thư") }
+                TextButton(
+                    onClick = {
+                        val epoch = vm.currentAuthEpoch()
+                        checking = true
+                        actions.refreshAccount { result ->
+                            checking = false
+                            vm.onAccountRefreshed(result, expectedEpoch = epoch)
+                        }
+                    },
+                    enabled = !checking,
+                    modifier = Modifier.heightIn(min = 48.dp).testTag("account-verify-check"),
+                ) { Text(if (checking) "Đang kiểm tra…" else "Tôi đã xác minh") }
+            }
+        }
+    }
+}
+
 @Composable private fun AccountCard(vm: PlannerViewModel, actions: NativeActions) {
     val account = vm.state.account
     var confirmSignOut by rememberSaveable { mutableStateOf(false) }
     var confirmDeleteCloud by rememberSaveable { mutableStateOf(false) }
+    var showEmailAuth by rememberSaveable { mutableStateOf(false) }
     val signingOut = vm.authSigningOut
+    LaunchedEffect(account.isSignedIn) {
+        if (account.isSignedIn && showEmailAuth) showEmailAuth = false
+    }
 
     KitchenCard(Modifier.testTag("account-card")) {
         Row(
@@ -369,7 +407,11 @@ import java.time.LocalTime
                 shape = RoundedCornerShape(50),
             ) {
                 Text(
-                    if (account.isSignedIn) "Đã đăng nhập Gmail" else "Đang dùng thử (Khách)",
+                    when {
+                        !account.isSignedIn -> "Đang dùng thử (Khách)"
+                        account.mode == AuthMode.EMAIL -> "Đã đăng nhập bằng email"
+                        else -> "Đã đăng nhập Gmail"
+                    },
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp).testTag("account-status"),
                     style = MaterialTheme.typography.labelMedium,
                     color = if (account.isSignedIn) KitchenGreen else KitchenTerracotta,
@@ -390,6 +432,7 @@ import java.time.LocalTime
                     )
                 }
             }
+            if (account.needsEmailVerification) EmailVerificationBanner(vm, actions)
             Text(
                 "Thực đơn, gia đình, dị ứng, món đã lưu, đồ đi chợ và trò chuyện được đồng bộ với tài khoản này trên mọi máy bạn đăng nhập.",
                 style = MaterialTheme.typography.bodyMedium,
@@ -432,7 +475,7 @@ import java.time.LocalTime
             }
         } else {
             Text(
-                "Đăng nhập bằng Gmail để đồng bộ thực đơn, dị ứng, món đã lưu và trò chuyện giữa các máy. Thực đơn hiện tại trên máy vẫn được giữ nguyên.",
+                "Đăng nhập bằng Gmail hoặc Email để đồng bộ thực đơn, dị ứng, món đã lưu và trò chuyện giữa các máy. Thực đơn hiện tại trên máy vẫn được giữ nguyên.",
                 style = MaterialTheme.typography.bodyLarge,
                 color = KitchenMuted,
             )
@@ -446,7 +489,7 @@ import java.time.LocalTime
                 enabled = !vm.authBusy && !vm.wipeInProgress,
                 modifier = Modifier.fillMaxWidth().testTag("account-google-signin"),
             ) {
-                if (vm.authBusy) {
+                if (vm.authBusy && !showEmailAuth) {
                     CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = Color.White)
                     Spacer(Modifier.width(10.dp))
                     Text("Đang đăng nhập…", style = MaterialTheme.typography.bodyLarge)
@@ -454,6 +497,44 @@ import java.time.LocalTime
                     Text("Đăng nhập bằng Gmail", style = MaterialTheme.typography.bodyLarge)
                 }
             }
+            KitchenOutlinedButton(
+                onClick = {
+                    vm.clearAuthError()
+                    vm.clearPasswordResetState()
+                    showEmailAuth = true
+                },
+                enabled = !vm.authBusy && !vm.wipeInProgress && !vm.syncDeleting,
+                modifier = Modifier.fillMaxWidth().testTag("account-email-signin"),
+            ) {
+                Text("Đăng nhập / Đăng ký bằng Email", style = MaterialTheme.typography.bodyLarge)
+            }
+        }
+    }
+
+    if (showEmailAuth && !account.isSignedIn) {
+        val modalBusy = vm.authBusy || vm.passwordResetBusy
+        Dialog(
+            onDismissRequest = {
+                if (!modalBusy) {
+                    vm.clearAuthError()
+                    vm.clearPasswordResetState()
+                    showEmailAuth = false
+                }
+            },
+            properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnBackPress = !modalBusy, dismissOnClickOutside = false),
+        ) {
+            WelcomeAuth(
+                vm = vm,
+                actions = actions,
+                fromWelcome = false,
+                showGoogle = false,
+                showGuest = false,
+                onClose = {
+                    vm.clearAuthError()
+                    vm.clearPasswordResetState()
+                    showEmailAuth = false
+                },
+            )
         }
     }
 
@@ -480,7 +561,7 @@ import java.time.LocalTime
                             actions.signOutGoogle { vm.signOutAccount(token) }
                         }
                     },
-                    modifier = Modifier.heightIn(min = 48.dp),
+                    modifier = Modifier.heightIn(min = 48.dp).testTag("account-sign-out-confirm"),
                 ) { Text("Đăng xuất", color = DietConflictInk) }
             },
         )

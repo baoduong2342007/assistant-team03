@@ -19,6 +19,9 @@ import com.google.firebase.FirebaseNetworkException
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseAuthException
 import com.google.firebase.auth.GoogleAuthProvider
+import com.google.firebase.auth.FirebaseUser
+import com.google.firebase.FirebaseTooManyRequestsException
+import com.google.android.gms.tasks.Task
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.ensureActive
@@ -38,6 +41,11 @@ sealed interface AuthResult {
     data class SignedIn(val account: AccountProfile) : AuthResult
     data object Cancelled : AuthResult
     data class Error(val message: String) : AuthResult
+}
+
+sealed interface AccountRefreshResult {
+    data class Loaded(val profile: AccountProfile?) : AccountRefreshResult
+    data class Error(val message: String) : AccountRefreshResult
 }
 
 interface AuthGateway {
@@ -61,10 +69,11 @@ internal object AccountSessionLogic {
         current: PlannerState,
         result: AuthResult,
         fromWelcome: Boolean,
+        inlineError: Boolean = fromWelcome,
     ): AccountTransition = when (result) {
         is AuthResult.SignedIn -> {
             val clean = result.account.copy(
-                mode = AuthMode.GOOGLE,
+                mode = result.account.mode.takeIf { it != AuthMode.GUEST } ?: AuthMode.GOOGLE,
                 uid = result.account.uid.trim().take(128),
                 email = result.account.email.trim().take(254),
                 displayName = result.account.displayName.trim().take(80),
@@ -73,8 +82,8 @@ internal object AccountSessionLogic {
                 val err = GoogleAuthManager.GENERIC_ERROR_MESSAGE
                 AccountTransition(
                     state = current,
-                    authError = if (fromWelcome) err else null,
-                    message = if (fromWelcome) null else err,
+                    authError = if (inlineError) err else null,
+                    message = if (inlineError) null else err,
                 )
             } else if (fromWelcome) {
                 // Keep state.account as GUEST on disk until WelcomeSetup finishes, so killing the app mid-setup
@@ -98,8 +107,8 @@ internal object AccountSessionLogic {
         AuthResult.Cancelled -> AccountTransition(state = current)
         is AuthResult.Error -> AccountTransition(
             state = current,
-            authError = if (fromWelcome) result.message else null,
-            message = if (fromWelcome) null else result.message,
+            authError = if (inlineError) result.message else null,
+            message = if (inlineError) null else result.message,
         )
     }
 
@@ -110,6 +119,24 @@ internal object AccountSessionLogic {
         state = current.copy(account = AccountProfile(mode = AuthMode.GUEST)),
         message = SIGNED_OUT_MESSAGE,
     )
+
+    /** Pure handler for reloading an email account's verification status (JVM-testable). */
+    fun applyAccountRefresh(current: AccountProfile, result: AccountRefreshResult): Pair<AccountProfile, String?> {
+        if (!current.isSignedIn) return current to null
+        return when (result) {
+            is AccountRefreshResult.Error -> current to result.message
+            is AccountRefreshResult.Loaded -> {
+                val profile = result.profile ?: return current to GoogleAuthManager.SESSION_EXPIRED_MESSAGE
+                if (profile.uid != current.uid) return current to GoogleAuthManager.SESSION_EXPIRED_MESSAGE
+                val note = when {
+                    profile.needsEmailVerification -> "Email vẫn chưa được xác minh. Bạn mở thư của Bếp Nhà và bấm vào link nhé."
+                    current.needsEmailVerification -> "Đã xác minh email ${profile.email}."
+                    else -> null
+                }
+                profile to note
+            }
+        }
+    }
 
     /**
      * Reconciles persisted account metadata with the live Firebase Auth session on startup.
@@ -283,19 +310,7 @@ object GoogleAuthManager : AuthGateway {
         if (!isFirebaseAvailable(context)) return null
         val auth = runCatching { FirebaseAuth.getInstance() }.getOrNull() ?: return null
         val listener = FirebaseAuth.AuthStateListener { firebaseAuth ->
-            val user = firebaseAuth.currentUser
-            val email = user?.email.orEmpty().trim().take(254)
-            val profile = if (user == null || email.isBlank()) {
-                null
-            } else {
-                AccountProfile(
-                    mode = AuthMode.GOOGLE,
-                    uid = user.uid.trim().take(128),
-                    email = email,
-                    displayName = user.displayName.orEmpty().trim().take(80),
-                )
-            }
-            onChanged(profile)
+            onChanged(firebaseAuth.currentUser?.let(::profileOf))
         }
         auth.addAuthStateListener(listener)
         return { runCatching { auth.removeAuthStateListener(listener) } }
@@ -306,14 +321,145 @@ object GoogleAuthManager : AuthGateway {
             return null
         }
         val user = runCatching { FirebaseAuth.getInstance().currentUser }.getOrNull() ?: return null
+        return profileOf(user)
+    }
+
+    /** One app account for a Firebase user; email/password users get [AuthMode.EMAIL] and their verification state. */
+    internal fun profileOf(user: FirebaseUser): AccountProfile? {
         val email = user.email.orEmpty().trim().take(254)
         if (email.isBlank()) return null
+        val google = user.providerData.any { it.providerId == GoogleAuthProvider.PROVIDER_ID }
         return AccountProfile(
-            mode = AuthMode.GOOGLE,
+            mode = if (google) AuthMode.GOOGLE else AuthMode.EMAIL,
             uid = user.uid.trim().take(128),
             email = email,
             displayName = user.displayName.orEmpty().trim().take(80),
+            emailVerified = google || user.isEmailVerified,
         )
+    }
+
+    // ---- Email and password ------------------------------------------------------------------
+
+    /** Signs in with an existing email account. Same serialization and staleness rules as Google sign-in. */
+    suspend fun signInWithEmail(context: Context, email: String, password: String, shouldProceed: () -> Boolean): AuthResult =
+        emailAuth(context) {
+            runSerializedSignIn(shouldProceed) {
+                FirebaseAuth.getInstance().signInWithEmailAndPassword(email.trim(), password).awaitTask().user
+            }
+        }
+
+    /** Creates an email account, then dispatches the verification email without blocking the sign-in. */
+    suspend fun signUpWithEmail(context: Context, email: String, password: String, shouldProceed: () -> Boolean): AuthResult =
+        emailAuth(context) {
+            runSerializedSignIn(shouldProceed) {
+                FirebaseAuth.getInstance().createUserWithEmailAndPassword(email.trim(), password).awaitTask().user
+            }?.also { user ->
+                user.sendEmailVerification().addOnFailureListener { error ->
+                    if (BuildConfig.DEBUG) Log.w(TAG, "Verification email dispatch failed: ${error.javaClass.simpleName}")
+                }
+            }
+        }
+
+    /**
+     * Sends a password reset link. Returns null when sent, or a message. With email enumeration protection on,
+     * Firebase reports success for unknown addresses too, so the caller's wording must not confirm an account exists.
+     */
+    suspend fun sendPasswordReset(context: Context, email: String): String? {
+        if (!isFirebaseAvailable(context)) return EMAIL_NOT_CONFIGURED_MESSAGE
+        return try {
+            FirebaseAuth.getInstance().sendPasswordResetEmail(email.trim()).awaitTask()
+            null
+        } catch (cancelled: CancellationException) { throw cancelled
+        } catch (error: Exception) { emailErrorMessage(error) }
+    }
+
+    /** Sends the verification email again to the signed-in email user. Returns null when sent, or a message. */
+    suspend fun sendEmailVerification(context: Context): String? {
+        if (!isFirebaseAvailable(context)) return EMAIL_NOT_CONFIGURED_MESSAGE
+        val user = FirebaseAuth.getInstance().currentUser ?: return EMAIL_GENERIC_MESSAGE
+        return try {
+            user.sendEmailVerification().awaitTask()
+            null
+        } catch (cancelled: CancellationException) { throw cancelled
+        } catch (error: Exception) { emailErrorMessage(error) }
+    }
+
+    /** Reloads the signed-in user, so a verification done in the mail app shows up; surfaces network/auth errors. */
+    suspend fun refreshAccount(context: Context): AccountRefreshResult {
+        if (!isFirebaseAvailable(context)) return AccountRefreshResult.Error(EMAIL_NOT_CONFIGURED_MESSAGE)
+        val user = FirebaseAuth.getInstance().currentUser ?: return AccountRefreshResult.Error(SESSION_EXPIRED_MESSAGE)
+        return try {
+            user.reload().awaitTask()
+            val refreshed = FirebaseAuth.getInstance().currentUser?.let(::profileOf)
+                ?: return AccountRefreshResult.Error(SESSION_EXPIRED_MESSAGE)
+            AccountRefreshResult.Loaded(refreshed)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            if (BuildConfig.DEBUG) Log.w(TAG, "Account reload failed: ${(error as? FirebaseAuthException)?.errorCode ?: error.javaClass.simpleName}")
+            AccountRefreshResult.Error(refreshErrorMessage(error))
+        }
+    }
+
+    private fun refreshErrorMessage(error: Exception): String = when (error) {
+        is FirebaseNetworkException, is IOException -> EMAIL_NETWORK_MESSAGE
+        is FirebaseTooManyRequestsException -> EMAIL_ERRORS.getValue("ERROR_TOO_MANY_REQUESTS")
+        is FirebaseAuthException -> mapAccountRefreshError(error.errorCode)
+        else -> EMAIL_GENERIC_MESSAGE
+    }
+
+    private suspend fun emailAuth(context: Context, exchange: suspend () -> FirebaseUser?): AuthResult {
+        if (!isFirebaseAvailable(context)) return AuthResult.Error(EMAIL_NOT_CONFIGURED_MESSAGE)
+        return try {
+            val profile = exchange()?.let(::profileOf) ?: return AuthResult.Error(EMAIL_GENERIC_MESSAGE)
+            AuthResult.SignedIn(profile)
+        } catch (cancelled: CancellationException) { throw cancelled
+        } catch (error: Exception) {
+            if (BuildConfig.DEBUG) Log.w(TAG, "Email auth error: ${(error as? FirebaseAuthException)?.errorCode ?: error.javaClass.simpleName}")
+            AuthResult.Error(emailErrorMessage(error))
+        }
+    }
+
+    private fun emailErrorMessage(error: Exception): String = when (error) {
+        is FirebaseNetworkException, is IOException -> EMAIL_NETWORK_MESSAGE
+        is FirebaseTooManyRequestsException -> EMAIL_ERRORS.getValue("ERROR_TOO_MANY_REQUESTS")
+        is FirebaseAuthException -> mapEmailAuthError(error.errorCode)
+        else -> EMAIL_GENERIC_MESSAGE
+    }
+
+    const val EMAIL_NOT_CONFIGURED_MESSAGE = "Chưa cấu hình đăng nhập bằng email trên bản cài này. Bạn có thể chọn Dùng thử."
+    const val EMAIL_NETWORK_MESSAGE = "Không có kết nối mạng. Bạn kiểm tra mạng rồi thử lại nhé."
+    const val EMAIL_GENERIC_MESSAGE = "Chưa thể xử lý lúc này. Bạn thử lại sau nhé."
+    const val SESSION_EXPIRED_MESSAGE = "Phiên đăng nhập đã hết hạn hoặc tài khoản không còn hoạt động. Bạn hãy đăng xuất rồi đăng nhập lại."
+    private const val WRONG_CREDENTIALS = "Email hoặc mật khẩu chưa đúng."
+
+    /** Firebase Auth error codes for email accounts, in the words shown to the family. */
+    private val EMAIL_ERRORS = mapOf(
+        "ERROR_INVALID_EMAIL" to "Email chưa đúng định dạng.",
+        "ERROR_WRONG_PASSWORD" to WRONG_CREDENTIALS,
+        "ERROR_USER_NOT_FOUND" to WRONG_CREDENTIALS,
+        // With email enumeration protection, wrong email and wrong password both arrive as this code.
+        "ERROR_INVALID_CREDENTIAL" to WRONG_CREDENTIALS,
+        "ERROR_EMAIL_ALREADY_IN_USE" to "Email này đã có tài khoản. Bạn chuyển sang Đăng nhập, hoặc chọn Tiếp tục với Google nếu từng dùng Google.",
+        "ERROR_WEAK_PASSWORD" to "Mật khẩu quá yếu. Hãy dùng ít nhất 8 ký tự.",
+        "ERROR_TOO_MANY_REQUESTS" to "Bạn đã thử quá nhiều lần. Hãy đợi vài phút rồi thử lại.",
+        "ERROR_USER_DISABLED" to "Tài khoản này đang bị khóa.",
+        "ERROR_OPERATION_NOT_ALLOWED" to "Đăng nhập bằng email chưa được bật trên Firebase Console.",
+        "ERROR_NETWORK_REQUEST_FAILED" to EMAIL_NETWORK_MESSAGE,
+    )
+
+    internal fun mapEmailAuthError(errorCode: String?): String = EMAIL_ERRORS[errorCode] ?: EMAIL_GENERIC_MESSAGE
+
+    internal fun mapAccountRefreshError(errorCode: String?): String = when (errorCode) {
+        "ERROR_USER_NOT_FOUND", "ERROR_USER_DISABLED", "ERROR_USER_TOKEN_EXPIRED", "ERROR_INVALID_USER_TOKEN" ->
+            SESSION_EXPIRED_MESSAGE
+        else -> mapEmailAuthError(errorCode)
+    }
+
+    private suspend fun <T> Task<T>.awaitTask(): T = suspendCoroutine { cont ->
+        addOnSuccessListener { cont.resume(it) }
+            .addOnFailureListener { cont.resumeWithException(it) }
+            .addOnCanceledListener { cont.resumeWithException(CancellationException("Firebase task cancelled")) }
     }
 
     internal fun mapCredentialError(type: String?, detail: String?): String {
@@ -366,20 +512,9 @@ object GoogleAuthManager : AuthGateway {
                 val credential = GoogleAuthProvider.getCredential(idToken, null)
                 FirebaseAuth.getInstance().signInWithCredential(credential)
                     .addOnSuccessListener { result ->
-                        val user = result.user
-                        val email = user?.email.orEmpty().trim().take(254)
-                        if (user == null || email.isBlank()) {
-                            cont.resumeWithException(IllegalStateException("Missing Gmail user info"))
-                        } else {
-                            cont.resume(
-                                AccountProfile(
-                                    mode = AuthMode.GOOGLE,
-                                    uid = user.uid.trim().take(128),
-                                    email = email,
-                                    displayName = user.displayName.orEmpty().trim().take(80),
-                                ),
-                            )
-                        }
+                        val profile = result.user?.let(::profileOf)
+                        if (profile == null) cont.resumeWithException(IllegalStateException("Missing Gmail user info"))
+                        else cont.resume(profile)
                     }
                     .addOnFailureListener { error ->
                         cont.resumeWithException(error)

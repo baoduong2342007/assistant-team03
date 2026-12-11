@@ -15,6 +15,40 @@ class MealPlanning(private val recipes: Map<String, Recipe>) {
         const val MEAL_QUESTION = "Bạn muốn áp dụng cho bữa nào?"
         const val DISH_QUESTION = "Bạn muốn đổi món mặn, món canh hay món rau?"
         private const val STAPLES = "Gia vị & đồ khô"
+        private val WEEK_PLAN_VERB = Regex("""\b(?:len|lap|tao|xep)\s+thuc\s+don\b""")
+        private val WEEK_SPAN = Regex("""\b(?:ca\s+tuan|tuan\s+nay|7\s+ngay|(?:mot|1)\s+tuan)\b""")
+        private val PLAN_NEGATION_PLAIN = Regex("""\b(?:dung|khoi|khong\s+(?:len|lap|tao|xep|doi|thay|can)|thoi\s+(?:khong|khoi))\b""")
+        private val PLAN_NEGATION_ACCENTED = Regex("""(?<!\p{L})(?:đừng|khỏi|không\s+(?:lên|lập|tạo|xếp|đổi|thay|cần)|thôi\s+(?:không|khỏi))(?!\p{L})""")
+        private val HOWTO_QUESTION = Regex("""\b(?:the\s+nao|nhu\s+the\s+nao|ra\s+sao|co\s+nen|duoc\s+khong)\b""")
+        // Constraints that weekPlanFallback cannot parse into planMeals args; leave those turns to the model.
+        private val EXTRA_PLAN_CONSTRAINTS = Regex(
+            """\b(?:(?:duoi|toi\s+da|khong\s+qua|tam|khoang)\s*\d+\s*(?:phut|p|k|nghin|ngan|dong|vnd)|""" +
+                """ngan\s+sach|tiet\s+kiem|gia\s+re|re|cho\s+\d+\s+nguoi|an\s+(?:nhe|chay|kieng|nhat)|""" +
+                """it\s+(?:muoi|duong|dau|mo)|khong\s+(?:chien|xao|dau\s+mo)|mem\s+de\s+nhai|thanh\s+dam|nau\s+nhanh|nhanh\s+gon)\b""",
+        )
+        // Words that introduce the dish the user wants, on accent-free text ("thành phở bò", "muốn ăn món X").
+        private val TARGET_TRIGGER = Regex("""\b(thanh|sang|bang|muon an|muon nau|nau)\s+(?:(?:mot|1)\s+)?(?:mon\s+)?""")
+        private val NEGATION_PREFIX = Regex("""\b(?:khong|chua|dung|tranh|ngan|het|bo)\s*$""")
+        private val NAU_PREFIX = Regex("""\bnau\s*$""")
+        // "nấu mất bao lâu", "nấu lúc mấy giờ": a question about cooking, not a dish name.
+        // Avoid bare syllables like "luc" ("bò lúc lắc") or "mat" ("gà nướng mật ong").
+        private val QUESTION_WORD = Regex("""(?:^|\b)(?:gi|nao|sao|may|bao lau|bao nhieu|mat bao lau|luc (?:may|nao)|khi nao|the nao|ra sao)\b""")
+        // Cooking-question tails cut before "khong" by CLAUSE_STOP ("nấu kịp không?", "nấu mất khoảng 30 phút", "nấu khi về").
+        private val TAIL_QUESTION = Regex("""^(?:kip(?:\s+khong|\s*$|[?!.,])|mat\s+(?:bao\s+lau|khoang|tam|\d)|khi\s+\w)""")
+        private val MORNING_AFTER =Regex("""^(?:mai|nay|som|mot|hai|ba|thu|chu nhat|ngay|hom|kia|an|nau|nao|gi)\b""")
+        // Where the dish name ends: punctuation, particles, time words.
+        private val CLAUSE_STOP = Regex(
+            """[,.;?!]|\b(?:nhe|nha|di|a|voi|va|nhung|hoac|hay|vi|duoc\s+khong|khong|cho\s+(?:minh|toi|em|anh|chi|nha|do)|""" +
+                """(?:giup|ho)\s+(?:minh|toi|em|anh|chi|chau|nha)|(?:sang|toi|trua)\s+(?:nay|mai)|ngay\s+(?:mai|kia|mot)|""" +
+                """hom\s+nay|tuan\s+nay|bua\s+(?:sang|trua|toi)|thu\s+(?:hai|ba|tu|bon|nam|sau|bay|[2-7])|chu\s+nhat)\b""",
+        )
+        // Targets that name no dish: "sang món khác", "nấu gì", "nấu nhanh dưới 45 phút", "nấu tầm 20 phút", "nấu hơi chậm".
+        private val GENERIC_TARGET = Regex(
+            """^(?:khac|nao|gi|moi|bat\s+ky|tuy|sao|the\s+nao|duoc|het|xong|lai|them|cho|co|an|bang|voi|tu|trong|duoi|tren|it|""" +
+                """khong|nhanh|gon|cham|lau|hoi|kem|tam|khoang|kieu|cach|com|de\s+(?:nau|lam|an)|don\s+gian|nhe|chay|kieng|thanh\s+dam|""" +
+                """\d+\s*(?:phut|p|mon|bua|nguoi)|(?:man|canh|rau)(?:\s+(?:khac|nao|gi|moi)|$)|""" +
+                """(?:cai|thu|do|bua|mon)\s+(?:khac|nao|gi|moi|chay|nhe|nhanh|an))\b""",
+        )
         fun normalize(value: String): String = Normalizer.normalize(value.lowercase(Locale.ROOT), Normalizer.Form.NFD)
             .replace("đ", "d").replace(Regex("\\p{M}+"), "").trim().replace(Regex("\\s+"), " ")
         fun parseDay(value: String): LocalDate = LocalDate.parse(value).also { require(it.toString() == value) }
@@ -149,6 +183,49 @@ class MealPlanning(private val recipes: Map<String, Recipe>) {
         val pattern = Regex("""\b(?:$command)\s+($slot(?:(?:, *| va | cung )$slot)*)\b""")
         return pattern.findAll(normalize(question)).flatMap { Regex("""\b(man|canh|rau)\b""").findAll(it.groupValues[1]) }
             .map { mapOf("man" to 0, "canh" to 1, "rau" to 2).getValue(it.value) }.toSet()
+    }
+
+    /**
+     * "Lên thực đơn cả tuần cho nhà mình": an unambiguous request to plan the whole week from today. Questions, negations,
+     * other spans ("3 ngày tới", "tuần sau"), extra constraints, and named meals ("bữa tối tuần này") are left to the model.
+     */
+    fun isWholeWeekPlanRequest(question: String): Boolean {
+        if ('?' in question) return false
+        val text = normalize(question)
+        val nfc = Normalizer.normalize(question.lowercase(Locale.ROOT), Normalizer.Form.NFC)
+        val hasAccents = text != nfc.trim().replace(Regex("\\s+"), " ")
+        val negated = if (hasAccents) PLAN_NEGATION_ACCENTED.containsMatchIn(nfc) else PLAN_NEGATION_PLAIN.containsMatchIn(text)
+        return WEEK_PLAN_VERB.containsMatchIn(text) && WEEK_SPAN.containsMatchIn(text) &&
+            !negated && !HOWTO_QUESTION.containsMatchIn(text) &&
+            !EXTRA_PLAN_CONSTRAINTS.containsMatchIn(text) && mentionedMeals(question).isEmpty()
+    }
+
+    /**
+     * A dish the user asked to change to or eat ("thành phở bò", "sang món phở bò", "muốn ăn bún chả") that is not in
+     * the catalog; null when every named dish is in the catalog or the target is generic ("sang món khác", "nấu gì").
+     * Only the current message is read, so accepting a suggestion in the next turn is not blocked.
+     */
+    fun unknownRequestedDish(question: String): String? {
+        val text = normalize(question)
+        val catalogNames = recipes.values.map { normalize(it.name) }
+        for (match in TARGET_TRIGGER.findAll(text)) {
+            val trigger = match.groupValues[1]
+            val prefix = text.substring(0, match.range.first)
+            if (trigger == "bang" && NAU_PREFIX.containsMatchIn(prefix)) continue
+            val tail0 = text.substring(match.range.last + 1)
+            // Without accents "sáng" (morning: "sáng mai", "bữa sáng") reads like "sang" (to).
+            if (trigger == "sang" && (MORNING_AFTER.containsMatchIn(tail0) || Regex("""\bbua\s*$""").containsMatchIn(prefix))) continue
+            if (trigger in setOf("muon an", "muon nau", "nau") && NEGATION_PREFIX.containsMatchIn(prefix)) continue
+            val tail = text.substring(match.range.last + 1).trim()
+            if (tail.isEmpty() || GENERIC_TARGET.containsMatchIn(tail) || TAIL_QUESTION.containsMatchIn(tail)) continue
+            val candidate = CLAUSE_STOP.split(tail, limit = 2).first().trim()
+            if (candidate.isEmpty() || GENERIC_TARGET.containsMatchIn(candidate) || QUESTION_WORD.containsMatchIn(candidate)) continue
+            val inCatalog = catalogNames.any { name ->
+                Regex("^${Regex.escape(name)}\\b").containsMatchIn(tail) || Regex("\\b${Regex.escape(candidate)}\\b").containsMatchIn(name)
+            } || candidate in namesByAlias || PlannerEngine.searchSynonyms.keys.any { normalize(it) == candidate }
+            if (!inCatalog) return candidate
+        }
+        return null
     }
 
     fun requestedRecipes(question: String): Map<Int, String> {
