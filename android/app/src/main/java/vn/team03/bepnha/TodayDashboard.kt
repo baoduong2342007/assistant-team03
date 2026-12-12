@@ -34,7 +34,6 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Favorite
 import androidx.compose.material.icons.outlined.FavoriteBorder
-import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.ShoppingCart
@@ -126,7 +125,6 @@ import androidx.lifecycle.repeatOnLifecycle
     }
 
     val nextMenu = remember(plans, vm.today, currentMeal) { vm.engine.menu(vm.state, vm.today, currentMeal) }
-    val hasActiveReminderBadge = vm.state.reminders.isNotEmpty() || vm.state.shopping.enabled
 
     Box(
         Modifier.fillMaxSize().background(
@@ -200,33 +198,6 @@ import androidx.lifecycle.repeatOnLifecycle
                                     modifier = Modifier.size(40.dp),
                                 ) {
                                     Icon(Icons.Outlined.Close, "Xóa tìm kiếm", tint = KitchenMuted)
-                                }
-                            }
-                        }
-                    }
-                    if (!browsing) {
-                        val bellInteraction = remember { MutableInteractionSource() }
-                        Surface(
-                            onClick = vm::openReminders,
-                            interactionSource = bellInteraction,
-                            shape = CircleShape,
-                            color = Color.White,
-                            shadowElevation = 4.dp,
-                            border = BorderStroke(1.dp, KitchenCardBorder),
-                            modifier = Modifier.size(52.dp).pressCompression(bellInteraction)
-                                .testTag("home-bell")
-                                .semantics { contentDescription = "Thông báo và nhắc nhở" },
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(Icons.Outlined.Notifications, null, Modifier.size(22.dp), tint = KitchenGreen)
-                                if (hasActiveReminderBadge) {
-                                    Box(
-                                        Modifier.align(Alignment.TopEnd)
-                                            .padding(top = 12.dp, end = 12.dp)
-                                            .size(8.dp)
-                                            .clip(CircleShape)
-                                            .background(KitchenTerracotta),
-                                    )
                                 }
                             }
                         }
@@ -338,7 +309,7 @@ import androidx.lifecycle.repeatOnLifecycle
 /** Rotating contextual search bar placeholder with smooth typewriter cadence (12s hold) and Calm/Reduce-Motion fade fallback. */
 @Composable
 private fun TypewriterPlaceholder(prompts: List<String>, paused: Boolean) {
-    val list = prompts.ifEmpty { listOf("Tìm món ăn hoặc nguyên liệu...") }
+    val list = prompts.ifEmpty { listOf("Tìm món hoặc nguyên liệu...") }
     val level = rememberMotionLevel()
     val owner = LocalLifecycleOwner.current
     var index by remember { mutableIntStateOf(0) }
@@ -361,11 +332,11 @@ private fun TypewriterPlaceholder(prompts: List<String>, paused: Boolean) {
             }
         }
         AnimatedContent(
-            targetState = if (paused) "Tìm món ăn hoặc nguyên liệu..." else currentText,
+            targetState = if (paused) "Tìm món hoặc nguyên liệu..." else currentText,
             transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(180)) },
             label = "calm placeholder",
         ) { text ->
-            Text(text, style = MaterialTheme.typography.bodyLarge, color = SearchHint, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(text, style = MaterialTheme.typography.bodyMedium, color = SearchHint, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         return
     }
@@ -410,7 +381,7 @@ private fun TypewriterPlaceholder(prompts: List<String>, paused: Boolean) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(
             text = shown,
-            style = MaterialTheme.typography.bodyLarge,
+            style = MaterialTheme.typography.bodyMedium,
             color = SearchHint,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -419,7 +390,7 @@ private fun TypewriterPlaceholder(prompts: List<String>, paused: Boolean) {
         if (cursorOn) {
             Text(
                 text = "|",
-                style = MaterialTheme.typography.bodyLarge,
+                style = MaterialTheme.typography.bodyMedium,
                 color = KitchenGreen,
                 fontWeight = FontWeight.Medium,
             )

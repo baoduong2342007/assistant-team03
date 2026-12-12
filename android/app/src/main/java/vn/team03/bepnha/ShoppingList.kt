@@ -18,6 +18,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -36,10 +38,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -213,22 +217,54 @@ private const val OTHER_GROUP = "Khác"
     if (clearing) ClearShoppingDialog(onDismiss = { clearing = false }, onConfirm = { clearing = false; vm.clearShopping() })
 }
 
-/** Buy for one meal, several meals together, or the whole day in one trip. */
+/** Buy for one meal, several meals together, or the whole day in one trip — always stays on a single clean row. */
 @Composable private fun ShoppingMealPicker(vm: PlannerViewModel, meals: Set<Meal>) {
     val wholeDay = meals.size == Meal.entries.size
-    FlowRow(Modifier.semantics { contentDescription = "Mua cho bữa nào" }, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        val colors = FilterChipDefaults.filterChipColors(selectedContainerColor = KitchenGreen, selectedLabelColor = Color.White,
-            selectedLeadingIconColor = Color.White, containerColor = Color.White)
-        val border = @Composable { selected: Boolean -> FilterChipDefaults.filterChipBorder(true, selected, borderColor = KitchenCardBorder) }
-        Meal.entries.forEach { meal ->
-            val selected = meal in meals
-            FilterChip(selected = selected, onClick = { vm.toggleShopMeal(meal) }, label = { Text(meal.title) },
-                leadingIcon = if (selected) { { Icon(Icons.Outlined.Check, null, Modifier.size(16.dp)) } } else null,
-                colors = colors, border = border(selected), modifier = Modifier.testTag("shop-${meal.value}"))
+    val largeFont = LocalDensity.current.fontScale > 1.3f
+
+    @Composable fun MealPill(label: String, isSelected: Boolean, tag: String, modifier: Modifier, onClick: () -> Unit) {
+        val bg by animateColorAsState(if (isSelected) KitchenGreen else Color.White, tween(160, easing = KitchenFastEase), label = "shop meal bg")
+        val fg by animateColorAsState(if (isSelected) Color.White else KitchenInk, tween(160, easing = KitchenFastEase), label = "shop meal fg")
+        val borderColor by animateColorAsState(if (isSelected) KitchenGreen else KitchenCardBorder, tween(160, easing = KitchenFastEase), label = "shop meal border")
+        Surface(
+            onClick = onClick,
+            shape = RoundedCornerShape(12.dp),
+            color = bg,
+            contentColor = fg,
+            border = BorderStroke(1.dp, borderColor),
+            modifier = modifier.heightIn(min = 42.dp).testTag(tag).semantics { selected = isSelected },
+        ) {
+            Box(
+                Modifier.padding(horizontal = if (largeFont) 14.dp else 8.dp, vertical = 8.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(label, style = MaterialTheme.typography.labelLarge, maxLines = 1, softWrap = false)
+            }
         }
-        FilterChip(selected = wholeDay, onClick = vm::shopWholeDay, label = { Text("Cả ngày") },
-            leadingIcon = if (wholeDay) { { Icon(Icons.Outlined.Check, null, Modifier.size(16.dp)) } } else null,
-            colors = colors, border = border(wholeDay), modifier = Modifier.testTag("shop-day"))
+    }
+
+    if (largeFont) {
+        LazyRow(
+            Modifier.fillMaxWidth().semantics { contentDescription = "Mua cho bữa nào" },
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            items(Meal.entries, key = { it.value }) { meal ->
+                MealPill(meal.short, meal in meals, "shop-${meal.value}", Modifier) { vm.toggleShopMeal(meal) }
+            }
+            item("whole-day") {
+                MealPill("Cả ngày", wholeDay, "shop-day", Modifier, vm::shopWholeDay)
+            }
+        }
+    } else {
+        Row(
+            Modifier.fillMaxWidth().semantics { contentDescription = "Mua cho bữa nào" },
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Meal.entries.forEach { meal ->
+                MealPill(meal.short, meal in meals, "shop-${meal.value}", Modifier.weight(1f)) { vm.toggleShopMeal(meal) }
+            }
+            MealPill("Cả ngày", wholeDay, "shop-day", Modifier.weight(1.25f), vm::shopWholeDay)
+        }
     }
 }
 

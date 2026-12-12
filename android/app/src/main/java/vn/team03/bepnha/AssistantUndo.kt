@@ -38,5 +38,20 @@ sealed interface PlannerEffect {
     data object ExactAlarms : PlannerEffect
 }
 
+/** One dish change row inside [ProposalMealUi] for visual thumbnail preview and tap-to-open recipe. */
+data class ProposalDishUi(
+    val recipeId: String,
+    val name: String,
+    val replacedName: String?,
+    val kindLabel: String,
+    val minutes: Int,
+)
+
 /** A group of dish swaps for one meal in a proposal, shown and removable as a unit. */
-data class ProposalMealUi(val date: java.time.LocalDate, val meal: Meal, val title: String, val lines: List<String>)
+data class ProposalMealUi(
+    val date: java.time.LocalDate,
+    val meal: Meal,
+    val title: String,
+    val lines: List<String>,
+    val dishes: List<ProposalDishUi> = emptyList(),
+)

@@ -199,6 +199,7 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
         data class MarkWelcomeSeen(val dataVersion: Int) : LocalWrite
         data class SignOutStaleAuth(val expectedUid: String, val requiredEpoch: Int) : LocalWrite
         data class SignOutUnauthenticated(val requiredEpoch: Int) : LocalWrite
+        data class SignOutClean(val dataVersion: Int) : LocalWrite
         data class Wipe(val dataVersion: Int) : LocalWrite
     }
     // Serialize writes and deletion so pending saves cannot restore erased data.
@@ -495,6 +496,21 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
             is SyncStatus.Failed -> "Chưa đồng bộ được. Bạn hãy thử lại sau."
         }
 
+    val hasUnsyncedChanges: Boolean
+        get() = syncStatus is SyncStatus.Pending || syncStatus is SyncStatus.Waiting ||
+            syncStatus is SyncStatus.Failed || syncStatus is SyncStatus.NeedsChoice || syncStatus is SyncStatus.Connecting
+
+    fun syncNow() {
+        val account = state.account
+        if (!account.isSignedIn || account.uid.isBlank() || syncDeleting || wipeInProgress) return
+        val active = sync
+        if (active == null) {
+            bindSyncIfSignedIn()
+        } else {
+            active.syncNow(account.uid)
+        }
+    }
+
     override fun onCleared() {
         sync?.stop()
         authStateDetach?.invoke()
@@ -574,6 +590,21 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
                         runCatching {
                             GoogleAuthManager.signOutIfUnauthenticated(application) {
                                 write.requiredEpoch == authEpochCounter
+                            }
+                        }
+                    }
+                    is LocalWrite.SignOutClean -> {
+                        val reminders = runCatching { ReminderStore.clearAll(application) }
+                        val chat = runCatching { chatStore.clearAll() }
+                        val planner = runCatching { storage.clearAll() }
+                        val welcome = runCatching { storage.resetWelcome() }
+                        withContext(Dispatchers.Main) {
+                            if (write.dataVersion == localDataVersion) {
+                                wipeInProgress = false
+                                wipeInProgressFlag = false
+                            }
+                            if (reminders.isFailure || chat.isFailure || planner.isFailure || welcome.isFailure) {
+                                message = "Đã đăng xuất, nhưng chưa dọn sạch được toàn bộ dữ liệu tạm trên máy."
                             }
                         }
                     }
@@ -1463,7 +1494,7 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
         failedTurn = null
         failedMessageId = null
         assistantBusy = true
-        assistantStatus = "Đang kết nối trợ lý…"
+        assistantStatus = "Bếp Nhà đang suy nghĩ…"
         assistantStreamingText = ""
         assistantError = null
         activeJob = viewModelScope.launch {
@@ -1613,14 +1644,33 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
         assistantProposal = commands.proposal(proposal.base, remaining, today, System.currentTimeMillis())
     }
 
-    /** Dish swaps of the open proposal grouped by meal, in day order, for a short readable preview. */
+    /** Dish swaps of the open proposal grouped by meal, in day order, for a short visual preview. */
     fun proposalMeals(): List<ProposalMealUi> {
         val proposal = assistantProposal ?: return emptyList()
         return proposal.actions.filter { it.type == AssistantActionType.swap_recipe }
             .groupBy { it.date to it.meal }.toSortedMap(compareBy({ it.first }, { it.second.ordinal }))
             .map { (target, swaps) ->
-                ProposalMealUi(target.first, target.second, "${target.second.title} · ${PlannerEngine.fullDate(target.first)}",
-                    swaps.sortedBy { it.index }.map { commands.swapLine(proposal.base, it) })
+                val sorted = swaps.sortedBy { it.index }
+                val existingMenu = engine.menu(proposal.base, target.first, target.second)
+                val dishes = sorted.mapNotNull { action ->
+                    val recipe = engine.recipes[action.recipeId] ?: return@mapNotNull null
+                    val replaced = existingMenu.firstOrNull { it.kind == recipe.kind }
+                        ?.takeIf { it.id != recipe.id }?.name
+                    ProposalDishUi(
+                        recipeId = recipe.id,
+                        name = recipe.name,
+                        replacedName = replaced,
+                        kindLabel = recipe.kind.label,
+                        minutes = recipe.minutes,
+                    )
+                }
+                ProposalMealUi(
+                    date = target.first,
+                    meal = target.second,
+                    title = "${target.second.title} · ${PlannerEngine.fullDate(target.first)}",
+                    lines = sorted.map { commands.swapLine(proposal.base, it) },
+                    dishes = dishes,
+                )
             }
     }
     /** True when every meal targeted by swap_recipe in the open proposal was previously empty (creating rather than swapping). */
@@ -2042,18 +2092,79 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
         finishWelcome(bindSync = false)
     }
 
-    fun signOutAccount(token: Int? = null) {
+    fun signOutAccount(token: Int? = null, clearLocalData: Boolean = true) {
         if (token != null && token != authEpoch) return
-        stopSync()
+        if (!clearLocalData) {
+            stopSync()
+            bumpAuthEpoch()
+            activeSignInEpoch = null
+            authBusy = false
+            authSigningOut = false
+            val transition = AccountSessionLogic.signOut(state)
+            if (transition.state != state) update(transition.state)
+            pendingWelcomeAccount = null
+            authError = null
+            message = transition.message
+            return
+        }
+        syncNeedsChoice = false
+        sync?.forget()
+        exitCookAlong()
+        invalidateTurn("")
+        finishAssistant(restoreRecipe = false)
+        voiceController?.setRate(VoiceSettings().rate)
+        assistantQuestion = ""
+        assistantError = null
+        assistantRecipeId = null
+        assistantOrigin = Screen.TODAY
+        greetedFor = null
+        lastMenuChanges = emptyList()
+        unansweredMessageIds.clear()
+        historyState = emptyList()
+        spokenMessageId = null
+        spokenProposal = null
+        undo.clear()
+        chatVersion++
+
+        today = PlannerEngine.today()
+        now = clockMillis()
+        cookServeOverrides = emptyMap()
+        state = engine.normalizeDate(PlannerState(date = today), today)
+        fridgeItems = emptyList()
+        fridgeDraft = ""
+        fridgeMeal = state.meal
+        fridgeTrays = emptyList()
+        fridgeHiddenCount = 0
+        fridgeHiddenReasons = emptyList()
+        fridgeLoading = false
+        homePromptCacheKey = null
+        homePromptJob?.cancel()
+        homeSearchPrompts = emptyList()
+        exitTodayBrowse()
+        setPlanWeek(false)
+        nav = NavigationState()
+        sheet = null
+        returnToConflictReview = false
+        effect = null
+        appLocked = false
+        appLockError = null
+        appLockPolicy.reset()
         bumpAuthEpoch()
         activeSignInEpoch = null
         authBusy = false
         authSigningOut = false
-        val transition = AccountSessionLogic.signOut(state)
-        if (transition.state != state) update(transition.state)
-        pendingWelcomeAccount = null
+        wipeInProgress = true
+        wipeInProgressFlag = true
         authError = null
-        message = transition.message
+        passwordResetBusy = false
+        passwordResetError = null
+        passwordResetSentTo = null
+        pendingWelcomeAccount = null
+        showWelcome = true
+        message = AccountSessionLogic.SIGNED_OUT_MESSAGE
+        localDataVersion++
+        dataVersionCounter = localDataVersion
+        writes.trySend(LocalWrite.SignOutClean(dataVersionCounter))
     }
 
     /** Ends the first-run welcome; commits any pending Google account and family setup atomically. */

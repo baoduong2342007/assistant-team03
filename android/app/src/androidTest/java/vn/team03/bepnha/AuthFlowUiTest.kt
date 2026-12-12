@@ -140,18 +140,19 @@ class AuthFlowUiTest {
 
         // Sign in from Account screen and verify signed-in email appears.
         compose.onNodeWithTag("account-google-signin").performClick()
-        compose.onNodeWithTag("account-status").assertTextEquals("Đã đăng nhập Gmail")
+        compose.onNodeWithTag("account-status").assertTextEquals("Tài khoản Google")
         compose.onNodeWithTag("account-email").assertTextEquals("bepnha.family@gmail.com")
 
-        // Sign out via confirmation dialog and return to Guest mode.
+        // Sign out via confirmation dialog and return to Welcome login screen with local cache cleared.
         compose.onNodeWithTag("account-settings-screen").performScrollToNode(hasTestTag("account-sign-out"))
         compose.onNodeWithTag("account-sign-out").assertIsDisplayed().performClick()
         compose.onNodeWithText("Đăng xuất tài khoản?").assertIsDisplayed()
         compose.onNodeWithTag("account-sign-out-confirm").performClick()
-        compose.onNodeWithTag("account-status").assertTextEquals("Đang dùng thử (Khách)")
+        compose.onNodeWithTag("welcome").assertIsDisplayed()
         compose.runOnIdle {
             assertEquals(1, signOutCount)
             assertFalse(vm.state.account.isSignedIn)
+            assertTrue(vm.showWelcome)
         }
     }
 
@@ -195,7 +196,7 @@ class AuthFlowUiTest {
         compose.onNodeWithTag("auth-password").performTextInput("Matkhau123")
         compose.onNodeWithTag("auth-submit").performScrollTo().performClick()
         compose.onNodeWithTag("auth-close").assertDoesNotExist()
-        compose.onNodeWithTag("account-status").assertTextEquals("Đã đăng nhập bằng email")
+        compose.onNodeWithTag("account-status").assertTextEquals("Tài khoản Email")
         compose.onNodeWithTag("account-email").assertTextEquals("nha@example.com")
         compose.runOnIdle { assertEquals(emailAccount, vm.state.account) }
     }

@@ -192,7 +192,7 @@ class AssistantService(
         if (!provider.embedsCatalog) payload.put("catalog", JSONArray(catalogJson))
         val payloadChars = if (BuildConfig.DEBUG) payload.toString().length else 0
         val tools = mutableListOf<String>()
-        onProgress(AssistantProgress.Status("Đang kết nối trợ lý…"))
+        onProgress(AssistantProgress.Status("Bếp Nhà đang suy nghĩ…"))
         val session = provider.open(payload, onProgress)
         var results = emptyList<AssistantToolResult>()
         var advised = false

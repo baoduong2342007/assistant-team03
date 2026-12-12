@@ -3,6 +3,7 @@ package vn.team03.bepnha
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.SizeTransform
@@ -42,6 +43,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -300,25 +302,38 @@ private data class TopBarContent(val showBack: Boolean, val title: String, val s
         val extraHidePx = with(density) { 40.dp.toPx() } + navBarInsetPx
         var barHeightPx by remember { mutableIntStateOf(0) }
         var timerHeightPx by remember { mutableIntStateOf(0) }
+        val showTopBar = !hideTopBar && !compactKeyboard
+        val currentTopBar = TopBarContent(showBack, title, subtitle)
+        var frozenTopBar by remember { mutableStateOf(currentTopBar) }
+        if (showTopBar) SideEffect { frozenTopBar = currentTopBar }
+        val displayedTopBar = if (showTopBar) currentTopBar else frozenTopBar
         val hasTimer = !assistant && (extraTimers != null || timer != null)
         val timerHeightDp = with(density) { if (hasTimer) timerHeightPx.toDp() else 0.dp }
         LaunchedEffect(hasTimer) { if (!hasTimer) timerHeightPx = 0 }
         LaunchedEffect(showBottomBar) { if (!showBottomBar) barHeightPx = 0 }
 
         Box(Modifier.fillMaxSize().testTag("native-root")) {
-            Scaffold(
-                modifier = Modifier.fillMaxSize()
-                    .then(if (showBottomBar && !simpleMode) Modifier.nestedScroll(bottomBarScroll.connection) else Modifier),
-                containerColor = pageColor,
-                topBar = {
-                    if (!hideTopBar && !compactKeyboard) {
-                        Surface(color = headerColor, contentColor = contentColorFor(headerColorTarget)) {
+            SubcomposeLayout(Modifier.fillMaxSize()) { constraints ->
+                val looseConstraints = constraints.copy(minHeight = 0)
+                val topBarPlaceables = subcompose("overlay-top-bar") {
+                    AnimatedVisibility(
+                        visible = showTopBar,
+                        enter = if (motion) fadeIn(tween(180, easing = KitchenFastEase)) else EnterTransition.None,
+                        exit = if (motion) fadeOut(tween(130, easing = KitchenFastEase)) else ExitTransition.None,
+                        modifier = Modifier.fillMaxWidth(),
+                        label = "overlay top bar",
+                    ) {
+                        Surface(
+                            color = headerColor,
+                            contentColor = contentColorFor(headerColorTarget),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
                             Row(
                                 Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 8.dp, vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 AnimatedContent(
-                                    targetState = TopBarContent(showBack, title, subtitle),
+                                    targetState = displayedTopBar,
                                     contentKey = { it.showBack to (it.subtitle != null) },
                                     modifier = Modifier.weight(1f),
                                     transitionSpec = {
@@ -360,21 +375,41 @@ private data class TopBarContent(val showBack: Boolean, val title: String, val s
                             }
                         }
                     }
-                },
-                snackbarHost = {
-                    Box(Modifier.padding(bottom = (if (barVisible) 88.dp else 12.dp) + timerHeightDp)) { snackbarHost() }
-                },
-            ) { padding ->
-                val adjustedPadding = PaddingValues(
-                    start = padding.calculateStartPadding(androidx.compose.ui.platform.LocalLayoutDirection.current),
-                    top = padding.calculateTopPadding(),
-                    end = padding.calculateEndPadding(androidx.compose.ui.platform.LocalLayoutDirection.current),
-                    bottom = padding.calculateBottomPadding() + timerHeightDp,
-                )
-                if (padContent) {
-                    Box(Modifier.fillMaxSize().padding(adjustedPadding).consumeWindowInsets(adjustedPadding)) { content(adjustedPadding) }
-                } else {
-                    content(adjustedPadding)
+                }.map { it.measure(looseConstraints) }
+
+                val measuredTopPx = if (showTopBar) (topBarPlaceables.maxOfOrNull { it.height } ?: 0) else 0
+                val measuredTopDp = measuredTopPx.toDp()
+
+                val bodyPlaceables = subcompose("scaffold-body") {
+                    Scaffold(
+                        modifier = Modifier.fillMaxSize()
+                            .then(if (showBottomBar && !simpleMode) Modifier.nestedScroll(bottomBarScroll.connection) else Modifier),
+                        containerColor = pageColor,
+                        snackbarHost = {
+                            Box(Modifier.padding(bottom = (if (barVisible) 88.dp else 12.dp) + timerHeightDp)) { snackbarHost() }
+                        },
+                    ) { padding ->
+                        val adjustedPadding = PaddingValues(
+                            start = padding.calculateStartPadding(androidx.compose.ui.platform.LocalLayoutDirection.current),
+                            top = when {
+                                showTopBar -> measuredTopDp
+                                compactKeyboard -> padding.calculateTopPadding()
+                                else -> 0.dp
+                            },
+                            end = padding.calculateEndPadding(androidx.compose.ui.platform.LocalLayoutDirection.current),
+                            bottom = padding.calculateBottomPadding() + timerHeightDp,
+                        )
+                        if (padContent) {
+                            Box(Modifier.fillMaxSize().padding(adjustedPadding).consumeWindowInsets(adjustedPadding)) { content(adjustedPadding) }
+                        } else {
+                            content(adjustedPadding)
+                        }
+                    }
+                }.map { it.measure(constraints) }
+
+                layout(constraints.maxWidth, constraints.maxHeight) {
+                    bodyPlaceables.forEach { it.placeRelative(0, 0) }
+                    topBarPlaceables.forEach { it.placeRelative(0, 0) }
                 }
             }
 

@@ -214,7 +214,7 @@ class AssistantServiceTest {
         }
         val statuses = progress.filterIsInstance<AssistantProgress.Status>().map { it.text }
         assertTrue(statuses.size >= 2)
-        assertEquals(listOf("Đang kết nối trợ lý…", "Đang xem công thức…"), statuses.take(2))
+        assertEquals(listOf("Bếp Nhà đang suy nghĩ…", "Đang xem công thức…"), statuses.take(2))
     }
 
     @Test fun streamablePreviewSuppressesJsonAndCodeFences() {

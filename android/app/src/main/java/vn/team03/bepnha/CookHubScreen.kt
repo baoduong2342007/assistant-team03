@@ -67,8 +67,6 @@ import androidx.compose.ui.unit.sp
         ).take(if (query.isBlank() && !favOnly && !quickOnly && kindFilter == null) 6 else 24)
     }
 
-    val columns = if (LocalDensity.current.fontScale > 1.3f) 1 else 2
-
     LazyColumn(
         modifier = Modifier.fillMaxSize().background(KitchenPaper).testTag("cook-hub"),
         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 40.dp),
@@ -163,18 +161,15 @@ import androidx.compose.ui.unit.sp
                 }
             }
         } else {
-            items(singleDishResults.chunked(columns), key = { "cook-row-${it.first().id}" }) { row ->
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    row.forEach { recipe ->
-                        QuickCookDishTile(
-                            recipe = recipe,
-                            onOpen = { vm.openRecipe(recipe.id) },
-                            onCook = { vm.startCookAlongRecipe(recipe.id) },
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                    if (row.size < columns) Spacer(Modifier.weight(1f))
-                }
+            items(singleDishResults, key = { "cook-dish-${it.id}" }) { recipe ->
+                val assessment = remember(recipe.id, vm.state.diet, vm.state.key) { vm.assessRecipe(recipe) }
+                QuickCookDishTile(
+                    recipe = recipe,
+                    conflictMessage = assessment.hardConflicts.firstOrNull()?.message,
+                    onOpen = { vm.openRecipe(recipe.id) },
+                    onCook = { vm.startCookAlongRecipe(recipe.id) },
+                    modifier = Modifier.fillMaxWidth(),
+                )
             }
         }
 
@@ -295,14 +290,12 @@ private fun CookHubHeroMealCard(
                     Spacer(Modifier.width(6.dp))
                     Text("Bắt đầu nấu rảnh tay", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                 }
-                OutlinedButton(
+                TextButton(
                     onClick = { vm.navigate(Screen.COOK_PLAN) },
-                    shape = CircleShape,
-                    border = BorderStroke(1.dp, KitchenOnGreen.copy(alpha = 0.4f)),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp).testTag("open-cook-plan"),
+                    colors = ButtonDefaults.textButtonColors(contentColor = KitchenOnGreen),
+                    modifier = Modifier.align(Alignment.CenterHorizontally).heightIn(min = 44.dp).testTag("open-cook-plan"),
                 ) {
-                    Text("Xem lịch nấu 2 bếp")
+                    Text("Xem trước trình tự các bước ›", style = MaterialTheme.typography.labelLarge)
                 }
             }
         }
@@ -312,6 +305,7 @@ private fun CookHubHeroMealCard(
 @Composable
 private fun QuickCookDishTile(
     recipe: Recipe,
+    conflictMessage: String? = null,
     onOpen: () -> Unit,
     onCook: () -> Unit,
     modifier: Modifier = Modifier,
@@ -323,18 +317,39 @@ private fun QuickCookDishTile(
         interactionSource = cardInteraction,
         shape = RoundedCornerShape(16.dp),
         color = Color.White,
-        border = BorderStroke(1.dp, KitchenCardBorder),
+        border = BorderStroke(1.dp, if (conflictMessage != null) DietConflictInk.copy(alpha = 0.35f) else KitchenCardBorder),
         modifier = modifier.pressCompression(cardInteraction, playInteraction).testTag("cook-dish-tile-${recipe.id}"),
     ) {
         Row(
-            Modifier.padding(10.dp),
+            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            RecipePhoto(recipe, Modifier.size(54.dp).clip(RoundedCornerShape(12.dp)))
+            RecipePhoto(recipe, Modifier.size(58.dp).clip(RoundedCornerShape(12.dp)))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text(recipe.name, style = MaterialTheme.typography.labelLarge, color = KitchenInk, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Text("${recipe.minutes} phút", style = MaterialTheme.typography.bodySmall, color = KitchenMuted)
+                Text(
+                    recipe.name,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = KitchenInk,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    "${recipe.kind.label} · ${recipe.minutes} phút · ${PlannerEngine.caloriesLabel(recipe.calories)}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = KitchenMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (!conflictMessage.isNullOrBlank()) {
+                    Text(
+                        conflictMessage,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = DietConflictInk,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
             IconButton(
                 onClick = onCook,
@@ -342,10 +357,10 @@ private fun QuickCookDishTile(
                 modifier = Modifier.size(48.dp).semantics { contentDescription = "Nấu ngay ${recipe.name}" }.testTag("quick-cook-${recipe.id}"),
             ) {
                 Box(
-                    Modifier.size(36.dp).clip(CircleShape).background(KitchenGreen),
+                    Modifier.size(38.dp).clip(CircleShape).background(KitchenGreen),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(Icons.Outlined.PlayArrow, null, Modifier.size(18.dp), tint = Color.White)
+                    Icon(Icons.Outlined.PlayArrow, null, Modifier.size(20.dp), tint = Color.White)
                 }
             }
         }

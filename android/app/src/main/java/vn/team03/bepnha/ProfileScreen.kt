@@ -40,6 +40,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.delay
 import java.time.LocalTime
 
@@ -69,29 +71,11 @@ import java.time.LocalTime
     }
 
     if (confirmSignOut) {
-        AlertDialog(
-            onDismissRequest = { confirmSignOut = false },
-            title = { Text("Đăng xuất tài khoản?") },
-            text = {
-                Text(
-                    "Tài khoản ${account.email} sẽ được đăng xuất và máy này ngừng đồng bộ. Thực đơn và cài đặt trên máy vẫn được giữ nguyên.",
-                    style = MaterialTheme.typography.bodyLarge,
-                )
-            },
-            dismissButton = { TextButton(onClick = { confirmSignOut = false }) { Text("Hủy") } },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        confirmSignOut = false
-                        val token = vm.onGoogleSignOutStarted()
-                        if (token != null) {
-                            vm.stopSync()
-                            actions.signOutGoogle { vm.signOutAccount(token) }
-                        }
-                    },
-                    modifier = Modifier.testTag("profile-sign-out-confirm"),
-                ) { Text("Đăng xuất", color = DietConflictInk) }
-            },
+        SignOutConfirmDialog(
+            vm = vm,
+            actions = actions,
+            confirmTag = "profile-sign-out-confirm",
+            onDismiss = { confirmSignOut = false },
         )
     }
 
@@ -100,15 +84,18 @@ import java.time.LocalTime
         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 112.dp),
         verticalArrangement = Arrangement.spacedBy(22.dp),
     ) {
-        // Tier 1: Borderless flat top profile header directly on canvas
+        // Tier 1: Single unified tappable borderless header for "Tài khoản & Đồng bộ"
         item("profile-header") {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier.fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .clickable(role = Role.Button) { vm.navigate(Screen.ACCOUNT) }
+                    .padding(vertical = 4.dp)
+                    .testTag("profile-account-header"),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
                 Row(
-                    modifier = Modifier.fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
-                        .clickable(role = Role.Button) { vm.navigate(Screen.ACCOUNT) }
-                        .padding(vertical = 4.dp)
-                        .testTag("profile-account-header"),
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
@@ -150,7 +137,6 @@ import java.time.LocalTime
                     }
                 }
                 Surface(
-                    onClick = { vm.navigate(Screen.ACCOUNT) },
                     shape = CircleShape,
                     color = Color.White,
                     border = BorderStroke(1.dp, KitchenCardBorder),
@@ -226,7 +212,7 @@ import java.time.LocalTime
                     ),
                     listOf(
                         ProfileTileSpec("Thông báo & Nhắc nhở", Icons.Outlined.Notifications, null, Color(0xFFB57A1F), "profile-tile-reminders") { vm.navigate(Screen.REMINDERS) },
-                        ProfileTileSpec("Tài khoản & Đồng bộ", Icons.Outlined.AccountCircle, null, KitchenGreen, "profile-tile-account") { vm.navigate(Screen.ACCOUNT) },
+                        ProfileTileSpec("Đăng nhập và bảo mật", Icons.Outlined.Lock, null, KitchenGreen, "profile-row-security") { vm.navigate(Screen.SECURITY) },
                     ),
                 )
                 rows.forEach { pair ->
@@ -277,12 +263,6 @@ import java.time.LocalTime
                     }
                     Switch(checked = vm.state.simpleMode, onCheckedChange = null)
                 }
-                BorderlessSettingsRow(
-                    icon = Icons.Outlined.Lock,
-                    title = "Đăng nhập và bảo mật",
-                    testTag = "profile-row-security",
-                    onClick = { vm.navigate(Screen.SECURITY) },
-                )
                 BorderlessSettingsRow(
                     icon = Icons.Outlined.Delete,
                     title = "Quản lý dữ liệu trên máy",
@@ -441,12 +421,329 @@ private fun BorderlessSettingsRow(
 // ---- Focused Sub-Screens under "Cá nhân" (Auto-Save everywhere except Diet) ------------------
 
 @Composable fun AccountSettingsScreen(vm: PlannerViewModel, actions: NativeActions) {
+    val account = vm.state.account
+    val profile = vm.state.profile
+    var confirmSignOut by rememberSaveable { mutableStateOf(false) }
+    var confirmDeleteCloud by rememberSaveable { mutableStateOf(false) }
+    var showEmailAuth by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(account.isSignedIn) {
+        if (account.isSignedIn && showEmailAuth) showEmailAuth = false
+    }
+
+    if (showEmailAuth && !account.isSignedIn) {
+        val modalBusy = vm.authBusy || vm.passwordResetBusy
+        Dialog(
+            onDismissRequest = {
+                if (!modalBusy) {
+                    vm.clearAuthError()
+                    vm.clearPasswordResetState()
+                    showEmailAuth = false
+                }
+            },
+            properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnBackPress = !modalBusy, dismissOnClickOutside = false),
+        ) {
+            WelcomeAuth(
+                vm = vm,
+                actions = actions,
+                fromWelcome = false,
+                showGoogle = false,
+                showGuest = false,
+                onClose = {
+                    vm.clearAuthError()
+                    vm.clearPasswordResetState()
+                    showEmailAuth = false
+                },
+            )
+        }
+    }
+
+    if (confirmSignOut) {
+        SignOutConfirmDialog(
+            vm = vm,
+            actions = actions,
+            confirmTag = "account-sign-out-confirm",
+            onDismiss = { confirmSignOut = false },
+        )
+    }
+
+    if (confirmDeleteCloud) {
+        AlertDialog(
+            onDismissRequest = { confirmDeleteCloud = false },
+            title = { Text("Xóa dữ liệu trên tài khoản?") },
+            text = {
+                Text(
+                    "Bản đồng bộ của ${account.email} sẽ bị xóa vĩnh viễn khỏi máy chủ và không khôi phục được. Máy này sẽ đăng xuất; dữ liệu trên máy này vẫn giữ nguyên.",
+                    style = MaterialTheme.typography.bodyLarge,
+                )
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDeleteCloud = false }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Hủy") }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmDeleteCloud = false
+                        vm.deleteCloudData {
+                            val token = vm.onGoogleSignOutStarted()
+                            if (token != null) {
+                                actions.signOutGoogle { vm.signOutAccount(token, clearLocalData = false) }
+                            }
+                        }
+                    },
+                    modifier = Modifier.heightIn(min = 48.dp).testTag("account-delete-cloud-confirm"),
+                ) { Text("Xóa vĩnh viễn", color = DietConflictInk) }
+            },
+        )
+    }
+
+    val syncedCategories = remember {
+        listOf(
+            "Thực đơn 7 ngày",
+            "Hồ sơ gia đình & dị ứng",
+            "Món ăn đã lưu",
+            "Danh sách đi chợ",
+            "Lịch sử Hỏi bếp",
+        )
+    }
+    val providerLabel = when {
+        !account.isSignedIn -> "Đang dùng thử (Khách)"
+        account.mode == AuthMode.EMAIL -> "Tài khoản Email"
+        else -> "Tài khoản Google"
+    }
+
     LazyColumn(
         Modifier.fillMaxSize().background(KitchenPaper).testTag("account-settings-screen"),
-        contentPadding = PaddingValues(20.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 40.dp),
+        verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
-        item { AccountCard(vm, actions) }
+        // Tier 1: Borderless profile header
+        item("account-header") {
+            Column(
+                Modifier.fillMaxWidth().testTag("account-card"),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    Box(Modifier.size(64.dp)) {
+                        Box(
+                            Modifier.fillMaxSize().clip(CircleShape).background(KitchenSoft),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(Icons.Outlined.Person, null, Modifier.size(32.dp), tint = KitchenGreen)
+                        }
+                        if (account.isSignedIn) {
+                            Box(
+                                Modifier.align(Alignment.BottomEnd).size(20.dp)
+                                    .clip(CircleShape).background(Color(0xFF2E7D32)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(Icons.Outlined.Check, null, Modifier.size(13.dp), tint = Color.White)
+                            }
+                        }
+                    }
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            account.displayName.ifBlank { profile.name },
+                            style = MaterialTheme.typography.titleLarge,
+                            color = KitchenInk,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (account.isSignedIn) {
+                            Text(
+                                account.email,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = KitchenMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.testTag("account-email"),
+                            )
+                        }
+                        Surface(
+                            color = if (account.isSignedIn) KitchenSoft else KitchenPeach,
+                            shape = CircleShape,
+                        ) {
+                            Text(
+                                providerLabel,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp).testTag("account-status"),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (account.isSignedIn) KitchenGreen else KitchenTerracotta,
+                            )
+                        }
+                    }
+                }
+                if (account.isSignedIn && account.needsEmailVerification) {
+                    EmailVerificationBanner(vm, actions)
+                }
+            }
+        }
+
+        // Tier 2: Cloud Sync status + 5-category checklist + Sync Now (or Sign-In options for Guest)
+        item("account-sync-card") {
+            if (account.isSignedIn) {
+                val isSyncing = vm.syncStatus is SyncStatus.Connecting || vm.syncStatus is SyncStatus.Pending
+                KitchenCard {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            "Đồng bộ đám mây",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = KitchenInk,
+                            modifier = Modifier.weight(1f).semantics { heading() },
+                        )
+                        Icon(
+                            if (vm.syncStatus is SyncStatus.Failed) Icons.Outlined.Warning else Icons.Outlined.CheckCircle,
+                            null,
+                            Modifier.size(18.dp),
+                            tint = if (vm.syncStatus is SyncStatus.Failed) DietConflictInk else KitchenGreen,
+                        )
+                    }
+                    Text(
+                        vm.syncStatusText ?: "Đã bật đồng bộ tự động trên tài khoản của bạn.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = if (vm.syncStatus is SyncStatus.Failed) DietConflictInk else KitchenGreen,
+                        modifier = Modifier.testTag("account-sync-status"),
+                    )
+                    HorizontalDivider(color = KitchenLine)
+                    Text("Dữ liệu đang được sao lưu tự động", style = MaterialTheme.typography.labelLarge, color = KitchenMuted)
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        syncedCategories.forEach { itemLabel ->
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Icon(Icons.Outlined.Check, null, Modifier.size(16.dp), tint = KitchenGreen)
+                                Text(itemLabel, style = MaterialTheme.typography.bodyMedium, color = KitchenInk)
+                            }
+                        }
+                    }
+                    KitchenOutlinedButton(
+                        onClick = vm::syncNow,
+                        enabled = !isSyncing && !vm.syncDeleting && !vm.wipeInProgress && !vm.authSigningOut,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("account-sync-now"),
+                    ) {
+                        if (isSyncing) {
+                            CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = KitchenGreen)
+                            Spacer(Modifier.width(8.dp))
+                            Text("Đang đồng bộ…")
+                        } else {
+                            Icon(Icons.Outlined.Refresh, null, Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Đồng bộ ngay")
+                        }
+                    }
+                }
+            } else {
+                KitchenCard {
+                    Text("Đăng nhập để đồng bộ", style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
+                    Text(
+                        "Đăng nhập bằng Google hoặc Email để sao lưu thực đơn, dị ứng, món đã lưu và lịch sử trò chuyện giữa nhiều máy. Dữ liệu hiện có trên máy vẫn được giữ nguyên.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = KitchenMuted,
+                    )
+                    KitchenButton(
+                        onClick = {
+                            val token = vm.onGoogleSignInStarted()
+                            if (token != null) {
+                                actions.signInWithGoogle { result -> vm.onGoogleSignInResult(result, fromWelcome = false, token = token) }
+                            }
+                        },
+                        enabled = !vm.authBusy && !vm.wipeInProgress,
+                        modifier = Modifier.fillMaxWidth().testTag("account-google-signin"),
+                    ) {
+                        if (vm.authBusy && !showEmailAuth) {
+                            CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = Color.White)
+                            Spacer(Modifier.width(10.dp))
+                            Text("Đang đăng nhập…", style = MaterialTheme.typography.bodyLarge)
+                        } else {
+                            Text("Đăng nhập bằng Google", style = MaterialTheme.typography.bodyLarge)
+                        }
+                    }
+                    KitchenOutlinedButton(
+                        onClick = {
+                            vm.clearAuthError()
+                            vm.clearPasswordResetState()
+                            showEmailAuth = true
+                        },
+                        enabled = !vm.authBusy && !vm.wipeInProgress && !vm.syncDeleting,
+                        modifier = Modifier.fillMaxWidth().testTag("account-email-signin"),
+                    ) {
+                        Text("Đăng nhập / Đăng ký bằng Email", style = MaterialTheme.typography.bodyLarge)
+                    }
+                }
+            }
+        }
+
+        // Tier 3: Borderless Account Management section
+        if (account.isSignedIn) {
+            item("account-management") {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        "Quản lý tài khoản",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = KitchenInk,
+                        modifier = Modifier.padding(bottom = 4.dp).semantics { heading() },
+                    )
+                    if (vm.syncStatus != SyncStatus.Off || vm.syncDeleting) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable(
+                                    enabled = !vm.syncDeleting && !vm.authSigningOut && !vm.authBusy && !vm.wipeInProgress,
+                                    role = Role.Button,
+                                ) { confirmDeleteCloud = true }
+                                .padding(vertical = 14.dp, horizontal = 4.dp)
+                                .testTag("account-delete-cloud"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        ) {
+                            Icon(Icons.Outlined.Delete, null, Modifier.size(22.dp), tint = DietConflictInk)
+                            Text(
+                                if (vm.syncDeleting) "Đang xóa dữ liệu trên đám mây…" else "Xóa dữ liệu đồng bộ trên đám mây",
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = DietConflictInk,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.size(20.dp), tint = KitchenMuted)
+                        }
+                        HorizontalDivider(color = KitchenLine)
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable(
+                                enabled = !vm.authSigningOut && !vm.authBusy && !vm.wipeInProgress && !vm.syncDeleting,
+                                role = Role.Button,
+                            ) { confirmSignOut = true }
+                            .padding(vertical = 14.dp, horizontal = 4.dp)
+                            .testTag("account-sign-out"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    ) {
+                        Icon(Icons.AutoMirrored.Outlined.ExitToApp, null, Modifier.size(22.dp), tint = KitchenInk)
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                if (vm.authSigningOut) "Đang đăng xuất…" else "Đăng xuất",
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = KitchenInk,
+                            )
+                            Text(
+                                "Dọn dữ liệu tạm trên máy để sẵn sàng đổi tài khoản.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = KitchenMuted,
+                            )
+                        }
+                        Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.size(20.dp), tint = KitchenMuted)
+                    }
+                }
+            }
+        }
     }
 }
 

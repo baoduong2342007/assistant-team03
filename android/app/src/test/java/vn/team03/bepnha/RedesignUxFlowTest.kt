@@ -90,13 +90,14 @@ class RedesignUxFlowTest {
 
         val local = HomePromptProvider.localPrompts(LocalTime.of(1, 38), "Lan", 4, Meal.BREAKFAST, hasNextPlan = false)
         assertTrue(local.size >= 4)
-        assertTrue(local.first().startsWith("Khuya rồi, Lan"))
+        assertTrue(local.first().startsWith("Khuya rồi"))
+        assertTrue("Every local search prompt must fit cleanly (<= 28 chars)", local.all { it.length <= 28 })
 
         val parsed = HomePromptProvider.parseModelHints(
-            "1. Chào chiều Lan, tối nay ăn gì?\n- \"Gợi ý mâm cơm 4 người nhanh gọn\"\n• Tủ lạnh còn trứng cà chua?\n{}\nngắn",
+            "1. Tối nay ăn gì, Lan?\n- \"Gợi ý mâm cơm 4 người?\"\n• Tủ lạnh còn trứng, đậu hũ?\nCâu này quá dài vượt quá ba mươi ký tự để vừa thanh tìm kiếm\n{}\nngắn",
         )
         assertEquals(
-            listOf("Chào chiều Lan, tối nay ăn gì?", "Gợi ý mâm cơm 4 người nhanh gọn", "Tủ lạnh còn trứng cà chua?"),
+            listOf("Tối nay ăn gì, Lan?", "Gợi ý mâm cơm 4 người?", "Tủ lạnh còn trứng, đậu hũ?"),
             parsed,
         )
     }
@@ -179,10 +180,10 @@ class RedesignUxFlowTest {
 
     @Test fun promptParserDropsIntroColonsAndHandlesBlankNextDishName() {
         val parsed = HomePromptProvider.parseModelHints(
-            "Dưới đây là 6 gợi ý:\n* **Chào Lan**, tối nay nấu gì?\nGợi ý cho bạn:\n- Lên thực đơn tuần cho 4 người",
+            "Dưới đây là 6 gợi ý:\n* **Chào Lan**, tối nay ăn gì?\nGợi ý cho bạn:\n- Lên thực đơn tuần nhé?",
         )
         assertEquals(
-            listOf("Chào Lan, tối nay nấu gì?", "Lên thực đơn tuần cho 4 người"),
+            listOf("Chào Lan, tối nay ăn gì?", "Lên thực đơn tuần nhé?"),
             parsed,
         )
 
@@ -190,6 +191,7 @@ class RedesignUxFlowTest {
             LocalTime.of(16, 30), "Lan", 4, Meal.DINNER, hasNextPlan = true, nextDishName = "   ",
         )
         assertTrue(local.none { it.contains("Sắp nấu  ") })
-        assertTrue(local.any { it.contains("Xem lại thực đơn") })
+        assertTrue(local.any { it.contains("Xem lại bữa tối") })
+        assertTrue(local.all { it.length <= 28 })
     }
 }
