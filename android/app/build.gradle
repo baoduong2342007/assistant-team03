@@ -23,7 +23,7 @@ android {
         if (!(assistantModel ==~ /gemini-[A-Za-z0-9.-]+/)) throw new GradleException('Invalid assistantModel')
         buildConfigField 'String', 'ASSISTANT_MODEL', '"' + assistantModel + '"'
         // "Nấu cùng tôi" talks through the Gemini Live API; the chat assistant keeps ASSISTANT_MODEL.
-        def cookLiveModel = providers.gradleProperty('cookLiveModel').getOrElse('gemini-3.1-flash-live-preview')
+        def cookLiveModel = providers.gradleProperty('cookLiveModel').getOrElse('gemini-4-live')
         if (!(cookLiveModel ==~ /gemini-[A-Za-z0-9.-]+/)) throw new GradleException('Invalid cookLiveModel')
         buildConfigField 'String', 'COOK_LIVE_MODEL', '"' + cookLiveModel + '"'
         def assistantTimeout = providers.gradleProperty('assistantTimeoutMs').getOrElse('25000')
