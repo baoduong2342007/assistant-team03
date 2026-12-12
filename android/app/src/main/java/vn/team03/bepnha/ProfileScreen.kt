@@ -166,13 +166,14 @@ import java.time.LocalTime
             item("profile-diet-hint") {
                 AnchoredFeatureHint(
                     visible = true,
-                    title = "Cài khẩu vị & dị ứng cho cả nhà",
-                    body = "Chọn sẵn ít muối, ít đường, ăn mềm hoặc món dị ứng để mọi gợi ý của Bếp đều an toàn cho sức khỏe.",
-                    pointerLabel = "↓ Thẻ Chế độ ăn & Dị ứng ở ngay bên dưới",
+                    title = "Cá nhân hóa cho gia đình",
+                    bullets = listOf(
+                        tipLine("Mở " to false, "Chế độ ăn & Dị ứng" to true, " để lọc món kiêng." to false),
+                        tipLine("Bật " to false, "Chế độ tối giản" to true, " bên dưới nếu muốn chữ gọn hơn." to false),
+                    ),
                     pointerAtTop = false,
                     onDismiss = { vm.dismissFeatureHint(FeatureHint.PROFILE_DIET) },
                     tag = "hint-profile-diet",
-                    warmAccent = true,
                 )
             }
         }
@@ -288,7 +289,7 @@ import java.time.LocalTime
                 BorderlessSettingsRow(
                     icon = Icons.Outlined.PlayArrow,
                     title = "Hướng dẫn sử dụng",
-                    subtitle = "Xem lại 3 nút chính và mẹo từng màn hình",
+                    subtitle = "Xem lại 4 bước hướng dẫn và mẹo từng màn",
                     testTag = "profile-row-tutorial",
                     onClick = vm::replayTutorialFromProfile,
                 )

@@ -78,15 +78,6 @@ import kotlinx.coroutines.isActive
         return
     }
     if (vm.showWelcome) { WelcomeFlow(vm, actions); return }
-    if (vm.showOnboardingIntro) {
-        OnboardingIntroScreen(
-            simpleMode = vm.state.simpleMode,
-            onToggleSimpleMode = vm::setSimpleMode,
-            onStartSpotlight = { vm.finishOnboardingIntro(startSpotlight = true) },
-            onSkip = { vm.finishOnboardingIntro(startSpotlight = false) },
-        )
-        return
-    }
     SyncChoiceDialog(vm)
     key(vm.localDataVersion) { UnlockedPlannerApp(vm, actions) }
 }
@@ -143,7 +134,7 @@ import kotlinx.coroutines.isActive
         vm.back()
     }
     BackHandler(enabled = spotlight != null && vm.sheet == null && !imeOpen) {
-        if (spotlight == SpotlightStep.ASK_MEAL) vm.skipSpotlight() else vm.previousSpotlight()
+        if (spotlight == SpotlightStep.SEARCH) vm.skipSpotlight() else vm.previousSpotlight()
     }
 
     val topBarAction: (@Composable () -> Unit)? = when {
@@ -479,7 +470,7 @@ private data class TopBarContent(val showBack: Boolean, val title: String, val s
                             verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
                             if (navHighlighted) {
-                                SpotlightBadge("👇 4 mục chính ở đây", KitchenGreen)
+                                SpotlightBadge("4 mục chính ở dưới", KitchenGreen)
                             }
                             Box(
                                 Modifier.fillMaxWidth()

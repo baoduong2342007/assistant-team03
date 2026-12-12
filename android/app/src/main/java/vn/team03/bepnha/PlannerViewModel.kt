@@ -55,11 +55,9 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
     @Volatile private var dataVersionCounter = 0
     var showWelcome by mutableStateOf(!storage.welcomeSeen()); private set
     var onboarding by mutableStateOf(storage.loadOnboarding()); private set
-    val showOnboardingIntro: Boolean get() = !showWelcome && onboarding.introPending
     val activeHomeSpotlight: SpotlightStep?
         get() = if (
             !showWelcome &&
-            !onboarding.introPending &&
             !syncNeedsChoice &&
             screen == Screen.TODAY &&
             !todayBrowsing &&
@@ -887,17 +885,6 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
         if (next == onboarding) return
         onboarding = next
         writes.trySend(LocalWrite.SaveOnboarding(next, dataVersionCounter))
-    }
-
-    fun finishOnboardingIntro(startSpotlight: Boolean) {
-        if (startSpotlight) {
-            if (assistantVisible) finishAssistant(restoreRecipe = false)
-            if (cookAlong != null) exitCookAlong()
-            sheet = null
-            exitTodayBrowse()
-            nav = nav.selectTab(Screen.TODAY)
-        }
-        updateOnboarding(onboarding.finishIntro(startSpotlight))
     }
 
     fun advanceSpotlight() {

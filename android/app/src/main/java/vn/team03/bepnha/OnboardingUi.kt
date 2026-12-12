@@ -1,6 +1,5 @@
 package vn.team03.bepnha
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
@@ -14,245 +13,50 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ScrollState
-import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.ShoppingCart
+import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 
 /**
- * Stage 1 of Hybrid Onboarding: a single concise intro screen shown once right after Welcome
- * (for both signed-in and Guest users), summarizing the 3 core capabilities, offering a quick
- * elder-friendly Simple Mode toggle, and always allowing Skip.
- */
-@Composable fun OnboardingIntroScreen(
-    simpleMode: Boolean,
-    onToggleSimpleMode: (Boolean) -> Unit,
-    onStartSpotlight: () -> Unit,
-    onSkip: () -> Unit,
-) {
-    BackHandler(onBack = onSkip)
-    Column(
-        Modifier.fillMaxSize().background(KitchenGreen).testTag("onboarding-intro"),
-    ) {
-        Row(
-            Modifier.fillMaxWidth()
-                .statusBarsPadding()
-                .padding(horizontal = 20.dp, vertical = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Row(
-                Modifier.weight(1f, fill = false),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Box(
-                    Modifier.size(38.dp).background(Color.White, CircleShape),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    KitchenIcon(KitchenGlyph.BOWL, Modifier.size(20.dp), KitchenGreen)
-                }
-                Text(
-                    "Bếp Nhà",
-                    style = MaterialTheme.typography.headlineSmall,
-                    color = Color.White,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            TextButton(
-                onClick = onSkip,
-                colors = ButtonDefaults.textButtonColors(contentColor = Color.White),
-                modifier = Modifier.heightIn(min = 48.dp).testTag("onboarding-intro-skip"),
-            ) {
-                Text("Bỏ qua", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
-            }
-        }
-
-        Column(
-            Modifier.fillMaxWidth()
-                .weight(1f)
-                .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
-                .background(KitchenSurface)
-                .navigationBarsPadding(),
-        ) {
-            Column(
-                Modifier.fillMaxWidth()
-                    .weight(1f)
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 22.dp, vertical = 22.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(
-                        text = "Nấu cơm nhà nhàn hơn mỗi ngày",
-                        style = KitchenHeroTitle,
-                        color = KitchenInk,
-                        modifier = Modifier.semantics { heading() },
-                    )
-                    Text(
-                        text = "3 việc Bếp Nhà làm trọn gói giúp bạn:",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = KitchenMuted,
-                    )
-                }
-
-                IntroFeatureCard(
-                    title = "1. Hỏi bếp soạn thực đơn",
-                    body = "Nói bằng micro hoặc chọn đồ sẵn trong tủ lạnh, Bếp tự lên mâm cơm hợp khẩu vị và kiêng cữ.",
-                    containerColor = Color(0xFFF3F8EE),
-                    borderColor = Color(0xFFD4E5C7),
-                    badgeBg = KitchenGreen,
-                    badgeTint = KitchenGold,
-                    titleColor = KitchenGreen,
-                    glyph = KitchenGlyph.ASSISTANT,
-                )
-                IntroFeatureCard(
-                    title = "2. Tự gom đồ Đi chợ",
-                    body = "Chốt mâm cơm là có sẵn danh sách nguyên liệu theo đúng số người ăn, đi mua chỉ việc đánh dấu.",
-                    containerColor = Color.White,
-                    borderColor = KitchenCardBorder,
-                    badgeBg = KitchenSoft,
-                    badgeTint = KitchenGreen,
-                    titleColor = KitchenInk,
-                    vectorIcon = Icons.Outlined.ShoppingCart,
-                )
-                IntroFeatureCard(
-                    title = "3. Nấu cùng tôi rảnh tay",
-                    body = "Chữ to rõ ràng, hẹn giờ nhiều bếp và ra lệnh giọng nói khi tay đang bận nấu ăn.",
-                    containerColor = Color(0xFFFDF3EA),
-                    borderColor = Color(0xFFF0D8C6),
-                    badgeBg = KitchenTerracotta,
-                    badgeTint = Color.White,
-                    titleColor = KitchenTerracotta,
-                    glyph = KitchenGlyph.POT,
-                )
-
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = Color.White,
-                    border = BorderStroke(1.dp, KitchenCardBorder),
-                    modifier = Modifier.fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
-                        .toggleable(
-                            value = simpleMode,
-                            role = Role.Switch,
-                            onValueChange = onToggleSimpleMode,
-                        )
-                        .testTag("onboarding-intro-simple-mode"),
-                ) {
-                    Row(
-                        Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        KitchenIcon(KitchenGlyph.SLIDERS, Modifier.size(22.dp), KitchenGreen)
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text("Bật chế độ tối giản", style = MaterialTheme.typography.titleSmall, color = KitchenInk)
-                            Text(
-                                "Giao diện gọn, dễ nhìn hơn cho người lớn tuổi (có thể đổi lại trong Cá nhân).",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = KitchenMuted,
-                            )
-                        }
-                        Switch(checked = simpleMode, onCheckedChange = null)
-                    }
-                }
-            }
-
-            Column(
-                Modifier.fillMaxWidth()
-                    .background(KitchenSurface)
-                    .padding(horizontal = 22.dp, vertical = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Button(
-                    onClick = onStartSpotlight,
-                    shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = KitchenGreen, contentColor = Color.White),
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp).testTag("onboarding-intro-start"),
-                ) {
-                    Text("Chỉ tôi 3 nút chính", style = MaterialTheme.typography.titleSmall)
-                }
-            }
-        }
-    }
-}
-
-@Composable private fun IntroFeatureCard(
-    title: String,
-    body: String,
-    containerColor: Color,
-    borderColor: Color,
-    badgeBg: Color,
-    badgeTint: Color,
-    titleColor: Color,
-    glyph: KitchenGlyph? = null,
-    vectorIcon: ImageVector? = null,
-) {
-    Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = containerColor,
-        border = BorderStroke(1.dp, borderColor),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Row(
-            Modifier.fillMaxWidth().padding(14.dp),
-            verticalAlignment = Alignment.Top,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Box(
-                Modifier.size(42.dp).clip(RoundedCornerShape(13.dp)).background(badgeBg),
-                contentAlignment = Alignment.Center,
-            ) {
-                if (glyph != null) {
-                    KitchenIcon(glyph, Modifier.size(20.dp), badgeTint)
-                } else if (vectorIcon != null) {
-                    Icon(vectorIcon, null, Modifier.size(20.dp), tint = badgeTint)
-                }
-            }
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = titleColor)
-                Text(body, style = MaterialTheme.typography.bodySmall, color = KitchenMuted)
-            }
-        }
-    }
-}
-
-/**
- * Stage 2 fixed instruction dock (bottom for Steps 1–2, top for Step 3) so instructions never
+ * Fixed Spotlight instruction dock (bottom for Steps 1–3, top for Step 4) so instructions never
  * compute fragile coordinates or overlap highlighted targets at large font scales.
  */
 @Composable fun SpotlightDock(
@@ -264,12 +68,14 @@ import androidx.compose.ui.unit.dp
     modifier: Modifier = Modifier,
 ) {
     val (title, body) = when (step) {
-        SpotlightStep.ASK_MEAL -> "1. Nhờ Bếp soạn bữa ăn" to
-            "Bạn có thể bấm thẳng nút đang phát sáng ở trên để thử ngay, hoặc bấm Tiếp theo để xem nút khác."
-        SpotlightStep.COOK_ALONG -> "2. Nấu cùng tôi rảnh tay" to
-            "Khi đứng bếp, bấm ô màu cam đang phát sáng để nghe đọc từng bước, hẹn giờ và nói lệnh rảnh tay."
-        SpotlightStep.BOTTOM_NAV -> "3. Thực đơn, Đi chợ & Cá nhân" to
-            "Chạm thanh dưới cùng để xem lịch tuần, danh sách đi chợ tự gom và cài Chế độ ăn & Dị ứng trong mục Cá nhân."
+        SpotlightStep.SEARCH -> "1. Tìm món & nguyên liệu" to
+            "Gõ tên món hoặc nguyên liệu đang có để tra nhanh công thức và món đã lưu."
+        SpotlightStep.ASK_MEAL -> "2. Hỏi bếp" to
+            "Chạm ô màu xanh để nhờ Bếp lên thực đơn, nói qua micro hoặc chọn đồ sẵn trong tủ lạnh."
+        SpotlightStep.COOK_ALONG -> "3. Nấu cùng tôi" to
+            "Chạm ô màu cam khi đứng bếp để nghe đọc từng bước, hẹn giờ và ra lệnh giọng nói."
+        SpotlightStep.BOTTOM_NAV -> "4. Thực đơn, Đi chợ & Cá nhân" to
+            "Xem lịch ăn, danh sách đi chợ tự gom và cài chế độ ăn, dị ứng trong Cá nhân."
     }
     val shape = if (atTop) {
         RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp)
@@ -301,7 +107,7 @@ import androidx.compose.ui.unit.dp
             ) {
                 Surface(shape = CircleShape, color = KitchenGreen) {
                     Text(
-                        text = "Bước ${step.index + 1} / 3",
+                        text = "Bước ${step.index + 1} / ${SpotlightStep.entries.size}",
                         style = MaterialTheme.typography.labelMedium,
                         color = Color.White,
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp).testTag("spotlight-step-label"),
@@ -333,7 +139,7 @@ import androidx.compose.ui.unit.dp
                 )
             }
 
-            val nextLabel = if (step == SpotlightStep.BOTTOM_NAV) "Xong, bắt đầu dùng" else "Tiếp theo"
+            val nextLabel = if (step == SpotlightStep.BOTTOM_NAV) "Xong" else "Tiếp theo"
             if (step.index > 0 && !largeText) {
                 Row(
                     Modifier.fillMaxWidth(),
@@ -386,7 +192,7 @@ import androidx.compose.ui.unit.dp
     }
 }
 
-/** Gentle dimming for non-target sections during Stage 2 (avoids scary full-black overlays). */
+/** Gentle dimming for non-target sections during the Home Spotlight (avoids scary full-black overlays). */
 fun Modifier.spotlightDim(dimmed: Boolean): Modifier =
     if (!dimmed) this
     else this.graphicsLayer { alpha = 0.36f }.inactiveContent(true)
@@ -443,25 +249,56 @@ fun Modifier.spotlightTarget(
     }
 }
 
+/** Minimalist lightbulb line icon matching Bếp Nhà's stroke language (zero external icon-font dependency). */
+private val LightbulbVector: ImageVector by lazy {
+    val ink = SolidColor(Color.Black)
+    ImageVector.Builder(
+        name = "LightbulbTip",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f,
+    ).apply {
+        path(stroke = ink, strokeLineWidth = 1.7f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round) {
+            moveTo(9f, 17f)
+            lineTo(9f, 15.2f)
+            curveTo(6.8f, 14f, 5.5f, 11.7f, 5.5f, 9.2f)
+            curveTo(5.5f, 5.6f, 8.4f, 2.8f, 12f, 2.8f)
+            curveTo(15.6f, 2.8f, 18.5f, 5.6f, 18.5f, 9.2f)
+            curveTo(18.5f, 11.7f, 17.2f, 14f, 15f, 15.2f)
+            lineTo(15f, 17f)
+            close()
+            moveTo(9.5f, 20f)
+            lineTo(14.5f, 20f)
+            moveTo(10.5f, 22f)
+            lineTo(13.5f, 22f)
+        }
+    }.build()
+}
+
+/** Helper to bold specific key phrases inside concise tip bullets without raw markup clutter. */
+fun tipLine(vararg parts: Pair<String, Boolean>): AnnotatedString = buildAnnotatedString {
+    parts.forEach { (text, bold) ->
+        if (bold) withStyle(SpanStyle(fontWeight = FontWeight.SemiBold, color = KitchenInk)) { append(text) }
+        else append(text)
+    }
+}
+
 /**
- * Stage 3 reusable contextual tooltip anchored directly next to its real target control.
- * Never auto-dismisses so older users can read at their own pace.
+ * Contextual tooltip styled as a clean white elevated popover card with a subtle lightbulb icon,
+ * scannable checkmark bullets, a small speech-bubble pointer, and a crisp outlined pill button.
  */
 @Composable fun AnchoredFeatureHint(
     visible: Boolean,
     title: String,
-    body: String,
-    pointerLabel: String,
-    pointerAtTop: Boolean,
+    bullets: List<AnnotatedString>,
     onDismiss: () -> Unit,
     tag: String,
     modifier: Modifier = Modifier,
     contentPadding: PaddingValues = PaddingValues(0.dp),
-    warmAccent: Boolean = false,
+    pointerAtTop: Boolean = false,
 ) {
     val motion = rememberMotionEnabled()
-    val accent = if (warmAccent) KitchenTerracotta else KitchenGreen
-    val container = if (warmAccent) Color(0xFFFDF2E9) else Color(0xFFEDF4E6)
 
     AnimatedVisibility(
         visible = visible,
@@ -470,67 +307,119 @@ fun Modifier.spotlightTarget(
         modifier = modifier,
         label = tag,
     ) {
-        Surface(
-            shape = RoundedCornerShape(18.dp),
-            color = container,
-            border = BorderStroke(1.5.dp, accent.copy(alpha = 0.55f)),
-            modifier = Modifier.fillMaxWidth()
+        Column(
+            Modifier.fillMaxWidth()
                 .padding(contentPadding)
                 .semantics { liveRegion = LiveRegionMode.Polite }
                 .testTag(tag),
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Column(
-                Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+            if (pointerAtTop) {
+                TipTriangle(pointingUp = true)
+            }
+
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = Color.White,
+                shadowElevation = 5.dp,
+                border = BorderStroke(1.dp, KitchenCardBorder),
+                modifier = Modifier.fillMaxWidth(),
             ) {
-                if (pointerAtTop) {
-                    Text(
-                        text = pointerLabel,
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = accent,
-                    )
-                }
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(
-                        text = title,
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = accent,
-                    )
-                    Text(
-                        text = body,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = KitchenInk,
-                    )
-                }
-                Row(
-                    Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                Column(
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    if (!pointerAtTop) {
-                        Text(
-                            text = pointerLabel,
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = accent,
-                            modifier = Modifier.weight(1f).padding(end = 8.dp),
-                        )
-                    } else {
-                        Spacer(Modifier.weight(1f))
-                    }
-                    Button(
-                        onClick = onDismiss,
-                        shape = CircleShape,
-                        colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = Color.White),
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                        modifier = Modifier.heightIn(min = 48.dp).testTag("$tag-dismiss"),
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Text("Đã hiểu", style = MaterialTheme.typography.labelLarge)
+                        Icon(
+                            imageVector = LightbulbVector,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                            tint = KitchenMuted,
+                        )
+                        Text(
+                            text = title,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = KitchenInk,
+                        )
+                    }
+                    bullets.forEach { bullet ->
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.Top,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Check,
+                                contentDescription = null,
+                                modifier = Modifier.padding(top = 2.dp).size(16.dp),
+                                tint = KitchenMuted,
+                            )
+                            Text(
+                                text = bullet,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = KitchenMuted,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
                     }
                 }
             }
+
+            if (!pointerAtTop) {
+                TipTriangle(pointingUp = false)
+            }
+
+            Spacer(Modifier.height(6.dp))
+
+            Surface(
+                onClick = onDismiss,
+                shape = RoundedCornerShape(10.dp),
+                color = Color.White,
+                border = BorderStroke(1.dp, KitchenCardBorder),
+                modifier = Modifier.heightIn(min = 44.dp).testTag("$tag-dismiss"),
+            ) {
+                Row(
+                    Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Icon(
+                        imageVector = LightbulbVector,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                        tint = KitchenGreen,
+                    )
+                    Text(
+                        text = "Đã hiểu",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = KitchenInk,
+                    )
+                }
+            }
         }
+    }
+}
+
+@Composable private fun TipTriangle(pointingUp: Boolean) {
+    Canvas(Modifier.width(16.dp).height(8.dp)) {
+        val path = Path().apply {
+            if (pointingUp) {
+                moveTo(size.width / 2f, 0f)
+                lineTo(size.width, size.height)
+                lineTo(0f, size.height)
+                close()
+            } else {
+                moveTo(0f, 0f)
+                lineTo(size.width, 0f)
+                lineTo(size.width / 2f, size.height)
+                close()
+            }
+        }
+        drawPath(path, color = Color.White)
+        drawPath(path, color = KitchenCardBorder, style = Stroke(width = 1.dp.toPx()))
     }
 }

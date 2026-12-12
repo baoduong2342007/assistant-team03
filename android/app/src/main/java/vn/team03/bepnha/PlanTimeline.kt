@@ -77,9 +77,11 @@ private val HeaderCenter = 28.dp
         )
         AnchoredFeatureHint(
             visible = vm.shouldShowHint(FeatureHint.PLAN_MODES),
-            title = "Mẹo xem & đổi thực đơn nhanh",
-            body = "Bạn có thể chuyển xem theo Ngày hoặc cả Tuần ở trên, bấm vào món để xem cách nấu hoặc chọn Đổi món.",
-            pointerLabel = "↑ Chuyển Ngày hoặc Tuần ở ngay bên trên",
+            title = "Mẹo xem & đổi thực đơn",
+            bullets = listOf(
+                tipLine("Chọn " to false, "Ngày" to true, " hoặc " to false, "Tuần" to true, " ở thanh trên." to false),
+                tipLine("Chạm món để xem cách nấu hoặc chọn " to false, "Đổi món" to true, "." to false),
+            ),
             pointerAtTop = true,
             onDismiss = { vm.dismissFeatureHint(FeatureHint.PLAN_MODES) },
             tag = "hint-plan-modes",

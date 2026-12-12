@@ -13,7 +13,6 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.After
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -76,32 +75,28 @@ class OnboardingUiTest {
         val vm = PlannerViewModel(app, SavedStateHandle())
         setAppContent(vm)
 
-        // Stage 1 appears after Guest entry and allows toggling Simple Mode.
+        // Guest entry lands straight on Home with 4-step Spotlight (Step 1 / 4: Search bar).
         compose.onNodeWithTag("welcome-guest").performScrollTo().performClick()
-        compose.onNodeWithTag("onboarding-intro").assertIsDisplayed()
-        compose.onNodeWithTag("onboarding-intro-simple-mode").performScrollTo().performClick()
-        compose.runOnIdle { assertTrue(vm.state.simpleMode) }
-
-        // Enter Stage 2 Spotlight (Step 1 / 3).
-        compose.onNodeWithTag("onboarding-intro-start").performClick()
         compose.onNodeWithTag("spotlight-dock").assertIsDisplayed()
-        compose.onNodeWithTag("spotlight-step-label").assertTextEquals("Bước 1 / 3")
+        compose.onNodeWithTag("spotlight-step-label").assertTextEquals("Bước 1 / 4")
 
-        // Tap the real highlighted action button on Step 1 -> opens Assistant and shows Stage 3 hint.
-        compose.onNodeWithTag("home-ai-plan-next").performClick()
+        // Advance to Step 2 / 4 ("Hỏi bếp") and tap the real highlighted card.
+        compose.onNodeWithTag("spotlight-next").performClick()
+        compose.onNodeWithTag("spotlight-step-label").assertTextEquals("Bước 2 / 4")
+        compose.onNodeWithTag("hero-ask-kitchen").performClick()
         compose.onNodeWithTag("assistant-screen").assertIsDisplayed()
         compose.onNodeWithTag("hint-assistant-tools").assertIsDisplayed()
         compose.onNodeWithTag("hint-assistant-tools-dismiss").performClick()
         compose.waitForIdle()
         compose.onNodeWithTag("hint-assistant-tools").assertDoesNotExist()
 
-        // Returning to Home resumes Spotlight seamlessly at Step 2 / 3.
+        // Returning to Home resumes Spotlight seamlessly at Step 3 / 4 ("Nấu cùng tôi").
         compose.runOnIdle { vm.back() }
-        compose.onNodeWithTag("spotlight-step-label").assertTextEquals("Bước 2 / 3")
+        compose.onNodeWithTag("spotlight-step-label").assertTextEquals("Bước 3 / 4")
 
-        // Advance to Step 3 / 3 (Bottom Navigation), then tap Profile tab to finish Stage 2.
+        // Advance to Step 4 / 4 (Bottom Navigation), then tap Profile tab to finish Stage 2.
         compose.onNodeWithTag("spotlight-next").performClick()
-        compose.onNodeWithTag("spotlight-step-label").assertTextEquals("Bước 3 / 3")
+        compose.onNodeWithTag("spotlight-step-label").assertTextEquals("Bước 4 / 4")
         compose.onNodeWithTag("tab-profile").performClick()
         compose.runOnIdle { assertNull(vm.onboarding.spotlightStep) }
 
@@ -116,9 +111,9 @@ class OnboardingUiTest {
         compose.onNodeWithTag("profile-hub").performScrollToNode(hasTestTag("profile-row-tutorial"))
         compose.onNodeWithTag("profile-row-tutorial").performClick()
         compose.onNodeWithTag("spotlight-dock").assertIsDisplayed()
-        compose.onNodeWithTag("spotlight-step-label").assertTextEquals("Bước 1 / 3")
+        compose.onNodeWithTag("spotlight-step-label").assertTextEquals("Bước 1 / 4")
         compose.runOnIdle {
-            assertEquals(SpotlightStep.ASK_MEAL, vm.onboarding.spotlightStep)
+            assertEquals(SpotlightStep.SEARCH, vm.onboarding.spotlightStep)
             assertTrue(vm.shouldShowHint(FeatureHint.ASSISTANT_TOOLS))
             assertTrue(vm.shouldShowHint(FeatureHint.PROFILE_DIET))
         }
@@ -131,11 +126,9 @@ class OnboardingUiTest {
         val vm = PlannerViewModel(app, SavedStateHandle())
         setAppContent(vm)
 
-        compose.onNodeWithTag("onboarding-intro").assertDoesNotExist()
         compose.onNodeWithTag("spotlight-dock").assertDoesNotExist()
         compose.onNodeWithTag("hero-ask-kitchen").assertIsDisplayed()
         compose.runOnIdle {
-            assertFalse(vm.showOnboardingIntro)
             assertNull(vm.activeHomeSpotlight)
             assertTrue(vm.shouldShowHint(FeatureHint.PLAN_MODES))
         }

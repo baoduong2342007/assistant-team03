@@ -129,10 +129,10 @@ class AuthFlowUiTest {
         )
         setAppContent(vm, actions)
 
-        // Enter as guest and skip Stage 1 intro.
+        // Enter as guest and skip Home Spotlight.
         compose.onNodeWithTag("welcome-guest").performScrollTo().performClick()
-        compose.onNodeWithTag("onboarding-intro").assertIsDisplayed()
-        compose.onNodeWithTag("onboarding-intro-skip").performClick()
+        compose.onNodeWithTag("spotlight-dock").assertIsDisplayed()
+        compose.onNodeWithTag("spotlight-skip").performClick()
         compose.onNodeWithTag("hero-ask-kitchen").assertIsDisplayed()
 
         // Navigate to Profile -> Account & Sync screen.
@@ -168,9 +168,9 @@ class AuthFlowUiTest {
             else done(AuthResult.SignedIn(emailAccount))
         }))
 
-        // Enter as guest, skip Stage 1 intro, and open Profile -> AccountCard.
+        // Enter as guest, skip Home Spotlight, and open Profile -> AccountCard.
         compose.onNodeWithTag("welcome-guest").performScrollTo().performClick()
-        compose.onNodeWithTag("onboarding-intro-skip").performClick()
+        compose.onNodeWithTag("spotlight-skip").performClick()
         compose.onNodeWithTag("hero-ask-kitchen").assertIsDisplayed()
         compose.onNodeWithTag("tab-profile").performClick()
         compose.onNodeWithTag("profile-account-header").performClick()
@@ -211,7 +211,7 @@ class AuthFlowUiTest {
         setAppContent(vm, fakeActions(onEmail = { _, _, _, done -> pendingDone = done }))
 
         compose.onNodeWithTag("welcome-guest").performScrollTo().performClick()
-        compose.onNodeWithTag("onboarding-intro-skip").performClick()
+        compose.onNodeWithTag("spotlight-skip").performClick()
         compose.onNodeWithTag("tab-profile").performClick()
         compose.onNodeWithTag("profile-account-header").performClick()
         compose.onNodeWithTag("account-settings-screen").performScrollToNode(hasTestTag("account-email-signin"))

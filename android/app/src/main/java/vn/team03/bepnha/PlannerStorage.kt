@@ -69,7 +69,7 @@ class PlannerStorage(
     fun markWelcomeSeenAndSaveOnboarding(onboarding: OnboardingState): Boolean = synchronized(preferences) {
         welcome.edit()
             .putBoolean("seen", true)
-            .putBoolean(ONBOARDING_INTRO_PENDING, onboarding.introPending)
+            .remove(ONBOARDING_INTRO_PENDING)
             .putString(ONBOARDING_SPOTLIGHT_STEP_NAME, onboarding.spotlightStep?.name ?: "")
             .remove(ONBOARDING_SPOTLIGHT_STEP)
             .putStringSet(ONBOARDING_SEEN_HINTS, onboarding.seenHints.mapTo(mutableSetOf()) { it.key })
@@ -89,10 +89,9 @@ class PlannerStorage(
 
     /**
      * Loads local onboarding progress. Existing upgraded users (whose `welcomeSeen()` is already true
-     * without onboarding keys) default to skipping Stages 1 & 2 while still seeing Stage 3 hints once.
+     * without onboarding keys) default to skipping the Home Spotlight while still seeing contextual hints once.
      */
     fun loadOnboarding(): OnboardingState = synchronized(preferences) {
-        val introPending = welcome.getBoolean(ONBOARDING_INTRO_PENDING, false)
         val spotlightStep = if (welcome.contains(ONBOARDING_SPOTLIGHT_STEP_NAME)) {
             SpotlightStep.fromName(welcome.getString(ONBOARDING_SPOTLIGHT_STEP_NAME, null))
         } else {
@@ -101,7 +100,6 @@ class PlannerStorage(
         val seenKeys = welcome.getStringSet(ONBOARDING_SEEN_HINTS, emptySet()).orEmpty()
         val seenHints = seenKeys.mapNotNull(FeatureHint::fromKey).toSet()
         OnboardingState(
-            introPending = introPending,
             spotlightStep = spotlightStep,
             seenHints = seenHints,
         )
@@ -109,7 +107,7 @@ class PlannerStorage(
 
     fun saveOnboarding(onboarding: OnboardingState): Boolean = synchronized(preferences) {
         welcome.edit()
-            .putBoolean(ONBOARDING_INTRO_PENDING, onboarding.introPending)
+            .remove(ONBOARDING_INTRO_PENDING)
             .putString(ONBOARDING_SPOTLIGHT_STEP_NAME, onboarding.spotlightStep?.name ?: "")
             .remove(ONBOARDING_SPOTLIGHT_STEP)
             .putStringSet(ONBOARDING_SEEN_HINTS, onboarding.seenHints.mapTo(mutableSetOf()) { it.key })

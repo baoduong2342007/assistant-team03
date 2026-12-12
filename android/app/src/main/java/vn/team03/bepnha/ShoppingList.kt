@@ -105,9 +105,11 @@ private const val OTHER_GROUP = "Khác"
             item("shopping-hint") {
                 AnchoredFeatureHint(
                     visible = true,
-                    title = "Mẹo đi chợ một lượt",
-                    body = "Chạm các bữa ở trên để gộp nguyên liệu cả ngày vào 1 danh sách, và bấm Thêm món khi cần mua thêm đồ ngoài.",
-                    pointerLabel = "↑ Chọn gộp nhiều bữa ở ngay bên trên",
+                    title = "Mẹo đi chợ gọn một lượt",
+                    bullets = listOf(
+                        tipLine("Chọn nhiều bữa hoặc " to false, "Cả ngày" to true, " ở trên để gộp đồ." to false),
+                        tipLine("Bấm " to false, "Thêm món" to true, " khi cần mua thêm đồ ngoài." to false),
+                    ),
                     pointerAtTop = true,
                     onDismiss = { vm.dismissFeatureHint(FeatureHint.SHOPPING_TOOLS) },
                     tag = "hint-shopping-tools",

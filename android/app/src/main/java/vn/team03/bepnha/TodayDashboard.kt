@@ -127,19 +127,19 @@ import androidx.lifecycle.repeatOnLifecycle
 
     val nextMenu = remember(plans, vm.today, currentMeal) { vm.engine.menu(vm.state, vm.today, currentMeal) }
     val spotlight = vm.activeHomeSpotlight
-    val askSpotlightOnNudge = spotlight == SpotlightStep.ASK_MEAL && nextMenu.isEmpty()
-    val askSpotlightOnBento = spotlight == SpotlightStep.ASK_MEAL && nextMenu.isNotEmpty()
+    val searchSpotlightActive = spotlight == SpotlightStep.SEARCH
+    val askSpotlightActive = spotlight == SpotlightStep.ASK_MEAL
     val cookSpotlightActive = spotlight == SpotlightStep.COOK_ALONG
     val density = LocalDensity.current
     val statusBarTopPx = WindowInsets.statusBars.getTop(density)
     val spotlightScrollOffsetPx = -(statusBarTopPx + with(density) { 16.dp.roundToPx() })
 
-    LaunchedEffect(spotlight, browsing, askSpotlightOnNudge, askSpotlightOnBento, spotlightScrollOffsetPx) {
+    LaunchedEffect(spotlight, browsing, spotlightScrollOffsetPx) {
         if (browsing) return@LaunchedEffect
-        when {
-            askSpotlightOnNudge -> scroll.animateScrollToItem(1, scrollOffset = spotlightScrollOffsetPx)
-            askSpotlightOnBento || cookSpotlightActive -> scroll.animateScrollToItem(2, scrollOffset = spotlightScrollOffsetPx)
-            spotlight == SpotlightStep.BOTTOM_NAV -> scroll.animateScrollToItem(0)
+        when (spotlight) {
+            SpotlightStep.SEARCH, SpotlightStep.BOTTOM_NAV -> scroll.animateScrollToItem(0)
+            SpotlightStep.ASK_MEAL, SpotlightStep.COOK_ALONG -> scroll.animateScrollToItem(2, scrollOffset = spotlightScrollOffsetPx)
+            null -> Unit
         }
     }
 
@@ -157,66 +157,78 @@ import androidx.lifecycle.repeatOnLifecycle
             state = scroll,
             contentPadding = PaddingValues(
                 top = if (browsing) 8.dp else 0.dp,
-                bottom = if (spotlight == SpotlightStep.ASK_MEAL || spotlight == SpotlightStep.COOK_ALONG) 260.dp else 112.dp,
+                bottom = if (spotlight != null && spotlight != SpotlightStep.BOTTOM_NAV) 260.dp else 112.dp,
             ),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             item("top-search-row") {
-                Row(
+                Column(
                     modifier = Modifier.fillMaxWidth()
-                        .spotlightDim(spotlight != null)
+                        .spotlightDim(spotlight != null && !searchSpotlightActive)
                         .then(if (!browsing) Modifier.statusBarsPadding().padding(top = 12.dp) else Modifier)
                         .padding(horizontal = 20.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Surface(
-                        shape = RoundedCornerShape(24.dp),
-                        color = Color.White,
-                        shadowElevation = 4.dp,
-                        border = BorderStroke(1.dp, KitchenCardBorder),
-                        modifier = Modifier.weight(1f),
+                    if (searchSpotlightActive) {
+                        SpotlightBadge("Thanh tìm kiếm", KitchenGreen)
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        Row(
-                            Modifier.heightIn(min = 52.dp).padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
+                        Surface(
+                            shape = RoundedCornerShape(24.dp),
+                            color = Color.White,
+                            shadowElevation = 4.dp,
+                            border = BorderStroke(1.dp, KitchenCardBorder),
+                            modifier = Modifier.weight(1f)
+                                .spotlightTarget(searchSpotlightActive, KitchenGreen, RoundedCornerShape(24.dp)),
                         ) {
-                            Icon(Icons.Outlined.Search, null, Modifier.size(22.dp), tint = KitchenMuted)
-                            Spacer(Modifier.width(10.dp))
-                            BasicTextField(
-                                value = query,
-                                onValueChange = { vm.updateTodayQuery(it) },
-                                modifier = Modifier.weight(1f)
-                                    .focusProperties { canFocus = spotlight == null }
-                                    .focusRequester(searchFocus)
-                                    .onFocusChanged {
-                                        searchFocused = it.isFocused
-                                        if (it.isFocused && spotlight == null) vm.startTodaySearch()
-                                    }
-                                    .testTag("today-search"),
-                                singleLine = true,
-                                textStyle = MaterialTheme.typography.bodyLarge.copy(color = KitchenInk),
-                                cursorBrush = SolidColor(KitchenGreen),
-                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                                keyboardActions = KeyboardActions(onSearch = { keyboard?.hide() }),
-                                decorationBox = { field ->
-                                    Box(contentAlignment = Alignment.CenterStart) {
-                                        if (query.isEmpty()) {
-                                            TypewriterPlaceholder(
-                                                prompts = vm.homeSearchPrompts,
-                                                paused = searchFocused || browsing,
-                                            )
+                            Row(
+                                Modifier.heightIn(min = 52.dp).padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(Icons.Outlined.Search, null, Modifier.size(22.dp), tint = KitchenMuted)
+                                Spacer(Modifier.width(10.dp))
+                                BasicTextField(
+                                    value = query,
+                                    onValueChange = { vm.updateTodayQuery(it) },
+                                    modifier = Modifier.weight(1f)
+                                        .focusProperties { canFocus = spotlight == null || searchSpotlightActive }
+                                        .focusRequester(searchFocus)
+                                        .onFocusChanged {
+                                            searchFocused = it.isFocused
+                                            if (it.isFocused && (spotlight == null || searchSpotlightActive)) {
+                                                if (searchSpotlightActive) vm.onSpotlightTargetActivated(SpotlightStep.SEARCH)
+                                                vm.startTodaySearch()
+                                            }
                                         }
-                                        field()
+                                        .testTag("today-search"),
+                                    singleLine = true,
+                                    textStyle = MaterialTheme.typography.bodyLarge.copy(color = KitchenInk),
+                                    cursorBrush = SolidColor(KitchenGreen),
+                                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                    keyboardActions = KeyboardActions(onSearch = { keyboard?.hide() }),
+                                    decorationBox = { field ->
+                                        Box(contentAlignment = Alignment.CenterStart) {
+                                            if (query.isEmpty()) {
+                                                TypewriterPlaceholder(
+                                                    prompts = vm.homeSearchPrompts,
+                                                    paused = searchFocused || browsing,
+                                                )
+                                            }
+                                            field()
+                                        }
+                                    },
+                                )
+                                if (query.isNotEmpty()) {
+                                    IconButton(
+                                        onClick = { vm.updateTodayQuery(""); searchFocus.requestFocus() },
+                                        modifier = Modifier.size(40.dp),
+                                    ) {
+                                        Icon(Icons.Outlined.Close, "Xóa tìm kiếm", tint = KitchenMuted)
                                     }
-                                },
-                            )
-                            if (query.isNotEmpty()) {
-                                IconButton(
-                                    onClick = { vm.updateTodayQuery(""); searchFocus.requestFocus() },
-                                    modifier = Modifier.size(40.dp),
-                                ) {
-                                    Icon(Icons.Outlined.Close, "Xóa tìm kiếm", tint = KitchenMuted)
                                 }
                             }
                         }
@@ -283,24 +295,12 @@ import androidx.lifecycle.repeatOnLifecycle
             } else {
                 // Contextual Next-Meal Smart Nudge Card (Empty vs Planned)
                 item("next-meal-nudge") {
-                    Column(
+                    Box(
                         Modifier.then(searchSwapItem(motion))
-                            .spotlightDim(spotlight != null && !askSpotlightOnNudge)
+                            .spotlightDim(spotlight != null)
                             .padding(horizontal = 20.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        if (askSpotlightOnNudge) {
-                            SpotlightBadge("👆 Bấm trực tiếp nút bên dưới để thử", KitchenGreen)
-                        }
-                        NextMealNudgeCard(
-                            vm = vm,
-                            nextMeal = currentMeal,
-                            nextMenu = nextMenu,
-                            highlighted = askSpotlightOnNudge,
-                            onAskAction = {
-                                if (askSpotlightOnNudge) vm.onSpotlightTargetActivated(SpotlightStep.ASK_MEAL)
-                            },
-                        )
+                        NextMealNudgeCard(vm, currentMeal, nextMenu)
                     }
                 }
 
@@ -309,7 +309,7 @@ import androidx.lifecycle.repeatOnLifecycle
                     Box(Modifier.then(searchSwapItem(motion)).padding(horizontal = 20.dp)) {
                         CoreHeroBentoRow(
                             onAskKitchen = {
-                                if (askSpotlightOnBento) vm.onSpotlightTargetActivated(SpotlightStep.ASK_MEAL)
+                                if (askSpotlightActive) vm.onSpotlightTargetActivated(SpotlightStep.ASK_MEAL)
                                 vm.openAssistant()
                             },
                             onCookAlong = {
@@ -317,8 +317,8 @@ import androidx.lifecycle.repeatOnLifecycle
                                 vm.navigate(Screen.COOK)
                             },
                             stackVertically = fontScale > 1.45f,
-                            highlightAsk = askSpotlightOnBento,
-                            dimAsk = spotlight != null && !askSpotlightOnBento,
+                            highlightAsk = askSpotlightActive,
+                            dimAsk = spotlight != null && !askSpotlightActive,
                             highlightCook = cookSpotlightActive,
                             dimCook = spotlight != null && !cookSpotlightActive,
                         )
@@ -444,13 +444,7 @@ private fun TypewriterPlaceholder(prompts: List<String>, paused: Boolean) {
 }
 
 @Composable
-private fun NextMealNudgeCard(
-    vm: PlannerViewModel,
-    nextMeal: Meal,
-    nextMenu: List<Recipe>,
-    highlighted: Boolean = false,
-    onAskAction: () -> Unit = {},
-) {
+private fun NextMealNudgeCard(vm: PlannerViewModel, nextMeal: Meal, nextMenu: List<Recipe>) {
     val mealLower = nextMeal.title.lowercase(PlannerEngine.locale)
     val serveTime = vm.state.profile.time(nextMeal)
     KitchenContentTransition(
@@ -474,7 +468,6 @@ private fun NextMealNudgeCard(
                 color = Color.White,
                 border = BorderStroke(1.dp, KitchenCardBorder),
                 modifier = Modifier.fillMaxWidth()
-                    .spotlightTarget(highlighted, KitchenGreen, KitchenCardShape)
                     .testTag(if (hasPlan) "home-meal-planned" else "home-meal-empty"),
             ) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -488,7 +481,6 @@ private fun NextMealNudgeCard(
                             first = { mod ->
                                 Button(
                                     onClick = {
-                                        onAskAction()
                                         vm.openAssistantForPrompt(
                                             "Gợi ý thực đơn cho $mealLower hôm nay cho ${vm.state.profile.people} người",
                                             vm.today,
@@ -620,11 +612,11 @@ private fun CoreHeroBentoRow(
     }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (highlightAsk) {
-            SpotlightBadge("👆 Bấm để hỏi Bếp", KitchenGreen)
+            SpotlightBadge("Chạm để thử Hỏi bếp", KitchenGreen)
         } else if (highlightCook) {
             Box(Modifier.fillMaxWidth()) {
                 SpotlightBadge(
-                    "👆 Đứng bếp bấm đây",
+                    "Chạm để thử Nấu cùng tôi",
                     KitchenTerracotta,
                     modifier = Modifier.align(if (stackVertically) Alignment.CenterStart else Alignment.CenterEnd),
                 )

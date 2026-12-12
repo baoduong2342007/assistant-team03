@@ -466,17 +466,17 @@ data class AssistantMealCard(
             val imeVisible = WindowInsets.ime.getBottom(androidx.compose.ui.platform.LocalDensity.current) > 0
             AnchoredFeatureHint(
                 visible = showToolsHint && !compact && !cramped && !imeVisible && ui.proposal.isEmpty(),
-                title = "Mẹo nhanh khi hỏi Bếp",
-                body = if (ui.voiceAvailable) {
-                    "Không cần gõ chữ dài — bạn có thể bấm nút Tủ lạnh để chọn đồ sẵn có, hoặc bấm Micro để nói tiếng Việt."
-                } else {
-                    "Bạn có thể bấm nút Tủ lạnh bên dưới để chọn nhanh đồ sẵn có, Bếp sẽ gợi ý mâm cơm phù hợp."
+                title = "Mẹo dùng Hỏi bếp",
+                bullets = buildList {
+                    add(tipLine("Chọn " to false, "Tủ lạnh" to true, " để gợi ý mâm từ đồ sẵn có." to false))
+                    if (ui.voiceAvailable) {
+                        add(tipLine("Bấm " to false, "Micro" to true, " để nói tiếng Việt thay vì gõ." to false))
+                    }
                 },
-                pointerLabel = if (ui.voiceAvailable) "↓ Nút Tủ lạnh & Micro ở ngay bên dưới" else "↓ Nút Tủ lạnh ở ngay bên dưới",
                 pointerAtTop = false,
                 onDismiss = onDismissToolsHint,
                 tag = "hint-assistant-tools",
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
             )
             // Use one composer row on regular phones; stack actions when large text needs more room.
             AssistantComposer(ui, compact, cramped = cramped,
