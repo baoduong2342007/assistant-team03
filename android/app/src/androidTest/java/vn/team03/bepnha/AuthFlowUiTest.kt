@@ -131,26 +131,23 @@ class AuthFlowUiTest {
 
         // Enter as guest.
         compose.onNodeWithTag("welcome-guest").performScrollTo().performClick()
-        compose.onNodeWithTag("home-greeting").assertIsDisplayed()
+        compose.onNodeWithTag("hero-ask-kitchen").assertIsDisplayed()
 
-        // Navigate to Family screen and bring AccountCard cleanly into view.
-        compose.onNodeWithTag("more-menu").performClick()
-        compose.onNodeWithContentDescription("Thông tin gia đình").performClick()
-        compose.onNodeWithTag("family-list").performScrollToNode(hasTestTag("account-card"))
+        // Navigate to Profile -> Account & Sync screen.
+        compose.onNodeWithTag("tab-profile").performClick()
+        compose.onNodeWithTag("profile-account-header").performClick()
         compose.onNodeWithTag("account-status").assertTextEquals("Đang dùng thử (Khách)")
 
-        // Sign in from Family screen and verify signed-in email appears.
+        // Sign in from Account screen and verify signed-in email appears.
         compose.onNodeWithTag("account-google-signin").performClick()
-        compose.onNodeWithTag("family-list").performScrollToNode(hasTestTag("account-card"))
         compose.onNodeWithTag("account-status").assertTextEquals("Đã đăng nhập Gmail")
         compose.onNodeWithTag("account-email").assertTextEquals("bepnha.family@gmail.com")
 
         // Sign out via confirmation dialog and return to Guest mode.
-        compose.onNodeWithTag("family-list").performScrollToNode(hasTestTag("account-sign-out"))
+        compose.onNodeWithTag("account-settings-screen").performScrollToNode(hasTestTag("account-sign-out"))
         compose.onNodeWithTag("account-sign-out").assertIsDisplayed().performClick()
         compose.onNodeWithText("Đăng xuất tài khoản?").assertIsDisplayed()
         compose.onNodeWithTag("account-sign-out-confirm").performClick()
-        compose.onNodeWithTag("family-list").performScrollToNode(hasTestTag("account-card"))
         compose.onNodeWithTag("account-status").assertTextEquals("Đang dùng thử (Khách)")
         compose.runOnIdle {
             assertEquals(1, signOutCount)
@@ -168,12 +165,12 @@ class AuthFlowUiTest {
             else done(AuthResult.SignedIn(emailAccount))
         }))
 
-        // Enter as guest and open Family -> AccountCard.
+        // Enter as guest and open Profile -> AccountCard.
         compose.onNodeWithTag("welcome-guest").performScrollTo().performClick()
-        compose.onNodeWithTag("home-greeting").assertIsDisplayed()
-        compose.onNodeWithTag("more-menu").performClick()
-        compose.onNodeWithContentDescription("Thông tin gia đình").performClick()
-        compose.onNodeWithTag("family-list").performScrollToNode(hasTestTag("account-email-signin"))
+        compose.onNodeWithTag("hero-ask-kitchen").assertIsDisplayed()
+        compose.onNodeWithTag("tab-profile").performClick()
+        compose.onNodeWithTag("profile-account-header").performClick()
+        compose.onNodeWithTag("account-settings-screen").performScrollToNode(hasTestTag("account-email-signin"))
         compose.onNodeWithTag("account-email-signin").performClick()
 
         // Modal opens without Guest/Google buttons; wrong password shows inline error inside modal
@@ -198,7 +195,6 @@ class AuthFlowUiTest {
         compose.onNodeWithTag("auth-password").performTextInput("Matkhau123")
         compose.onNodeWithTag("auth-submit").performScrollTo().performClick()
         compose.onNodeWithTag("auth-close").assertDoesNotExist()
-        compose.onNodeWithTag("family-list").performScrollToNode(hasTestTag("account-card"))
         compose.onNodeWithTag("account-status").assertTextEquals("Đã đăng nhập bằng email")
         compose.onNodeWithTag("account-email").assertTextEquals("nha@example.com")
         compose.runOnIdle { assertEquals(emailAccount, vm.state.account) }
@@ -211,9 +207,9 @@ class AuthFlowUiTest {
         setAppContent(vm, fakeActions(onEmail = { _, _, _, done -> pendingDone = done }))
 
         compose.onNodeWithTag("welcome-guest").performScrollTo().performClick()
-        compose.onNodeWithTag("more-menu").performClick()
-        compose.onNodeWithContentDescription("Thông tin gia đình").performClick()
-        compose.onNodeWithTag("family-list").performScrollToNode(hasTestTag("account-email-signin"))
+        compose.onNodeWithTag("tab-profile").performClick()
+        compose.onNodeWithTag("profile-account-header").performClick()
+        compose.onNodeWithTag("account-settings-screen").performScrollToNode(hasTestTag("account-email-signin"))
         compose.onNodeWithTag("account-email-signin").performClick()
 
         compose.onNodeWithTag("auth-email").performTextInput("busy@example.com")

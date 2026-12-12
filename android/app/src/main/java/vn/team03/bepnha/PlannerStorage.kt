@@ -84,7 +84,7 @@ class PlannerStorage(
         }.getOrElse {
             unreadableEncryptedState = hasEncryptedState
             val security = SecuritySettings(cloudAiEnabled = !unreadableEncryptedState)
-            engine.ensureWeek(PlannerState(date = today, security = security), today)
+            engine.normalizeDate(PlannerState(date = today, security = security), today)
         }
     }
 
@@ -121,7 +121,7 @@ class PlannerStorage(
 
 /**
  * Defensive parse of a stored (or synced) planner payload. Shared by local storage and cloud sync so both validate
- * exactly the same way; the result is always passed through [PlannerEngine.ensureWeek].
+ * exactly the same way; keeps empty meals empty rather than inventing a weekly plan.
  */
 internal fun plannerStateFrom(root: JSONObject, engine: PlannerEngine, today: LocalDate): PlannerState {
         val profile = root.optJSONObject("profile") ?: JSONObject()
@@ -170,11 +170,12 @@ internal fun plannerStateFrom(root: JSONObject, engine: PlannerEngine, today: Lo
                 }
             }.filter { it.second.isNotEmpty() }.toMap()
         }.orEmpty()
-        return engine.ensureWeek(PlannerState(family, selected, Meal.from(root.optString("meal")) ?: Meal.DINNER, plans,
+        val simpleMode = root.optBoolean("simple_mode", false)
+        return engine.normalizeDate(PlannerState(family, selected, Meal.from(root.optString("meal")) ?: Meal.DINNER, plans,
             root.optJSONObject("checked").stringLists().mapValues { it.value.toSet() },
             root.optJSONObject("done").stringLists().mapValues { it.value.toSet() },
             root.optJSONArray("favorites")?.strings()?.filter { it in engine.recipes }?.toSet().orEmpty(),
-            root.optJSONArray("reminders")?.strings()?.toSet().orEmpty(), timers, shopMeals, shopping, voice, diet, extras, security, account), today)
+            root.optJSONArray("reminders")?.strings()?.toSet().orEmpty(), timers, shopMeals, shopping, voice, diet, extras, security, account, simpleMode), today)
 }
 
 /** The stored planner payload; keys double as the cloud sync section names (see [SyncSections]). */
@@ -200,6 +201,7 @@ internal fun plannerStateJson(state: PlannerState): JSONObject {
                 .put("app_lock_enabled", state.security.appLockEnabled)
                 .put("screen_protection_enabled", state.security.screenProtectionEnabled))
             .put("account", accountJson(state.account))
+            .put("simple_mode", state.simpleMode)
             .put("extras", JSONObject().apply {
                 state.extras.forEach { (key, items) -> put(key, JSONArray().apply {
                     items.forEach { put(JSONObject().put("name", it.name).put("amount", it.amount).put("unit", it.unit).put("group", it.group)) }

@@ -26,12 +26,10 @@ private val previewContext = AssistantUiState(
 @PhonePreviews
 @Composable fun TodayPhonePreview() {
     BepNhaTheme {
-        KitchenFrame(title = "Bếp Nhà") {
-            TodayContent(
-                TodayUi(previewDate, previewDate, (0L..6L).map(previewDate::plusDays), Meal.DINNER, 4,
-                    previewRecipes, emptySet(), previewRecipes.sumOf { it.calories }, 40),
-                {}, {}, {}, {}, {}, {}, {}, {},
-            )
+        KitchenFrame(title = "Trang chủ", selected = Screen.TODAY) {
+            KitchenCard {
+                SectionHeading("Hôm nay ăn gì?", "Bếp Nhà sẵn sàng hỗ trợ bữa cơm nhà.")
+            }
         }
     }
 }

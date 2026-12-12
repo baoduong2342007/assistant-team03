@@ -76,10 +76,12 @@ class CloudSyncTest {
     }
 
     @Test fun freshInstallHasNoUserDataButEditsAndChatDo() {
-        assertFalse(SyncSections.hasUserData(AssistantTestCatalog.state(), emptyList()))
+        val fresh = PlannerState(date = day)
+        assertFalse(SyncSections.hasUserData(fresh, emptyList()))
+        assertTrue(SyncSections.hasUserData(AssistantTestCatalog.state(), emptyList()))
         assertTrue(SyncSections.hasUserData(edited(), emptyList()))
-        assertTrue(SyncSections.hasUserData(AssistantTestCatalog.state(), listOf(AssistantChatMessage("user", "Tối nay ăn gì?", id = "m1", at = 5))))
-        assertFalse(SyncSections.hasUserData(AssistantTestCatalog.state(), listOf(AssistantChatMessage("assistant", "Chào", id = "greeting-1", at = 5))))
+        assertTrue(SyncSections.hasUserData(fresh, listOf(AssistantChatMessage("user", "Tối nay ăn gì?", id = "m1", at = 5))))
+        assertFalse(SyncSections.hasUserData(fresh, listOf(AssistantChatMessage("assistant", "Chào", id = "greeting-1", at = 5))))
     }
 
     // ---- ChatSyncMerge ----
@@ -162,7 +164,7 @@ class CloudSyncTest {
         val cloud = edited()
         val backend = FakeBackend(RemoteData(SyncSections.sectionsOf(cloud, day), RemoteChat(ChatStore.encode(
             listOf(AssistantChatMessage("user", "Món chay nào nhanh?", id = "c1", at = 50))), 0)))
-        val host = FakeHost(AssistantTestCatalog.state())
+        val host = FakeHost(PlannerState(date = day))
         controller(backend, host).bind("uid-1")
         advanceUntilIdle()
         assertEquals(listOf(FirstSyncOutcome.TOOK_CLOUD), host.outcomes)
@@ -345,7 +347,7 @@ class CloudSyncTest {
             SyncSections.sectionsOf(edited(), day),
             RemoteChat(ChatStore.encode(otherChat), clearedAt = 0L),
         )
-        host.state = AssistantTestCatalog.state()
+        host.state = PlannerState(date = day)
         host.chat = emptyList()
         sync.bind("uid-2"); advanceUntilIdle()
 
@@ -424,7 +426,7 @@ class CloudSyncTest {
     @Test fun deferredWelcomeWithExistingCloudTakesCloudImmediately() = runTest {
         val cloud = edited()
         val backend = FakeBackend(RemoteData(SyncSections.sectionsOf(cloud, day), null))
-        val host = FakeHost(AssistantTestCatalog.state())
+        val host = FakeHost(PlannerState(date = day))
         val sync = controller(backend, host)
 
         sync.bind("uid-1", deferEmptyUpload = true); advanceUntilIdle()

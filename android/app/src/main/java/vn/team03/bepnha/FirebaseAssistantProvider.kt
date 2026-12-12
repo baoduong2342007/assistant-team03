@@ -128,6 +128,30 @@ class FirebaseAssistantProvider(
     /** Single-shot helper kept for live smoke tests. */
     suspend fun generate(payload: JSONObject): AssistantModelReply = open(payload).send(emptyList())
 
+    private val hintModel by lazy {
+        Firebase.ai(backend = GenerativeBackend.googleAI(), useLimitedUseAppCheckTokens = false).generativeModel(
+            modelName = BuildConfig.ASSISTANT_MODEL,
+            generationConfig = generationConfig {
+                maxOutputTokens = 256
+                candidateCount = 1
+                thinkingConfig = thinkingConfig { thinkingLevel = ThinkingLevel.MINIMAL }
+            },
+            requestOptions = RequestOptions(timeoutInMillis = 8_000L),
+        )
+    }
+
+    /** Best-effort batch generator for rotating Search Bar typewriter hints (once per meal period). */
+    suspend fun generateHomeHints(prompt: String): List<String> {
+        if (!BuildConfig.DEBUG || !BuildConfig.FIREBASE_CONFIGURED) return emptyList()
+        return runCatching {
+            withTimeout(8_000L) {
+                FirebaseCalls.checkAppToken()
+                val text = hintModel.generateContent(prompt).text.orEmpty()
+                HomePromptProvider.parseModelHints(text)
+            }
+        }.getOrDefault(emptyList())
+    }
+
     private suspend fun callStream(
         firstRound: Boolean,
         onProgress: (AssistantProgress) -> Unit,

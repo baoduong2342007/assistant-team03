@@ -54,13 +54,13 @@ class AgentUiTest {
         compose.onNodeWithTag("cook-list").assertIsDisplayed()
     }
 
-    @Test fun dietProfileIsSavedFromTheFamilyScreen() {
-        compose.runOnIdle { vm().navigate(Screen.FAMILY) }
-        compose.onNodeWithTag("family-list").performScrollToNode(hasTestTag("diet-tag-low_salt"))
+    @Test fun dietProfileIsSavedFromTheDietScreen() {
+        compose.runOnIdle { vm().navigate(Screen.DIET) }
+        compose.onNodeWithTag("diet-settings-screen").performScrollToNode(hasTestTag("diet-tag-low_salt"))
         compose.onNodeWithTag("diet-tag-low_salt").performClick()
-        compose.onNodeWithTag("family-list").performScrollToNode(hasTestTag("diet-allergen-shrimp"))
+        compose.onNodeWithTag("diet-settings-screen").performScrollToNode(hasTestTag("diet-allergen-shrimp"))
         compose.onNodeWithTag("diet-allergen-shrimp").performClick()
-        compose.onNodeWithTag("family-list").performScrollToNode(hasTestTag("diet-save"))
+        compose.onNodeWithTag("diet-settings-screen").performScrollToNode(hasTestTag("diet-save"))
         compose.onNodeWithTag("diet-save").performClick()
         compose.runOnIdle {
             assertEquals(setOf("low_salt"), vm().state.diet.tags)
@@ -69,7 +69,7 @@ class AgentUiTest {
     }
 
     @Test fun openingTheAssistantGreetsAndShowsTheMicrophone() {
-        compose.onNodeWithTag("ask-assistant").performClick()
+        compose.onNodeWithTag("hero-ask-kitchen").performClick()
         compose.onNodeWithTag("assistant-mic").assertIsDisplayed()
         compose.runOnIdle {
             val greeting = vm().assistantHistory.single { it.id.startsWith("greeting-") }

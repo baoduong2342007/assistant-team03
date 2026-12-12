@@ -27,8 +27,10 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -49,6 +51,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
 import java.time.LocalTime
 
 private val TimelineSection = Color(0xFFEEEBE3)
@@ -119,8 +122,21 @@ private val HeaderCenter = 28.dp
 
 @Composable private fun DayTimeline(vm: PlannerViewModel, modifier: Modifier) {
     val date = vm.state.date
-    val now = remember(date) { LocalTime.now() }
-    LazyColumn(modifier.fillMaxSize().testTag("plan-timeline"), contentPadding = PaddingValues(top = 12.dp, bottom = 28.dp)) {
+    val now by produceState(LocalTime.now()) {
+        while (true) {
+            delay(60_000L)
+            value = LocalTime.now()
+        }
+    }
+    val hasAnyPlanThisWeek = remember(vm.state.plans, vm.days) {
+        vm.days.any { d -> vm.engine.meals.any { m -> vm.engine.menu(vm.state, d, m).isNotEmpty() } }
+    }
+    LazyColumn(modifier.fillMaxSize().testTag("plan-timeline"), contentPadding = PaddingValues(top = 12.dp, bottom = 112.dp)) {
+        if (!hasAnyPlanThisWeek) {
+            item("empty-week-cta") {
+                EmptyWeekPlanCard(vm, Modifier.padding(start = 20.dp, end = 20.dp, bottom = 16.dp))
+            }
+        }
         item("month") {
             Text("Tháng ${date.monthValue}, ${date.year}", style = MaterialTheme.typography.titleLarge, color = KitchenInk,
                 modifier = Modifier.padding(start = 20.dp, end = 20.dp, bottom = 12.dp).semantics { heading() })
@@ -130,6 +146,57 @@ private val HeaderCenter = 28.dp
         items(Meal.entries, key = { "timeline-${it.value}" }) { meal ->
             val done = date < vm.today || (date == vm.today && now > vm.state.profile.time(meal))
             TimelineMeal(vm, meal, done, first = meal == Meal.entries.first(), last = meal == Meal.entries.last())
+        }
+    }
+}
+
+@Composable internal fun EmptyWeekPlanCard(vm: PlannerViewModel, modifier: Modifier = Modifier) {
+    Surface(
+        modifier = modifier.fillMaxWidth().testTag("plan-empty-banner"),
+        shape = KitchenCardShape,
+        color = KitchenSoft,
+        border = BorderStroke(1.dp, KitchenGreen.copy(alpha = 0.2f)),
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                KitchenIcon(KitchenGlyph.SPARKLE, Modifier.size(18.dp), KitchenGreen)
+                Text("Thực đơn tuần này đang trống", style = MaterialTheme.typography.titleMedium, color = KitchenGreen)
+            }
+            Text(
+                "Bạn có thể nhờ Bếp Nhà soạn tự động cho ${vm.state.profile.people} người, hoặc tự bấm + Thêm món ở từng bữa bên dưới.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = KitchenMuted,
+            )
+            KitchenActions(
+                first = { mod ->
+                    Button(
+                        onClick = { vm.openAssistantForPrompt("Lên thực đơn cả tuần cho nhà mình") },
+                        shape = CircleShape,
+                        colors = ButtonDefaults.buttonColors(containerColor = KitchenGreen, contentColor = Color.White),
+                        modifier = mod.heightIn(min = 48.dp).testTag("plan-ai-week"),
+                    ) {
+                        KitchenIcon(KitchenGlyph.SPARKLE, Modifier.size(16.dp), KitchenGold)
+                        Spacer(Modifier.width(6.dp))
+                        Text("Nhờ Bếp soạn cả tuần", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                },
+                second = { mod ->
+                    OutlinedButton(
+                        onClick = {
+                            vm.openAssistantForPrompt(
+                                "Gợi ý thực đơn cho hôm nay cho ${vm.state.profile.people} người",
+                                vm.today,
+                                vm.currentTimeMeal,
+                            )
+                        },
+                        shape = CircleShape,
+                        border = BorderStroke(1.dp, KitchenGreen.copy(alpha = 0.4f)),
+                        modifier = mod.heightIn(min = 48.dp).testTag("plan-ai-today"),
+                    ) {
+                        Text("Gợi ý hôm nay", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                },
+            )
         }
     }
 }
@@ -165,16 +232,60 @@ private val HeaderCenter = 28.dp
                             Icon(Icons.Outlined.MoreVert, "Tùy chọn ${meal.title.lowercase(PlannerEngine.locale)}", tint = KitchenMuted)
                         }
                         DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                            DropdownMenuItem(
+                                text = { Text("Nấu bữa này") },
+                                leadingIcon = { Icon(Icons.Outlined.PlayArrow, null, Modifier.size(18.dp)) },
+                                onClick = { menuOpen = false; vm.startCookAlong(vm.state.date, meal) },
+                            )
                             dishes.forEachIndexed { index, recipe ->
                                 DropdownMenuItem(text = { Text("Đổi ${recipe.name.lowercase(PlannerEngine.locale)}") },
                                     onClick = { menuOpen = false; vm.selectMeal(meal); vm.openSwap(index) })
                             }
+                            dishes.forEach { recipe ->
+                                DropdownMenuItem(text = { Text("Bỏ ${recipe.name.lowercase(PlannerEngine.locale)}") },
+                                    onClick = { menuOpen = false; vm.removeDishFromMeal(vm.state.date, meal, recipe.id) })
+                            }
+                            HorizontalDivider(color = KitchenLine)
+                            DropdownMenuItem(
+                                text = { Text("Xóa cả bữa (Đi ăn ngoài)", color = DietConflictInk) },
+                                onClick = { menuOpen = false; vm.clearMeal(vm.state.date, meal) },
+                            )
                         }
                     }
                 }
             }
             if (dishes.isEmpty()) {
-                Text("Chưa có thực đơn phù hợp.", Modifier.padding(start = 16.dp, end = 16.dp, bottom = 10.dp), color = KitchenMuted)
+                Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Chưa lên món cho bữa này.", style = MaterialTheme.typography.bodyMedium, color = KitchenMuted)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = { vm.openAddDish(vm.state.date, meal) },
+                            shape = CircleShape,
+                            border = BorderStroke(1.dp, KitchenCardBorder),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            modifier = Modifier.heightIn(min = 40.dp).testTag("timeline-add-${meal.value}"),
+                        ) {
+                            Icon(Icons.Outlined.Add, null, Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Thêm món", style = MaterialTheme.typography.labelLarge)
+                        }
+                        TextButton(
+                            onClick = {
+                                vm.openAssistantForPrompt(
+                                    "Gợi ý món cho ${meal.title.lowercase(PlannerEngine.locale)} ${PlannerEngine.dayLabel(vm.state.date, vm.today)}",
+                                    vm.state.date,
+                                    meal,
+                                )
+                            },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                            modifier = Modifier.heightIn(min = 40.dp).testTag("timeline-ai-${meal.value}"),
+                        ) {
+                            KitchenIcon(KitchenGlyph.SPARKLE, Modifier.size(15.dp), KitchenGreen)
+                            Spacer(Modifier.width(4.dp))
+                            Text("Nhờ Bếp gợi ý", style = MaterialTheme.typography.labelLarge)
+                        }
+                    }
+                }
             }
             if (mealAssessment.mealIssues.isNotEmpty()) {
                 Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -184,6 +295,18 @@ private val HeaderCenter = 28.dp
             dishes.forEachIndexed { index, recipe ->
                 KitchenRowDivider()
                 TimelineDish(vm, meal, index, recipe)
+            }
+            if (meal.tray && dishes.size in 1..2) {
+                KitchenRowDivider()
+                TextButton(
+                    onClick = { vm.openAddDish(vm.state.date, meal) },
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp).heightIn(min = 44.dp)
+                        .testTag("timeline-add-more-${meal.value}"),
+                ) {
+                    Icon(Icons.Outlined.Add, null, Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Thêm món vào mâm", style = MaterialTheme.typography.labelLarge)
+                }
             }
         }
         // Drawn outside the panel, which clips its own content.

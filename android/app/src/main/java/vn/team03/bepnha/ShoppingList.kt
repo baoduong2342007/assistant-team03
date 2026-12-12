@@ -59,76 +59,153 @@ private const val OTHER_GROUP = "Khác"
     val motion = rememberMotionEnabled()
     var adding by rememberSaveable { mutableStateOf(false) }
     var clearing by rememberSaveable { mutableStateOf(false) }
-    LazyColumn(Modifier.fillMaxSize().testTag("shopping-list"), contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 28.dp),
+    LazyColumn(Modifier.fillMaxSize().testTag("shopping-list"), contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 112.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        item("meals") { ShoppingMealPicker(vm, meals) }
-        item("summary") {
-            val progress = animateFloatAsState(if (items.isEmpty()) 0f else count.toFloat() / items.size,
-                if (motion) progressSpring else snap(), label = "shopping progress")
-            val percent = if (items.isEmpty()) 0 else (count * 100f / items.size).roundToInt()
-            val summarySub = if (vm.shoppingMenu.isEmpty()) PlannerEngine.fullDate(vm.state.date)
-                else "${PlannerEngine.fullDate(vm.state.date)} · ${vm.shoppingMenu.size} món · ${vm.state.profile.people} người"
-            KitchenPanel {
-                Column(Modifier.padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text("Đã mua $count/${items.size}", style = MaterialTheme.typography.titleLarge, color = KitchenInk)
-                            Text(summarySub, style = MaterialTheme.typography.bodySmall, color = KitchenMuted)
-                        }
-                        IconButton(onClick = { clearing = true }, modifier = Modifier.testTag("shopping-clear")) {
-                            Icon(Icons.Outlined.Delete, "Làm mới danh sách đi chợ", tint = KitchenMuted)
-                        }
-                    }
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Row(
-                            Modifier.padding(end = 8.dp).fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text("Tiến độ đi chợ", style = MaterialTheme.typography.labelMedium, color = KitchenMuted)
-                            Text("$percent%", style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.SemiBold, color = KitchenGreen)
-                        }
-                        LinearProgressIndicator(
-                            progress = { progress.value },
-                            modifier = Modifier.padding(end = 8.dp).fillMaxWidth().height(8.dp).clip(CircleShape)
-                                .semantics { contentDescription = "Tiến độ đi chợ $percent%" },
-                            color = KitchenGreen, trackColor = KitchenGreen.copy(alpha = 0.14f),
-                            gapSize = 0.dp, drawStopIndicator = {},
+        item("day-picker") {
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                val todaySelected = vm.state.date == vm.today
+                val tomorrow = vm.today.plusDays(1)
+                val tomorrowSelected = vm.state.date == tomorrow
+                FilterChip(
+                    selected = todaySelected,
+                    onClick = { vm.selectDate(vm.today) },
+                    label = { Text("Hôm nay") },
+                    colors = FilterChipDefaults.filterChipColors(selectedContainerColor = KitchenSoft, selectedLabelColor = KitchenGreen, containerColor = Color.White),
+                    border = FilterChipDefaults.filterChipBorder(true, todaySelected, borderColor = KitchenCardBorder, selectedBorderColor = KitchenGreen.copy(alpha = 0.3f)),
+                )
+                FilterChip(
+                    selected = tomorrowSelected,
+                    onClick = { vm.selectDate(tomorrow) },
+                    label = { Text("Ngày mai") },
+                    colors = FilterChipDefaults.filterChipColors(selectedContainerColor = KitchenSoft, selectedLabelColor = KitchenGreen, containerColor = Color.White),
+                    border = FilterChipDefaults.filterChipBorder(true, tomorrowSelected, borderColor = KitchenCardBorder, selectedBorderColor = KitchenGreen.copy(alpha = 0.3f)),
+                )
+                if (!todaySelected && !tomorrowSelected) {
+                    Surface(color = KitchenPeach, shape = CircleShape) {
+                        Text(
+                            PlannerEngine.shortDate(vm.state.date),
+                            Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = KitchenTerracotta,
                         )
-                    }
-                    Row(Modifier.padding(end = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = { adding = true }, shape = RoundedCornerShape(12.dp), contentPadding = PaddingValues(horizontal = 8.dp),
-                            modifier = Modifier.weight(1f).heightIn(min = 44.dp).testTag("shopping-add")) {
-                            Icon(Icons.Outlined.Add, null, Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Thêm món", maxLines = 1)
-                        }
-                        OutlinedButton(onClick = { actions.copy(vm.shoppingText()) }, shape = RoundedCornerShape(12.dp),
-                            border = BorderStroke(1.dp, KitchenCardBorder), contentPadding = PaddingValues(horizontal = 8.dp),
-                            modifier = Modifier.weight(1f).heightIn(min = 44.dp).testTag("shopping-copy")) { Text("Sao chép", maxLines = 1) }
                     }
                 }
             }
         }
-        items.groupBy { it.group }.forEach { (group, groupItems) ->
-            item(key = "group-$group") {
-                ShoppingGroup(vm, group, groupItems, checked, hasExtras = extras.any { it.group == group },
-                    kitchenItemModifier(motion))
+        item("meals") { ShoppingMealPicker(vm, meals) }
+        if (items.isEmpty()) {
+            item("empty-shopping") {
+                KitchenPanel(Modifier.testTag("shopping-empty")) {
+                    Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text(
+                            "Chưa có nguyên liệu cho ${PlannerEngine.dayLabel(vm.state.date, vm.today)}",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = KitchenInk,
+                        )
+                        Text(
+                            "Khi bạn lên thực đơn, Bếp Nhà sẽ tự động gom nguyên liệu cần mua theo số người ăn. Bạn cũng có thể tự thêm đồ mua ngoài.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = KitchenMuted,
+                        )
+                        KitchenActions(
+                            first = { mod ->
+                                Button(
+                                    onClick = { vm.selectTab(Screen.PLAN) },
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = mod.heightIn(min = 48.dp).testTag("shopping-go-plan"),
+                                ) { Text("Lên thực đơn ngay") }
+                            },
+                            second = { mod ->
+                                OutlinedButton(
+                                    onClick = { adding = true },
+                                    shape = RoundedCornerShape(12.dp),
+                                    border = BorderStroke(1.dp, KitchenCardBorder),
+                                    modifier = mod.heightIn(min = 48.dp).testTag("shopping-add"),
+                                ) {
+                                    Icon(Icons.Outlined.Add, null, Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Thêm món ngoài")
+                                }
+                            },
+                        )
+                    }
+                }
             }
-        }
-        item("pantry-note") {
-            Text(
-                "Gia vị cơ bản (dầu ăn, nước mắm, tương ớt, muối, đường, tiêu…) không tính vào danh sách đi chợ. Bấm Thêm món nếu nhà sắp hết.",
-                style = MaterialTheme.typography.bodySmall,
-                color = KitchenMuted,
-            )
-        }
-        item("cook") {
-            Button(onClick = { vm.navigate(Screen.COOK) }, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
-                Text("Vào bếp")
-                Spacer(Modifier.width(8.dp))
-                Icon(Icons.AutoMirrored.Outlined.ArrowForward, null, Modifier.size(18.dp))
+        } else {
+            item("summary") {
+                val progress = animateFloatAsState(if (items.isEmpty()) 0f else count.toFloat() / items.size,
+                    if (motion) progressSpring else snap(), label = "shopping progress")
+                val percent = if (items.isEmpty()) 0 else (count * 100f / items.size).roundToInt()
+                val summarySub = if (vm.shoppingMenu.isEmpty()) "${PlannerEngine.fullDate(vm.state.date)} · Đồ mua thêm"
+                    else "${PlannerEngine.fullDate(vm.state.date)} · ${vm.shoppingMenu.size} món · ${vm.state.profile.people} người"
+                KitchenPanel {
+                    Column(Modifier.padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text("Đã mua $count/${items.size}", style = MaterialTheme.typography.titleLarge, color = KitchenInk)
+                                Text(summarySub, style = MaterialTheme.typography.bodySmall, color = KitchenMuted)
+                            }
+                            IconButton(onClick = { clearing = true }, modifier = Modifier.testTag("shopping-clear")) {
+                                Icon(Icons.Outlined.Delete, "Làm mới danh sách đi chợ", tint = KitchenMuted)
+                            }
+                        }
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Row(
+                                Modifier.padding(end = 8.dp).fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text("Tiến độ đi chợ", style = MaterialTheme.typography.labelMedium, color = KitchenMuted)
+                                Text("$percent%", style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold, color = KitchenGreen)
+                            }
+                            LinearProgressIndicator(
+                                progress = { progress.value },
+                                modifier = Modifier.padding(end = 8.dp).fillMaxWidth().height(8.dp).clip(CircleShape)
+                                    .semantics { contentDescription = "Tiến độ đi chợ $percent%" },
+                                color = KitchenGreen, trackColor = KitchenGreen.copy(alpha = 0.14f),
+                                gapSize = 0.dp, drawStopIndicator = {},
+                            )
+                        }
+                        Row(Modifier.padding(end = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(onClick = { adding = true }, shape = RoundedCornerShape(12.dp), contentPadding = PaddingValues(horizontal = 8.dp),
+                                modifier = Modifier.weight(1f).heightIn(min = 44.dp).testTag("shopping-add")) {
+                                Icon(Icons.Outlined.Add, null, Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Thêm món", maxLines = 1)
+                            }
+                            OutlinedButton(onClick = { actions.copy(vm.shoppingText()) }, shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, KitchenCardBorder), contentPadding = PaddingValues(horizontal = 8.dp),
+                                modifier = Modifier.weight(1f).heightIn(min = 44.dp).testTag("shopping-copy")) { Text("Sao chép", maxLines = 1) }
+                        }
+                    }
+                }
+            }
+            items.groupBy { it.group }.forEach { (group, groupItems) ->
+                item(key = "group-$group") {
+                    ShoppingGroup(vm, group, groupItems, checked, hasExtras = extras.any { it.group == group },
+                        kitchenItemModifier(motion))
+                }
+            }
+            item("pantry-note") {
+                Text(
+                    "Gia vị cơ bản (dầu ăn, nước mắm, tương ớt, muối, đường, tiêu…) không tính vào danh sách đi chợ. Bấm Thêm món nếu nhà sắp hết.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = KitchenMuted,
+                )
+            }
+            if (vm.shoppingMenu.isNotEmpty()) {
+                item("cook") {
+                    Button(onClick = { vm.navigate(Screen.COOK) }, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).testTag("shopping-go-cook")) {
+                        Text("Nấu cùng tôi")
+                        Spacer(Modifier.width(8.dp))
+                        Icon(Icons.AutoMirrored.Outlined.ArrowForward, null, Modifier.size(18.dp))
+                    }
+                }
             }
         }
     }

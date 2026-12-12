@@ -85,7 +85,7 @@ class AssistantCommands(private val engine: PlannerEngine) {
             val next = apply(simulated, action, today, now)
             if (action.type != AssistantActionType.swap_recipe || next != simulated) {
                 effective.add(action)
-                descriptions.add(preview(simulated, action))
+                descriptions.add(preview(simulated, action, now))
             }
             simulated = next
         }
@@ -94,14 +94,32 @@ class AssistantCommands(private val engine: PlannerEngine) {
     }
 
     fun reviseMenu(previous: AssistantProposal, changes: List<AssistantAction>): List<AssistantAction> {
-        val first = previous.actions.first()
-        if (changes.isEmpty() || !changes.all { it.type == AssistantActionType.swap_recipe && it.targetsSameMealAs(first) }) return changes
+        val target = changes.firstOrNull() ?: return changes
+        if (!changes.all { it.type == AssistantActionType.swap_recipe && it.targetsSameMealAs(target) }) return changes
+        val isTargetSwap: (AssistantAction) -> Boolean = {
+            it.type == AssistantActionType.swap_recipe && it.targetsSameMealAs(target)
+        }
+        val insertAt = previous.actions.indexOfFirst(isTargetSwap)
+        if (insertAt < 0) return changes
         val replaced = changes.map { it.index }.toSet()
-        return (previous.actions.filterNot { it.index in replaced } + changes).sortedBy { it.index }
+        val mergedMealSwaps = (previous.actions.filter { isTargetSwap(it) && it.index !in replaced } + changes)
+            .sortedBy { it.index }
+        val result = mutableListOf<AssistantAction>()
+        var inserted = false
+        previous.actions.forEachIndexed { idx, action ->
+            if (idx == insertAt) {
+                result += mergedMealSwaps
+                inserted = true
+            }
+            if (!isTargetSwap(action)) result += action
+        }
+        if (!inserted) result += mergedMealSwaps
+        return result
     }
 
     fun actionsFor(state: PlannerState, suggestion: AssistantMealSuggestion, today: LocalDate): List<AssistantAction> {
-        val current = requireMeal(state, suggestion.date, suggestion.meal, today)
+        requireDateInWindow(suggestion.date, today)
+        val current = engine.menu(state, suggestion.date, suggestion.meal).map { it.id }
         require(engine.validPlan(suggestion.recipeIds, suggestion.meal)) { "Mâm gợi ý có món hoặc nhóm món chưa hợp lệ." }
         val recipes = suggestion.recipeIds.map(engine.recipes::getValue)
         val keys = engine.ingredients(recipes, state.profile.people).map { it.key }.toSet()
@@ -111,33 +129,49 @@ class AssistantCommands(private val engine: PlannerEngine) {
         return swapsTo(current, suggestion.recipeIds, suggestion.date, suggestion.meal)
     }
 
-    /** Swap actions that turn [current] into [target] for one meal; unchanged slots are skipped. */
-    fun swapsTo(current: List<String>, target: List<String>, date: LocalDate, meal: Meal): List<AssistantAction> =
-        target.mapIndexedNotNull { index, id ->
-            if (id == current[index]) null
-            else AssistantAction(AssistantActionType.swap_recipe, date, meal, recipeId = id, index = index)
+    /** Swap actions that turn [current] (empty, partial, or full) into [target] for one meal; unchanged slots are skipped. */
+    fun swapsTo(current: List<String>, target: List<String>, date: LocalDate, meal: Meal): List<AssistantAction> {
+        val currentByKind = current.mapNotNull { id -> engine.recipes[id]?.let { it.kind to id } }.toMap()
+        return target.mapNotNull { id ->
+            val recipe = engine.recipes[id] ?: return@mapNotNull null
+            val slot = if (!meal.tray) 0 else RecipeKind.trayKinds.indexOf(recipe.kind)
+            if (slot < 0 || currentByKind[recipe.kind] == id) null
+            else AssistantAction(AssistantActionType.swap_recipe, date, meal, recipeId = id, index = slot)
         }
+    }
+
+    private fun requireDateInWindow(date: LocalDate, today: LocalDate) {
+        require(date in today..today.plusDays(6)) { "Ngày $date nằm ngoài thực đơn bảy ngày (từ $today đến ${today.plusDays(6)})." }
+    }
 
     private fun requireMeal(state: PlannerState, date: LocalDate, meal: Meal, today: LocalDate): List<String> {
-        require(date in today..today.plusDays(6)) { "Ngày ${date} nằm ngoài thực đơn bảy ngày (từ $today đến ${today.plusDays(6)})." }
+        requireDateInWindow(date, today)
         val ids = state.plans[PlannerEngine.key(date, meal)].orEmpty()
-        require(engine.validPlan(ids, meal)) { "Không tìm thấy bữa ăn." }
+        require(engine.validPlan(ids, meal)) { "Chưa có thực đơn cho ${meal.title.lowercase(PlannerEngine.locale)} ngày $date." }
         return ids
     }
 
     fun apply(state: PlannerState, action: AssistantAction, today: LocalDate, now: Long): PlannerState {
-        val current = if (action.global) emptyList() else requireMeal(state, action.date, action.meal, today)
+        if (!action.global) requireDateInWindow(action.date, today)
         val key = PlannerEngine.key(action.date, action.meal)
         fun flag(set: Set<String>, item: String): Set<String> =
             if (requireNotNull(action.enabled) { "Thiếu trạng thái bật/tắt." }) set + item else set - item
         return when (action.type) {
             AssistantActionType.navigate -> { requireNotNull(action.screen) { "Thiếu màn hình cần mở." }; state }
             AssistantActionType.open_recipe -> { require(action.recipeId in engine.recipes) { "Không có công thức ${action.recipeId}." }; state }
-            AssistantActionType.select_meal, AssistantActionType.close_assistant, AssistantActionType.add_to_calendar,
-            AssistantActionType.start_cook_along -> state
+            AssistantActionType.select_meal, AssistantActionType.close_assistant -> state
+            AssistantActionType.add_to_calendar, AssistantActionType.start_cook_along -> {
+                requireMeal(state, action.date, action.meal, today)
+                state
+            }
             AssistantActionType.open_sheet -> {
                 require(action.option in AssistantAction.SHEETS) { "Sheet phải là swap_options hoặc reminder." }
-                if (action.option == "swap_options") require(action.index in current.indices) { "Vị trí món phải là 0, 1 hoặc 2." }
+                if (action.option == "swap_options") {
+                    val current = requireMeal(state, action.date, action.meal, today)
+                    val idx = requireNotNull(action.index) { "Vị trí món phải là 0, 1 hoặc 2." }
+                    val expectedKind = requireNotNull(engine.slotKind(action.meal, idx)) { "Vị trí món phải là 0, 1 hoặc 2." }
+                    require(current.any { engine.recipes[it]?.kind == expectedKind }) { "Bữa này chưa có ${expectedKind.label.lowercase(PlannerEngine.locale)} để đổi." }
+                }
                 state
             }
             AssistantActionType.share_shopping_list -> {
@@ -150,13 +184,13 @@ class AssistantCommands(private val engine: PlannerEngine) {
             }
             AssistantActionType.swap_recipe -> {
                 val index = requireNotNull(action.index) { "Thiếu vị trí món." }
-                require(index in current.indices) { "Vị trí món phải là 0, 1 hoặc 2." }
+                val expectedKind = requireNotNull(engine.slotKind(action.meal, index)) { "Vị trí món phải là 0, 1 hoặc 2." }
                 val recipe = engine.recipes[action.recipeId]
                 requireNotNull(recipe) { "Không có công thức ${action.recipeId} trong kho." }
-                require(recipe.kind == engine.recipes.getValue(current[index]).kind) { "${recipe.name} là ${recipe.kind.label.lowercase()}, không đặt được vào vị trí $index." }
-                if (current[index] == recipe.id) return state
-                val changed = engine.swap(state.copy(date = action.date, meal = action.meal), index, recipe.id)
-                changed.copy(date = state.date, meal = state.meal)
+                require(recipe.kind == expectedKind) { "${recipe.name} là ${recipe.kind.label.lowercase(PlannerEngine.locale)}, không đặt được vào vị trí $index." }
+                val existing = engine.menu(state, action.date, action.meal).firstOrNull { it.kind == expectedKind }
+                if (existing?.id == recipe.id) return state
+                engine.setSlot(state, action.date, action.meal, index, recipe.id)
             }
             AssistantActionType.set_people -> {
                 val people = requireNotNull(action.people) { "Thiếu số người." }; require(people in 1..12) { "Số người phải từ 1 đến 12." }
@@ -190,7 +224,7 @@ class AssistantCommands(private val engine: PlannerEngine) {
                 val severity = RequirementSeverity.from(parts.getOrNull(0))
                 val scope = RequirementScope.from(parts.getOrNull(1))
                 if (scope == RequirementScope.MEAL_ONLY) {
-                    requireMeal(state, action.date, action.meal, today)
+                    requireDateInWindow(action.date, today)
                 }
                 val mealKey = if (scope == RequirementScope.MEAL_ONLY) PlannerEngine.key(action.date, action.meal) else null
                 val normRaw = MealPlanning.normalize(raw)
@@ -198,7 +232,8 @@ class AssistantCommands(private val engine: PlannerEngine) {
                     MealPlanning.normalize(it.rawText) == normRaw && it.scope == scope && it.mealKey == mealKey
                 }
                 val nextList = if (enabled) {
-                    (existing + CustomRequirement(rawText = raw, severity = severity, scope = scope, mealKey = mealKey)).take(20)
+                    require(existing.size < 20) { "Tối đa 20 yêu cầu; hãy bỏ bớt một yêu cầu trước." }
+                    existing + CustomRequirement(rawText = raw, severity = severity, scope = scope, mealKey = mealKey)
                 } else {
                     state.diet.customRequirements.filterNot { MealPlanning.normalize(it.rawText) == normRaw }
                 }
@@ -223,7 +258,12 @@ class AssistantCommands(private val engine: PlannerEngine) {
                 state.copy(profile = state.profile.with(action.meal, time))
             }
             AssistantActionType.set_reminder -> {
-                if (action.enabled == true) require(engine.timeline(state, action.date, action.meal).first().at > now) { "Giờ chuẩn bị đã qua. Hãy chỉnh giờ ăn trước." }
+                if (action.enabled == true) {
+                    val timeline = engine.timeline(state, action.date, action.meal)
+                    if (timeline.isNotEmpty()) {
+                        require(timeline.first().at > now) { "Giờ chuẩn bị đã qua. Hãy chỉnh giờ ăn trước." }
+                    }
+                }
                 state.copy(reminders = flag(state.reminders, key))
             }
             AssistantActionType.start_timer -> {
@@ -237,6 +277,7 @@ class AssistantCommands(private val engine: PlannerEngine) {
                 state.copy(timers = state.timers - running.toSet())
             }
             AssistantActionType.set_ingredient -> {
+                requireMeal(state, action.date, action.meal, today)
                 val ingredient = requireNotNull(action.key) { "Thiếu key nguyên liệu." }
                 require(engine.shoppingIngredients(engine.menu(state, action.date, action.meal), state.profile.people).any { it.key == ingredient }) { "Nguyên liệu không thuộc bữa này." }
                 val shop = PlannerEngine.shopKey(action.date)
@@ -244,6 +285,7 @@ class AssistantCommands(private val engine: PlannerEngine) {
                 state.copy(checked = state.checked + (checkedKey to flag(state.checked[checkedKey].orEmpty(), ingredient)))
             }
             AssistantActionType.set_task -> {
+                requireMeal(state, action.date, action.meal, today)
                 val task = requireNotNull(action.key) { "Thiếu key bước nấu." }
                 require(engine.timeline(state, action.date, action.meal).any { it.key == task }) { "Bước nấu không thuộc bữa này." }
                 state.copy(done = state.done + (key to flag(state.done[key].orEmpty(), task)))
@@ -256,7 +298,7 @@ class AssistantCommands(private val engine: PlannerEngine) {
     }
 
     /** One short sentence per action, suitable for reading aloud. */
-    fun preview(state: PlannerState, a: AssistantAction): String {
+    fun preview(state: PlannerState, a: AssistantAction, now: Long = System.currentTimeMillis()): String {
         val target = "${a.meal.title} · ${PlannerEngine.fullDate(a.date)}"
         val name = engine.recipes[a.recipeId]?.name.orEmpty()
         val flag = if (a.enabled == true) "Bật" else "Tắt"
@@ -291,9 +333,9 @@ class AssistantCommands(private val engine: PlannerEngine) {
             ).joinToString("; ")
             AssistantActionType.set_meal_time -> "Đổi giờ ăn ${a.meal.title.lowercase()} từ ${state.profile.time(a.meal)} thành ${a.time} cho mọi ngày."
             AssistantActionType.set_reminder -> "$flag nhắc chuẩn bị bữa ăn."
-            AssistantActionType.start_timer -> "Hẹn ${a.minutes} phút: ${a.label}." + state.timers.firstOrNull { it.label == a.label && it.date == a.date && it.meal == a.meal }
+            AssistantActionType.start_timer -> "Hẹn ${a.minutes} phút: ${a.label}." + state.timers.firstOrNull { it.end > now && it.label == a.label && it.date == a.date && it.meal == a.meal }
                 ?.let { " Đặt lại đồng hồ đang có: ${it.label}." }.orEmpty()
-            AssistantActionType.cancel_timer -> "Dừng đồng hồ: ${state.timers.singleOrNull()?.label ?: "không có"}."
+            AssistantActionType.cancel_timer -> "Dừng đồng hồ: ${state.timers.filter { it.end > now }.singleOrNull()?.label ?: "không có"}."
             AssistantActionType.set_ingredient -> "${if (a.enabled == true) "Đánh dấu đã có" else "Bỏ đánh dấu"}: ${a.key?.substringBefore('|')}"
             AssistantActionType.set_task -> "${if (a.enabled == true) "Đánh dấu đã xong" else "Bỏ đánh dấu"}: ${engine.timeline(state, a.date, a.meal).first { it.key == a.key }.title}"
             AssistantActionType.set_favorite -> "${if (a.enabled == true) "Lưu" else "Bỏ lưu"} món $name"
@@ -301,10 +343,14 @@ class AssistantCommands(private val engine: PlannerEngine) {
         return if (a.global) text else "$target\n$text"
     }
 
-    /** "Món canh: Canh bí → Canh chua cá" */
+    /** "Món canh: Canh bí → Canh chua cá" or "Món canh: Thêm Canh chua cá" when the slot was empty. */
     fun swapLine(state: PlannerState, a: AssistantAction): String {
         val index = requireNotNull(a.index)
-        val old = engine.menu(state, a.date, a.meal)[index]
-        return "${old.kind.label}: ${old.name} → ${engine.recipes[a.recipeId]?.name.orEmpty()}"
+        val expectedKind = engine.slotKind(a.meal, index)
+        val old = engine.menu(state, a.date, a.meal).firstOrNull { it.kind == expectedKind }
+        val next = engine.recipes[a.recipeId]
+        val kindLabel = old?.kind?.label ?: next?.kind?.label ?: expectedKind?.label.orEmpty()
+        return if (old != null) "$kindLabel: ${old.name} → ${next?.name.orEmpty()}"
+        else "$kindLabel: Thêm ${next?.name.orEmpty()}"
     }
 }

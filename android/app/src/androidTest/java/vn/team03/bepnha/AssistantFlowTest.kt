@@ -30,13 +30,14 @@ class AssistantFlowTest {
     @get:Rule val chain: org.junit.rules.TestRule = org.junit.rules.RuleChain.outerRule(resetChat).around(compose)
     private fun vm() = ViewModelProvider(compose.activity)[PlannerViewModel::class.java]
 
-    @Test fun assistantIsReachableFromEveryMainTabAndKeepsConversationAfterRecipeAndRotation() {
-        listOf("today", "plan", "shopping", "cook").forEach { tab ->
-            compose.onNodeWithTag("tab-$tab").performClick()
-            compose.onNodeWithTag("ask-assistant").performClick()
-            compose.onNodeWithTag("assistant-screen").assertIsDisplayed()
-            compose.runOnIdle { vm().closeAssistant() }
-        }
+    @Test fun assistantIsReachableFromHomeAndPlanAndKeepsConversationAfterRecipeAndRotation() {
+        compose.onNodeWithTag("hero-ask-kitchen").performClick()
+        compose.onNodeWithTag("assistant-screen").assertIsDisplayed()
+        compose.runOnIdle { vm().closeAssistant() }
+        compose.onNodeWithTag("tab-plan").performClick()
+        compose.onNodeWithTag("plan-ask-assistant").performClick()
+        compose.onNodeWithTag("assistant-screen").assertIsDisplayed()
+        compose.runOnIdle { vm().closeAssistant() }
         compose.runOnIdle {
             val base = vm().state
             vm().assistantTransport = { _, _, _ -> AssistantReply("Công thức bạn cần", listOf(AssistantAction(AssistantActionType.open_recipe, base.date, base.meal, recipeId = "tofu"))) }
@@ -466,7 +467,7 @@ class AssistantFlowTest {
             .fetchSemanticsNode()
             .boundsInRoot
             .top
-        compose.onNodeWithTag("ask-assistant").performClick()
+        compose.onNodeWithTag("hero-ask-kitchen").performClick()
         compose.onNodeWithContentDescription("Quay lại").performClick()
         val topAfter = compose.onNodeWithTag("discover-$lastDiscoverId")
             .assertIsDisplayed()

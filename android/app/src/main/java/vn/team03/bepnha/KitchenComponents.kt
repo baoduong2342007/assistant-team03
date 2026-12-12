@@ -52,6 +52,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.outlined.DateRange
 import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.ShoppingCart
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -366,70 +367,89 @@ private fun PathBuilder.circle(x: Float, y: Float, radius: Float) {
 }
 
 /**
- * Floating dock: "Hôm nay" and "Thực đơn" sit either side of the raised assistant action. Shopping and cooking
- * live as sub-tabs inside "Hôm nay". Labels reflow at large text sizes.
+ * Floating 4-tab pill dock (Xanh SM style): Trang chủ · Thực đơn · Đi chợ · Cá nhân.
+ * Features a sliding warm-gold active pill driven by [selectionSpring] and works cleanly at large font sizes.
  */
-@Composable fun KitchenNavigation(selected: Screen, onSelect: (Screen) -> Unit, onAssistant: () -> Unit = {}) {
-    val destinations = listOf(Screen.TODAY, null, Screen.PLAN)
-    val shape = RoundedCornerShape(28.dp)
+@Composable fun KitchenNavigation(selected: Screen, onSelect: (Screen) -> Unit) {
+    val destinations = listOf(Screen.TODAY, Screen.PLAN, Screen.SHOPPING, Screen.PROFILE)
+    val activeIndex = destinations.indexOf(selected).coerceAtLeast(0)
+    val shape = RoundedCornerShape(30.dp)
+    val motion = rememberMotionLevel() == MotionLevel.FULL
     val largeText = LocalDensity.current.fontScale > 1.3f
-    Box(Modifier.fillMaxWidth().padding(horizontal = if (largeText) 4.dp else 12.dp).padding(top = 16.dp, bottom = 8.dp)) {
-        Box(Modifier.matchParentSize().padding(top = 18.dp).shadow(10.dp, shape)
-            .background(KitchenGreen, shape).border(BorderStroke(1.dp, KitchenOnGreen.copy(alpha = 0.12f)), shape))
-        Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min).padding(horizontal = 4.dp).selectableGroup()) {
+    val indicator by animateFloatAsState(
+        targetValue = activeIndex.toFloat(),
+        animationSpec = if (motion) selectionSpring else snap(),
+        label = "dock indicator",
+    )
+    Box(
+        Modifier.fillMaxWidth()
+            .padding(horizontal = if (largeText) 8.dp else 16.dp)
+            .padding(top = 6.dp, bottom = 10.dp),
+    ) {
+        Row(
+            Modifier.fillMaxWidth()
+                .shadow(12.dp, shape)
+                .background(KitchenGreen, shape)
+                .border(BorderStroke(1.dp, KitchenOnGreen.copy(alpha = 0.14f)), shape)
+                .padding(4.dp)
+                .drawBehind {
+                    val count = destinations.size
+                    val width = size.width / count
+                    val start = indicator.coerceIn(0f, (count - 1).toFloat()) * width
+                    val left = if (layoutDirection == LayoutDirection.Ltr) start else size.width - width - start
+                    drawRoundRect(
+                        color = KitchenGold.copy(alpha = 0.22f),
+                        topLeft = Offset(left, 0f),
+                        size = Size(width, size.height),
+                        cornerRadius = CornerRadius(26.dp.toPx()),
+                    )
+                }
+                .selectableGroup(),
+        ) {
             destinations.forEach { screen ->
-                if (screen == null) {
-                    Column(Modifier.weight(1f).padding(horizontal = 2.dp, vertical = 6.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        val interaction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
-                        Box(Modifier.size(56.dp).shadow(8.dp, androidx.compose.foundation.shape.CircleShape)
-                            .background(Brush.radialGradient(listOf(KitchenGold, Color(0xFFD5A94D))), androidx.compose.foundation.shape.CircleShape)
-                            .clip(androidx.compose.foundation.shape.CircleShape)
-                            .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onAssistant)
-                            .pressCompression(interaction).testTag("ask-assistant")
-                            .semantics { contentDescription = "Hỏi Bếp Nhà" }, contentAlignment = Alignment.Center) {
-                            KitchenIcon(KitchenGlyph.ASSISTANT, Modifier.size(30.dp), tint = KitchenGreen)
-                        }
-                        Text("Hỏi bếp", modifier = Modifier.fillMaxWidth(), style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.Center,
-                            color = KitchenGold, fontWeight = FontWeight.SemiBold)
-                    }
-                } else {
-                    val active = selected == screen || (screen == Screen.TODAY && selected.isTodayHub)
-                    val motion = rememberMotionEnabled()
-                    val interaction = remember { MutableInteractionSource() }
-                    val tint by animateColorAsState(
-                        if (active) KitchenGold else KitchenOnGreen,
-                        tween(200, easing = KitchenFastEase),
-                        label = "dock tint",
-                    )
-                    val pillColor by animateColorAsState(
-                        if (active) KitchenGold.copy(alpha = 0.14f) else Color.Transparent,
-                        tween(200, easing = KitchenFastEase),
-                        label = "dock pill",
-                    )
-                    val iconScale by animateFloatAsState(
-                        if (active && motion) 1.08f else 1f,
-                        if (motion) selectionSpring else snap(),
-                        label = "dock icon scale",
-                    )
-                    Column(Modifier.weight(1f).fillMaxHeight()
+                val active = selected == screen
+                val interaction = remember { MutableInteractionSource() }
+                val tint by animateColorAsState(
+                    if (active) KitchenGold else KitchenOnGreen,
+                    tween(180, easing = KitchenFastEase),
+                    label = "dock tint",
+                )
+                val iconScale by animateFloatAsState(
+                    if (active && motion) 1.08f else 1f,
+                    if (motion) selectionSpring else snap(),
+                    label = "dock icon scale",
+                )
+                val icon = when (screen) {
+                    Screen.PLAN -> Icons.Outlined.DateRange
+                    Screen.SHOPPING -> Icons.Outlined.ShoppingCart
+                    Screen.PROFILE -> Icons.Outlined.Person
+                    else -> Icons.Outlined.Home
+                }
+                Column(
+                    Modifier.weight(1f)
+                        .clip(RoundedCornerShape(26.dp))
                         .selectable(active, interactionSource = interaction, indication = LocalIndication.current, role = Role.Tab, onClick = { onSelect(screen) })
                         .pressCompression(interaction)
                         .testTag("tab-${screen.name.lowercase()}")
-                        .padding(horizontal = if (largeText) 0.dp else 2.dp, vertical = 6.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Box(Modifier.height(56.dp).fillMaxWidth(), contentAlignment = Alignment.BottomCenter) {
-                            Box(Modifier.size(32.dp)
-                                .background(pillColor, RoundedCornerShape(12.dp)),
-                                contentAlignment = Alignment.Center) {
-                                val iconModifier = Modifier.size(23.dp).graphicsLayer { scaleX = iconScale; scaleY = iconScale }
-                                Icon(if (screen == Screen.PLAN) Icons.Outlined.DateRange else Icons.Outlined.Home, null, iconModifier, tint = tint)
-                            }
-                        }
-                        Text(screen.title, textAlign = TextAlign.Center, style = MaterialTheme.typography.labelMedium,
-                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal, color = tint)
-                    }
+                        .padding(horizontal = 2.dp, vertical = 8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        modifier = Modifier.size(22.dp).graphicsLayer { scaleX = iconScale; scaleY = iconScale },
+                        tint = tint,
+                    )
+                    Text(
+                        text = screen.title,
+                        textAlign = TextAlign.Center,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                        color = tint,
+                        maxLines = 1,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    )
                 }
             }
         }

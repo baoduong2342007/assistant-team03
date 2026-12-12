@@ -21,6 +21,7 @@ import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -50,7 +51,7 @@ import java.time.LocalTime
 }
 
 @Composable fun RecipeSheet(vm: PlannerViewModel, id: String, actions: NativeActions) {
-    val recipe = vm.engine.recipes.getValue(id)
+    val recipe = vm.engine.recipes[id] ?: return
     val people = vm.state.profile.people
     val assessment = vm.assessRecipe(recipe)
     val nutrition = remember(recipe.id) { vm.recipeNutrition(recipe) }
@@ -137,12 +138,27 @@ import java.time.LocalTime
                     }
                 },
                 second = { modifier ->
-                    KitchenOutlinedButton(onClick = {
-                        vm.startTimer(recipe.minutes, recipe.name)
-                        if (!vm.notifications) actions.notifications()
-                    }, modifier = modifier.testTag("recipe-start-timer")) { Text("Hẹn giờ ${recipe.minutes} phút") }
+                    KitchenOutlinedButton(
+                        onClick = { vm.openPickMealForRecipe(recipe.id) },
+                        modifier = modifier.testTag("recipe-add-to-plan"),
+                    ) {
+                        Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(5.dp))
+                        Text("Thêm thực đơn")
+                    }
                 },
             )
+            TextButton(
+                onClick = {
+                    vm.startTimer(recipe.minutes, recipe.name)
+                    if (!vm.notifications) actions.notifications()
+                },
+                modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp).testTag("recipe-start-timer"),
+            ) {
+                KitchenIcon(KitchenGlyph.CLOCK, Modifier.size(16.dp), KitchenGreen)
+                Spacer(Modifier.width(6.dp))
+                Text("Hẹn giờ ${recipe.minutes} phút")
+            }
         }
     }
 }
@@ -151,9 +167,10 @@ import java.time.LocalTime
     val motion = rememberMotionEnabled()
     val current = remember(index, vm.state.key, vm.state.plans) { vm.menu.getOrNull(index) } ?: return
     var pendingOverride by remember { mutableStateOf<Pair<Recipe, RecipeAssessment>?>(null) }
-    val evaluated = remember(current.id, vm.state.diet, vm.state.key) {
+    var favOnly by rememberSaveable { mutableStateOf(false) }
+    val evaluated = remember(current.id, vm.state.diet, vm.state.key, vm.state.favorites, favOnly) {
         vm.engine.recipes.values
-            .filter { it.kind == current.kind && it.id != current.id }
+            .filter { it.kind == current.kind && it.id != current.id && (!favOnly || it.id in vm.state.favorites) }
             .map { it to vm.assessRecipe(it) }
     }
     val fitting = remember(evaluated) {
@@ -231,7 +248,33 @@ import java.time.LocalTime
         SheetTitle("Đổi món", vm)
         LazyColumn(Modifier.fillMaxWidth().weight(1f, fill = false).testTag("swap-list"),
             contentPadding = PaddingValues(top = 8.dp, bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            item { Text("Chọn món thay cho ${current.name.lowercase(PlannerEngine.locale)}. Danh sách đi chợ và lịch nấu sẽ tự cập nhật.", color = KitchenMuted) }
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Chọn món thay cho ${current.name.lowercase(PlannerEngine.locale)}. Danh sách đi chợ và lịch nấu sẽ tự cập nhật.", color = KitchenMuted)
+                    FilterChip(
+                        selected = favOnly,
+                        onClick = { favOnly = !favOnly },
+                        label = { Text("Đã lưu") },
+                        leadingIcon = { Icon(if (favOnly) Icons.Outlined.Favorite else Icons.Outlined.FavoriteBorder, null, Modifier.size(16.dp)) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = KitchenPeach,
+                            selectedLabelColor = KitchenTerracotta,
+                            selectedLeadingIconColor = KitchenTerracotta,
+                            containerColor = Color.White,
+                        ),
+                        modifier = Modifier.testTag("swap-filter-favorites"),
+                    )
+                }
+            }
+            if (fitting.isEmpty() && unverified.isEmpty() && conflicted.isEmpty()) {
+                item("empty") {
+                    Text(
+                        if (favOnly) "Chưa có món đã lưu nào thuộc nhóm ${current.kind.label.lowercase(PlannerEngine.locale)}."
+                        else "Chưa có món thay thế phù hợp.",
+                        color = KitchenMuted,
+                    )
+                }
+            }
             if (fitting.isNotEmpty() && (unverified.isNotEmpty() || conflicted.isNotEmpty())) {
                 item(key = "sec-fit") { Text("Phù hợp với gia đình", style = MaterialTheme.typography.labelLarge, color = KitchenGreen) }
             }
@@ -250,6 +293,237 @@ import java.time.LocalTime
                     SwapOptionCard(recipe, assessment, kitchenItemModifier(motion))
                 }
             }
+        }
+    }
+}
+
+/** Manual dish picker for an empty or partial meal: search, filter by kind or ❤️ Đã lưu, and add in 1 tap. */
+@Composable fun AddDishSheet(vm: PlannerViewModel, date: LocalDate, meal: Meal) {
+    val motion = rememberMotionEnabled()
+    val allowedKinds = remember(meal) { if (meal.tray) RecipeKind.trayKinds else listOf(RecipeKind.BREAKFAST) }
+    val currentMenu = remember(vm.state.plans, date, meal) { vm.engine.menu(vm.state, date, meal) }
+    val currentByKind = remember(currentMenu) { currentMenu.associateBy { it.kind } }
+    val defaultKind = remember(allowedKinds, currentByKind) { allowedKinds.firstOrNull { it !in currentByKind } ?: allowedKinds.first() }
+    var selectedKind by rememberSaveable(date, meal) { mutableStateOf<RecipeKind?>(if (meal.tray) defaultKind else RecipeKind.BREAKFAST) }
+    var favOnly by rememberSaveable { mutableStateOf(false) }
+    var query by rememberSaveable { mutableStateOf("") }
+    var pendingOverride by remember { mutableStateOf<Pair<Recipe, RecipeAssessment>?>(null) }
+
+    val catalog = remember(vm.engine, allowedKinds) { vm.engine.recipes.values.filter { it.kind in allowedKinds } }
+    val candidates = remember(catalog, selectedKind, favOnly, query, vm.state.favorites, vm.state.diet, date, meal) {
+        val subset = catalog.filter { r ->
+            (selectedKind == null || r.kind == selectedKind) &&
+                (!favOnly || r.id in vm.state.favorites)
+        }
+        val searched = if (query.isBlank()) subset else vm.engine.search.search(query, subset).map { it.recipe }
+        searched.map { it to vm.assessRecipe(it, date, meal) }
+            .sortedWith(compareBy<Pair<Recipe, RecipeAssessment>> { it.second.blocked }
+                .thenBy { it.second.preferencePenalty }
+                .thenBy { it.first.minutes }
+                .thenBy { it.first.name })
+    }
+
+    pendingOverride?.let { (recipe, assessment) ->
+        ConflictSwapConfirmDialog(
+            recipe = recipe,
+            assessment = assessment,
+            onDismiss = { pendingOverride = null },
+            onConfirmOverride = {
+                pendingOverride = null
+                vm.addDishToMeal(date, meal, recipe.id, allowConflictOverride = true)
+            },
+        )
+    }
+
+    Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).testTag("add-dish-sheet")) {
+        SheetTitle("Thêm món · ${meal.title}", vm)
+        Text(
+            "${PlannerEngine.fullDate(date)} · Chọn món để thêm vào bữa (1–3 món linh hoạt).",
+            style = MaterialTheme.typography.bodySmall,
+            color = KitchenMuted,
+        )
+        Spacer(Modifier.height(10.dp))
+        OutlinedTextField(
+            value = query,
+            onValueChange = { query = it.take(60) },
+            placeholder = { Text("Tìm tên món hoặc nguyên liệu...") },
+            leadingIcon = { Icon(Icons.Outlined.Search, null, Modifier.size(20.dp)) },
+            trailingIcon = if (query.isNotEmpty()) {
+                { IconButton(onClick = { query = "" }) { Icon(Icons.Outlined.Close, "Xóa") } }
+            } else null,
+            singleLine = true,
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier.fillMaxWidth().testTag("add-dish-search"),
+        )
+        Spacer(Modifier.height(8.dp))
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            FilterChip(
+                selected = favOnly,
+                onClick = { favOnly = !favOnly },
+                label = { Text("Đã lưu") },
+                leadingIcon = { Icon(if (favOnly) Icons.Outlined.Favorite else Icons.Outlined.FavoriteBorder, null, Modifier.size(16.dp)) },
+                colors = FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = KitchenPeach,
+                    selectedLabelColor = KitchenTerracotta,
+                    selectedLeadingIconColor = KitchenTerracotta,
+                    containerColor = Color.White,
+                ),
+                modifier = Modifier.testTag("add-dish-filter-favorites"),
+            )
+            if (meal.tray) {
+                allowedKinds.forEach { kind ->
+                    val active = selectedKind == kind
+                    FilterChip(
+                        selected = active,
+                        onClick = { selectedKind = if (active) null else kind },
+                        label = { Text(kind.label) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = KitchenGreen,
+                            selectedLabelColor = Color.White,
+                            containerColor = Color.White,
+                        ),
+                    )
+                }
+            }
+        }
+        LazyColumn(
+            Modifier.fillMaxWidth().weight(1f, fill = false).padding(top = 8.dp),
+            contentPadding = PaddingValues(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            if (candidates.isEmpty()) {
+                item("empty") {
+                    Text(
+                        if (favOnly) "Chưa có món đã lưu nào phù hợp. Thử tắt bộ lọc Đã lưu nhé."
+                        else "Chưa tìm thấy món phù hợp.",
+                        color = KitchenMuted,
+                        modifier = Modifier.padding(vertical = 12.dp),
+                    )
+                }
+            }
+            items(candidates, key = { it.first.id }) { (recipe, assessment) ->
+                val replacing = currentByKind[recipe.kind]
+                val interaction = remember { MutableInteractionSource() }
+                OutlinedCard(
+                    onClick = {
+                        if (assessment.blocked) pendingOverride = recipe to assessment
+                        else vm.addDishToMeal(date, meal, recipe.id)
+                    },
+                    interactionSource = interaction,
+                    modifier = kitchenItemModifier(motion).fillMaxWidth().pressCompression(interaction).testTag("add-choice-${recipe.id}"),
+                    shape = MaterialTheme.shapes.large,
+                    border = BorderStroke(1.dp, if (assessment.blocked) DietConflictInk.copy(alpha = 0.45f) else KitchenLine),
+                    colors = CardDefaults.outlinedCardColors(containerColor = KitchenSurface),
+                ) {
+                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            RecipePortrait(recipe, 56.dp)
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(recipe.name, style = MaterialTheme.typography.titleMedium)
+                                Text(
+                                    "${recipe.kind.label} · ${recipe.minutes} phút · ${PlannerEngine.caloriesLabel(recipe.calories)}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = KitchenMuted,
+                                )
+                                if (replacing != null && replacing.id != recipe.id) {
+                                    Text("Thay cho ${replacing.name}", style = MaterialTheme.typography.labelMedium, color = KitchenTerracotta)
+                                }
+                            }
+                            Icon(Icons.Outlined.Add, "Thêm ${recipe.name}", tint = if (assessment.blocked) DietConflictInk else KitchenGreen)
+                        }
+                        if (assessment.hasAnyNotice) DishAssessmentBadges(assessment, compact = true)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Pick day & compatible meal to add a recipe directly from RecipeSheet. */
+@Composable fun PickMealForRecipeSheet(vm: PlannerViewModel, recipeId: String) {
+    val recipe = vm.engine.recipes[recipeId] ?: return
+    val compatibleMeals = remember(recipe.kind) {
+        if (recipe.kind == RecipeKind.BREAKFAST) listOf(Meal.BREAKFAST) else listOf(Meal.LUNCH, Meal.DINNER)
+    }
+    var chosenDate by rememberSaveable(recipeId) { mutableStateOf(vm.state.date.toString()) }
+    var chosenMeal by rememberSaveable(recipeId) {
+        mutableStateOf((vm.state.meal.takeIf { it in compatibleMeals } ?: compatibleMeals.last()).value)
+    }
+    val date = runCatching { LocalDate.parse(chosenDate) }.getOrDefault(vm.today)
+    val meal = Meal.from(chosenMeal)?.takeIf { it in compatibleMeals } ?: compatibleMeals.last()
+    val existing = remember(vm.state.plans, date, meal, recipe.kind) {
+        vm.engine.menu(vm.state, date, meal).firstOrNull { it.kind == recipe.kind }
+    }
+    val assessment = remember(recipe.id, vm.state.diet, date, meal) { vm.assessRecipe(recipe, date, meal) }
+    var confirmConflict by remember { mutableStateOf(false) }
+
+    if (confirmConflict) {
+        ConflictSwapConfirmDialog(
+            recipe = recipe,
+            assessment = assessment,
+            onDismiss = { confirmConflict = false },
+            onConfirmOverride = {
+                confirmConflict = false
+                vm.addDishToMeal(date, meal, recipe.id, allowConflictOverride = true)
+            },
+        )
+    }
+
+    Column(
+        Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp).padding(bottom = 28.dp).testTag("pick-meal-sheet"),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        SheetTitle("Thêm vào thực đơn", vm)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            RecipePortrait(recipe, 56.dp)
+            Column(Modifier.weight(1f)) {
+                Text(recipe.name, style = MaterialTheme.typography.titleMedium)
+                Text("${recipe.kind.label} · ${recipe.minutes} phút", style = MaterialTheme.typography.bodySmall, color = KitchenMuted)
+            }
+        }
+        Text("Chọn ngày", style = MaterialTheme.typography.labelLarge, color = KitchenInk)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            vm.days.forEach { d ->
+                val selected = d == date
+                val label = when (d) {
+                    vm.today -> "Hôm nay"
+                    vm.today.plusDays(1) -> "Ngày mai"
+                    else -> "${PlannerEngine.weekdayShort(d)} ${PlannerEngine.shortDate(d)}"
+                }
+                FilterChip(
+                    selected = selected,
+                    onClick = { chosenDate = d.toString() },
+                    label = { Text(label) },
+                    colors = FilterChipDefaults.filterChipColors(selectedContainerColor = KitchenGreen, selectedLabelColor = Color.White, containerColor = Color.White),
+                )
+            }
+        }
+        Text("Chọn bữa", style = MaterialTheme.typography.labelLarge, color = KitchenInk)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            compatibleMeals.forEach { m ->
+                val selected = m == meal
+                val mod = Modifier.weight(1f).heightIn(min = 48.dp)
+                if (selected) KitchenButton(onClick = { chosenMeal = m.value }, modifier = mod) { Text(m.title) }
+                else KitchenOutlinedButton(onClick = { chosenMeal = m.value }, modifier = mod) { Text(m.title) }
+            }
+        }
+        if (existing != null && existing.id != recipe.id) {
+            Text(
+                "Bữa này đang có ${existing.name} (${recipe.kind.label.lowercase(PlannerEngine.locale)}) — sẽ được thay bằng ${recipe.name}.",
+                style = MaterialTheme.typography.bodySmall,
+                color = KitchenTerracotta,
+            )
+        }
+        if (assessment.hasAnyNotice) DishAssessmentBadges(assessment, compact = true)
+        KitchenButton(
+            onClick = {
+                if (assessment.blocked) confirmConflict = true
+                else vm.addDishToMeal(date, meal, recipe.id)
+            },
+            modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).testTag("pick-meal-confirm"),
+        ) {
+            Text("Thêm vào ${meal.title.lowercase(PlannerEngine.locale)} ${PlannerEngine.dayLabel(date, vm.today)}")
         }
     }
 }
@@ -351,8 +625,8 @@ import java.time.LocalTime
 
 /** An email account that is not verified yet: a gentle reminder; the app keeps working and syncing meanwhile. */
 @Composable private fun EmailVerificationBanner(vm: PlannerViewModel, actions: NativeActions) {
-    var sending by remember { mutableStateOf(false) }
-    var checking by remember { mutableStateOf(false) }
+    var sending by rememberSaveable { mutableStateOf(false) }
+    var checking by rememberSaveable { mutableStateOf(false) }
     Surface(color = KitchenPeach, shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth().testTag("account-verify-banner")) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text("Email chưa xác minh", style = MaterialTheme.typography.titleSmall, color = KitchenTerracotta)
@@ -381,7 +655,7 @@ import java.time.LocalTime
     }
 }
 
-@Composable private fun AccountCard(vm: PlannerViewModel, actions: NativeActions) {
+@Composable internal fun AccountCard(vm: PlannerViewModel, actions: NativeActions) {
     val account = vm.state.account
     var confirmSignOut by rememberSaveable { mutableStateOf(false) }
     var confirmDeleteCloud by rememberSaveable { mutableStateOf(false) }
@@ -791,16 +1065,39 @@ private fun formatMealKeyLabel(mealKey: String?): String {
     return if (date != null && meal != null) "chỉ ${meal.title} ${PlannerEngine.shortDate(date)}" else "chỉ một bữa"
 }
 
-@Composable private fun DietCard(vm: PlannerViewModel) {
+private val StringSetSaver = listSaver<Set<String>, String>(
+    save = { it.toList() },
+    restore = { it.toSet() },
+)
+private val SeverityMapSaver = listSaver<Map<String, RequirementSeverity>, String>(
+    save = { m -> m.flatMap { (k, v) -> listOf(k, v.value) } },
+    restore = { l -> l.chunked(2).filter { it.size == 2 }.associate { (k, v) -> k to RequirementSeverity.from(v) } },
+)
+private val CustomReqListSaver = listSaver<List<CustomRequirement>, String>(
+    save = { l -> l.flatMap { listOf(it.id, it.rawText, it.severity.value, it.scope.value, it.mealKey.orEmpty()) } },
+    restore = { l ->
+        l.chunked(5).filter { it.size == 5 }.map { (id, raw, sev, scope, key) ->
+            CustomRequirement(
+                id = id,
+                rawText = raw,
+                severity = RequirementSeverity.from(sev),
+                scope = RequirementScope.from(scope),
+                mealKey = key.ifEmpty { null },
+            )
+        }
+    },
+)
+
+@Composable internal fun DietCard(vm: PlannerViewModel) {
     val saved = vm.state.diet
     val motion = rememberMotionEnabled()
     val rules = remember(vm.engine) { MealPlanning(vm.engine.recipes) }
-    var tags by remember(saved) { mutableStateOf(saved.tags) }
-    var tagSeverities by remember(saved) { mutableStateOf(saved.tagSeverities) }
-    var allergens by remember(saved) { mutableStateOf(saved.allergens) }
-    var avoid by remember(saved) { mutableStateOf(saved.avoid) }
-    var customReqs by remember(saved) { mutableStateOf(saved.customRequirements) }
-    var maxMinutes by remember(saved) { mutableStateOf(saved.maxMinutes) }
+    var tags by rememberSaveable(saved, stateSaver = StringSetSaver) { mutableStateOf(saved.tags) }
+    var tagSeverities by rememberSaveable(saved, stateSaver = SeverityMapSaver) { mutableStateOf(saved.tagSeverities) }
+    var allergens by rememberSaveable(saved, stateSaver = StringSetSaver) { mutableStateOf(saved.allergens) }
+    var avoid by rememberSaveable(saved, stateSaver = StringSetSaver) { mutableStateOf(saved.avoid) }
+    var customReqs by rememberSaveable(saved, stateSaver = CustomReqListSaver) { mutableStateOf(saved.customRequirements) }
+    var maxMinutes by rememberSaveable(saved) { mutableStateOf(saved.maxMinutes) }
     var term by rememberSaveable { mutableStateOf("") }
     var reqSeverity by rememberSaveable { mutableStateOf(RequirementSeverity.REQUIRED.value) }
     var reqScope by rememberSaveable { mutableStateOf(RequirementScope.FAMILY.value) }
@@ -921,8 +1218,13 @@ private fun formatMealKeyLabel(mealKey: String?): String {
                     val mealKey = if (scope == RequirementScope.MEAL_ONLY) vm.state.key else null
                     val nextReq = CustomRequirement(rawText = clean, severity = sev, scope = scope, mealKey = mealKey)
                     val norm = MealPlanning.normalize(clean)
-                    customReqs = (customReqs.filterNot { MealPlanning.normalize(it.rawText) == norm && it.scope == scope && it.mealKey == mealKey } + nextReq).take(20)
-                    term = ""
+                    val filtered = customReqs.filterNot { MealPlanning.normalize(it.rawText) == norm && it.scope == scope && it.mealKey == mealKey }
+                    if (filtered.size >= 20) {
+                        vm.showMessage("Tối đa 20 yêu cầu; hãy bỏ bớt một yêu cầu trước.")
+                    } else {
+                        customReqs = filtered + nextReq
+                        term = ""
+                    }
                 }
             }
         }, enabled = term.isNotBlank(), modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag("diet-add-req")) { Text("Thêm yêu cầu") }
@@ -981,7 +1283,7 @@ private fun formatMealKeyLabel(mealKey: String?): String {
                     }
                     draftConflicts.take(3).forEach { summary ->
                         val reasons = summary.mealIssues.map { it.message } +
-                            summary.dishes.map { d -> "${d.recipe.name} (${d.assessment.issues.first().message})" }
+                            summary.dishes.map { d -> "${d.recipe.name} (${d.assessment.issues.firstOrNull()?.message ?: "cần kiểm tra"})" }
                         Text("• ${summary.meal.title} ${PlannerEngine.shortDate(summary.date)}: ${reasons.joinToString()}",
                             style = MaterialTheme.typography.bodySmall, color = KitchenInk)
                     }

@@ -47,6 +47,14 @@ class PlannerEngine(
         fun shopKey(date: LocalDate) = "$date|shop"
         fun mealOf(key: String) = Meal.from(key.substringAfter('|', ""))
         fun today() = LocalDate.now(zone)
+        /** Time-of-day greeting that stays natural even during late-night / early-morning hours (00:00–04:59). */
+        fun homeGreeting(now: LocalTime, name: String): String = when (now.hour) {
+            in 5..10 -> "Chào buổi sáng, $name"
+            in 11..13 -> "Chào buổi trưa, $name"
+            in 14..17 -> "Chào buổi chiều, $name"
+            in 18..22 -> "Chào buổi tối, $name"
+            else -> "Khuya rồi, $name"
+        }
         /** Picks the meal matching [now] for [profile]; late-evening hours stay on today's dinner. */
         fun currentMeal(
             now: LocalTime = LocalTime.now(zone),
@@ -160,9 +168,14 @@ class PlannerEngine(
             val date = runCatching { LocalDate.parse(key.substringBefore('|')) }.getOrNull() ?: return@forEach
             if (date < from || date > today) return@forEach
             val done = state.done[key].orEmpty()
-            COOKED_STEPS.forEachIndexed { index, step ->
-                val id = ids.getOrNull(index)
-                if (id != null && step in done) counts[id] = (counts[id] ?: 0) + 1
+            ids.forEachIndexed { index, id ->
+                val step = when (recipes[id]?.kind) {
+                    RecipeKind.MAIN, RecipeKind.BREAKFAST -> "main"
+                    RecipeKind.SOUP -> "soup"
+                    RecipeKind.VEG -> "veg"
+                    null -> COOKED_STEPS.getOrNull(index) ?: return@forEachIndexed
+                }
+                if (step in done) counts[id] = (counts[id] ?: 0) + 1
             }
         }
         return counts
@@ -187,10 +200,41 @@ class PlannerEngine(
         return state.copy(timers = running - replaced.toSet() + CookingTimer(id, now + minutes * 60_000L, label, date, meal))
     }
 
-    fun validPlan(ids: List<String>, meal: Meal = Meal.DINNER) = if (meal.tray) ids.size == 3 &&
-        ids.map { recipes[it]?.kind } == RecipeKind.trayKinds
-    else ids.size == 1 && recipes[ids[0]]?.kind == RecipeKind.BREAKFAST
+    fun validPlan(ids: List<String>, meal: Meal = Meal.DINNER): Boolean = if (meal.tray) {
+        ids.size in 1..3 &&
+            ids.all { recipes[it]?.kind in RecipeKind.trayKinds } &&
+            ids.map { recipes.getValue(it).kind }.distinct().size == ids.size
+    } else {
+        ids.size == 1 && recipes[ids[0]]?.kind == RecipeKind.BREAKFAST
+    }
     fun validEntry(key: String, ids: List<String>) = mealOf(key)?.let { validPlan(ids, it) } == true
+
+    /** Canonical ordering for a meal's recipe IDs: MAIN → SOUP → VEG for trays, single dish for breakfast. */
+    fun canonicalIds(ids: List<String>, meal: Meal): List<String> =
+        if (!meal.tray) ids.toList()
+        else ids.sortedBy { RecipeKind.trayKinds.indexOf(recipes[it]?.kind) }
+
+    /** Expected recipe kind for a slot index in [meal]. */
+    fun slotKind(meal: Meal, index: Int): RecipeKind? =
+        if (!meal.tray) RecipeKind.BREAKFAST.takeIf { index == 0 }
+        else RecipeKind.trayKinds.getOrNull(index)
+
+    /** Keeps the selected date inside the 7-day window and drops malformed entries without inventing meals. */
+    fun normalizeDate(state: PlannerState, today: LocalDate): PlannerState {
+        val selected = state.date.takeIf { it >= today && it <= today.plusDays(6) } ?: today
+        val cleanPlans = buildMap {
+            state.plans.forEach { (k, ids) ->
+                val m = mealOf(k) ?: return@forEach
+                if (validPlan(ids, m)) put(k, canonicalIds(ids, m))
+            }
+        }
+        val dropped = state.plans.keys - cleanPlans.keys
+        return state.copy(
+            plans = cleanPlans,
+            done = if (dropped.isEmpty()) state.done else state.done - dropped,
+            date = selected,
+        )
+    }
 
     fun ensureWeek(state: PlannerState, today: LocalDate): PlannerState {
         val selected = state.date.takeIf { it >= today && it <= today.plusDays(6) } ?: today
@@ -235,12 +279,14 @@ class PlannerEngine(
     }
 
     fun menu(state: PlannerState, date: LocalDate = state.date, meal: Meal = state.meal): List<Recipe> =
-        state.plans[key(date, meal)]?.takeIf { validPlan(it, meal) }.orEmpty().map { recipes.getValue(it) }
+        state.plans[key(date, meal)]?.takeIf { validPlan(it, meal) }?.let { canonicalIds(it, meal) }.orEmpty().map { recipes.getValue(it) }
 
-    fun minutes(menu: List<Recipe>) = when (menu.size) {
-        0 -> 0
-        1 -> menu.single().minutes + 5
-        else -> maxOf(menu[0].minutes, menu[1].minutes + menu[2].minutes) + 15
+    fun minutes(menu: List<Recipe>): Int {
+        if (menu.isEmpty()) return 0
+        if (menu.size == 1 && menu.single().kind == RecipeKind.BREAKFAST) return menu.single().minutes + 5
+        val main = menu.firstOrNull { it.kind == RecipeKind.MAIN }
+        val sideMinutes = menu.filter { it.kind != RecipeKind.MAIN }.sumOf { it.minutes }
+        return maxOf(main?.minutes ?: 0, sideMinutes) + 15
     }
     fun calories(menu: List<Recipe>): Int = menu.sumOf { it.calories }
 
@@ -254,7 +300,8 @@ class PlannerEngine(
             merged[item.key] = item.copy(amount = (merged[item.key]?.amount ?: 0.0) + amount)
         }
         menu.flatMap { it.ingredients }.forEach { add(it, it.amount * people / 4.0) }
-        val trays = menu.count { it.kind == RecipeKind.MAIN }
+        val mainTrays = menu.count { it.kind == RecipeKind.MAIN }
+        val trays = if (mainTrays > 0) mainTrays else if (menu.any { it.kind in RecipeKind.trayKinds }) 1 else 0
         if (trays > 0) Ingredient("Gạo", 0.0, "g", PANTRY).let { add(it, people * 90.0 * trays) }
         return merged.values.toList()
     }
@@ -274,7 +321,7 @@ class PlannerEngine(
         val menu = menu(state, date, meal)
         if (menu.isEmpty()) return emptyList()
         val finish = serveAtMillis ?: date.atTime(state.profile.time(meal)).atZone(zone).toInstant().toEpochMilli()
-        if (menu.size == 1) {
+        if (!meal.tray) {
             val dish = menu.single()
             val prepAt = finish - minutes(menu) * 60_000L
             val cookAt = finish - dish.minutes * 60_000L
@@ -283,23 +330,78 @@ class PlannerEngine(
             val serve = CookingTask("serve", "Dọn bữa sáng", "Nếm lại cho vừa ăn rồi bày ra bàn.", finish)
             return listOf(prep, cook, serve)
         }
-        val (main, soup, veg) = menu
-        return listOf(
+        val main = menu.firstOrNull { it.kind == RecipeKind.MAIN }
+        val soup = menu.firstOrNull { it.kind == RecipeKind.SOUP }
+        val veg = menu.firstOrNull { it.kind == RecipeKind.VEG }
+        val tasks = mutableListOf(
             CookingTask("prep", "Sơ chế và nấu cơm", "Vo gạo, bật nồi cơm. Rửa rau, chuẩn bị thịt và gia vị.", finish - minutes(menu) * 60_000L, 15),
-            CookingTask("main", "Nấu ${main.name.lowercase(locale)}", main.tip, finish - main.minutes * 60_000L, main.minutes, main.id),
-            CookingTask("soup", "Nấu ${soup.name.lowercase(locale)}", "Dùng vùng bếp thứ hai để nấu canh, sau đó làm món rau.", finish - (soup.minutes + veg.minutes) * 60_000L, soup.minutes, soup.id),
-            CookingTask("veg", "Làm ${veg.name.lowercase(locale)}", "Chuẩn bị sau cùng để rau còn tươi ngon khi dọn cơm.", finish - veg.minutes * 60_000L, veg.minutes, veg.id),
-            CookingTask("serve", "Dọn cơm, cả nhà cùng ăn", "Kiểm tra độ chín, nếm lại rồi bày các món ra mâm.", finish),
-        ).sortedBy { it.at }
+        )
+        if (main != null) {
+            tasks += CookingTask("main", "Nấu ${main.name.lowercase(locale)}", main.tip, finish - main.minutes * 60_000L, main.minutes, main.id)
+        }
+        if (soup != null) {
+            val soupOffset = soup.minutes + (veg?.minutes ?: 0)
+            val soupDetail = if (veg != null) "Dùng vùng bếp thứ hai để nấu canh, sau đó làm món rau." else soup.tip
+            tasks += CookingTask("soup", "Nấu ${soup.name.lowercase(locale)}", soupDetail, finish - soupOffset * 60_000L, soup.minutes, soup.id)
+        }
+        if (veg != null) {
+            tasks += CookingTask("veg", "Làm ${veg.name.lowercase(locale)}", "Chuẩn bị sau cùng để rau còn tươi ngon khi dọn cơm.", finish - veg.minutes * 60_000L, veg.minutes, veg.id)
+        }
+        tasks += CookingTask("serve", "Dọn cơm, cả nhà cùng ăn", "Kiểm tra độ chín, nếm lại rồi bày các món ra mâm.", finish)
+        return tasks.sortedBy { it.at }
     }
 
     fun swap(state: PlannerState, index: Int, recipeId: String): PlannerState {
-        val old = state.plans.getValue(state.key)
+        val old = menu(state, state.date, state.meal).map { it.id }
         require(index in old.indices)
         require(recipes.getValue(old[index]).kind == recipes.getValue(recipeId).kind)
         if (old[index] == recipeId) return state
         val changed = old.toMutableList().apply { this[index] = recipeId }
         return setPlan(state, state.date, state.meal, changed)
+    }
+
+    /** Inserts or replaces a dish by its [RecipeKind] slot in [date]/[meal], supporting empty and partial 1–3 dish meals. */
+    fun addOrReplaceDish(state: PlannerState, date: LocalDate, meal: Meal, recipeId: String): PlannerState {
+        val recipe = recipes.getValue(recipeId)
+        if (meal.tray) require(recipe.kind in RecipeKind.trayKinds) else require(recipe.kind == RecipeKind.BREAKFAST)
+        val current = menu(state, date, meal).map { it.id }
+        val next = if (!meal.tray) {
+            listOf(recipeId)
+        } else {
+            canonicalIds(current.filterNot { recipes[it]?.kind == recipe.kind } + recipeId, meal)
+        }
+        return setPlan(state, date, meal, next)
+    }
+
+    /** Sets a specific slot (0=MAIN/BREAKFAST, 1=SOUP, 2=VEG), creating the meal if it was empty. */
+    fun setSlot(state: PlannerState, date: LocalDate, meal: Meal, slotIndex: Int, recipeId: String): PlannerState {
+        val expected = requireNotNull(slotKind(meal, slotIndex)) { "Vị trí món phải là 0, 1 hoặc 2." }
+        val recipe = recipes.getValue(recipeId)
+        require(recipe.kind == expected) { "${recipe.name} là ${recipe.kind.label.lowercase(locale)}, không đặt được vào vị trí $slotIndex." }
+        return addOrReplaceDish(state, date, meal, recipeId)
+    }
+
+    /** Removes one dish from a meal; if it was the last dish, clears the meal back to empty. */
+    fun removeDish(state: PlannerState, date: LocalDate, meal: Meal, recipeId: String): PlannerState {
+        val current = menu(state, date, meal).map { it.id }
+        if (recipeId !in current) return state
+        val remaining = current.filterNot { it == recipeId }
+        return if (remaining.isEmpty()) clearMeal(state, date, meal) else setPlan(state, date, meal, remaining)
+    }
+
+    /** Clears an entire meal back to empty (e.g., eating out). */
+    fun clearMeal(state: PlannerState, date: LocalDate, meal: Meal): PlannerState {
+        val key = key(date, meal)
+        if (key !in state.plans && key !in state.done) return state
+        val result = state.copy(plans = state.plans - key, done = state.done - key)
+        val shop = shopKey(date)
+        val checkKey = if (shop in state.checked) shop else key
+        val checked = state.checked[checkKey] ?: return result
+        val scope = if (shop in state.checked) meals.filter { key(date, it) in result.plans }.toSet() else setOf(meal)
+        val remainingKeys = shoppingIngredients(shoppingMenu(result, date, scope), state.profile.people).map { it.key }.toSet() +
+            state.extras[shop].orEmpty().map { it.key }.toSet()
+        val kept = checked intersect remainingKeys
+        return result.copy(checked = if (kept.isEmpty()) result.checked - checkKey else result.checked + (checkKey to kept))
     }
 
     /** Day-level checks supersede picks made by older per-meal versions. */
@@ -317,16 +419,20 @@ class PlannerEngine(
 
     fun setPlan(state: PlannerState, date: LocalDate, meal: Meal, ids: List<String>): PlannerState {
         require(validPlan(ids, meal))
+        val ordered = canonicalIds(ids, meal)
         val key = key(date, meal)
-        if (state.plans[key] == ids) return state
-        val result = state.copy(plans = state.plans + (key to ids.toList()), done = state.done - key)
+        if (state.plans[key] == ordered) return state
+        val result = state.copy(plans = state.plans + (key to ordered), done = state.done - key)
         val shop = shopKey(date)
         val scope = if (shop in state.checked) meals.filter { key(date, it) in result.plans }.toSet() else setOf(meal)
         val checkKey = if (shop in state.checked) shop else key
         val checked = state.checked[checkKey] ?: return result
         val previous = shoppingIngredients(shoppingMenu(state, date, scope), state.profile.people).associate { it.key to it.amount }
-        val kept = shoppingIngredients(shoppingMenu(result, date, scope), state.profile.people)
-            .filter { it.key in checked && it.amount <= (previous[it.key] ?: 0.0) }.map { it.key }.toSet()
+        val extraKeys = if (checkKey == shop) state.extras[shop].orEmpty().map { it.key }.toSet() else emptySet()
+        val afterMenu = shoppingIngredients(shoppingMenu(result, date, scope), state.profile.people)
+        val afterMenuKeys = afterMenu.map { it.key }.toSet()
+        val kept = afterMenu.filter { it.key in checked && it.amount <= (previous[it.key] ?: 0.0) }.map { it.key }.toSet() +
+            (checked intersect (extraKeys - afterMenuKeys))
         return result.copy(checked = result.checked + (checkKey to kept))
     }
 
@@ -563,6 +669,7 @@ class PlannerEngine(
             val comboStrideS = vegs.size
             if (comboFlags != null) {
                 for (combo in combinations) {
+                    if (combo.size != 3) continue
                     val mi = mainIdIdx[combo[0]] ?: continue
                     val si = soupIdIdx[combo[1]] ?: continue
                     val vi = vegIdIdx[combo[2]] ?: continue
@@ -778,7 +885,7 @@ class PlannerEngine(
             val meal = askedMeal ?: state.meal
             val date = askedDate?.takeIf { it in days } ?: state.date
             if (items.isEmpty()) return AssistantAnswer("Tủ lạnh nhà bạn có gì? Ví dụ: “tủ lạnh có thịt heo và cà chua”.")
-            val trays = suggestTrays(items, meal, diet = state.diet, people = state.profile.people)
+            val trays = suggestTrays(items, meal, diet = state.diet, people = state.profile.people, mealKey = key(date, meal))
             return if (trays.isEmpty()) AssistantAnswer("Mình chưa tìm thấy món hợp với ${items.joinToString()} trong ${recipes.size} công thức có sẵn. Bạn thử thịt heo, gà, cá, tôm, trứng, đậu hũ hoặc rau.")
             else AssistantAnswer("Với ${items.joinToString()}, Bếp Nhà gợi ý ${meal.title.lowercase(locale)} ${dayLabel(date, today)}:",
                 trays = trays, date = date, meal = meal)
@@ -790,13 +897,18 @@ class PlannerEngine(
             if (date !in days) return AssistantAnswer("Bếp Nhà mới lên thực đơn đến ${weekday(days.last()).lowercase(locale)} ${shortDate(days.last())}.")
             val meals = askedMeal?.let { listOf(it) } ?: meals
             return AssistantAnswer("Thực đơn ${dayLabel(date, today)}:\n" +
-                meals.joinToString("\n") { meal -> "• ${meal.title}: ${menu(state, date, meal).joinToString { it.name.lowercase(locale) }}" } +
+                meals.joinToString("\n") { meal ->
+                    val names = menu(state, date, meal).joinToString { it.name.lowercase(locale) }.ifEmpty { "chưa có món" }
+                    "• ${meal.title}: $names"
+                } +
                 "\n\nMuốn đổi, bạn nói “đổi sang …” hoặc cho mình biết tủ lạnh có gì.", date = date, meal = askedMeal)
         }
 
         // 4. Change the menu: "ngày mai tôi muốn ăn cá", "tối thứ sáu đổi sang canh chua".
-        val wantsChange = listOf("muon an", "muon nau", "them mon", "doi mon", "doi sang", "doi thanh", "thay bang", "thay mon", "len thuc don", "cho an", "them vao")
-            .any { hasWord(q, it) } || (askedDate != null && (hasWord(q, "an") || hasWord(q, "nau")))
+        val explicitChange = listOf("muon an", "muon nau", "them mon", "doi mon", "doi sang", "doi thanh", "thay bang", "thay mon", "len thuc don", "cho an", "them vao")
+            .any { hasWord(q, it) }
+        val isScheduleQuery = listOf("truoc", "thu tu", "lich", "may gio", "bao lau").any { hasWord(q, it) }
+        val wantsChange = explicitChange || (askedDate != null && !isScheduleQuery && (hasWord(q, "an") || hasWord(q, "nau")))
         if (wantsChange) {
             val named = namedRecipe(q)
             val phrase = Regex("(^| )(muon an|muon nau|an mon|nau mon|doi sang|doi thanh|thay bang|an|nau|mon)( |$)(.*)").findAll(q).lastOrNull()?.groupValues?.get(4).orEmpty()
@@ -809,38 +921,49 @@ class PlannerEngine(
                         .thenBy { it.kind.ordinal }.thenBy { it.minutes })
                 else -> emptyList()
             }
-            if (matches.isEmpty()) return AssistantAnswer(
+            if (matches.isEmpty() && explicitChange) return AssistantAnswer(
                 "Mình chưa tìm thấy “${phrase.ifBlank { question.trim() }}” trong ${recipes.size} công thức có sẵn. Bạn thử nói tên món như “ngày mai tôi muốn ăn canh chua cá”.")
-            val first = matches.first()
-            val meal = when {
-                first.kind == RecipeKind.BREAKFAST -> Meal.BREAKFAST
-                askedMeal != null && askedMeal.tray -> askedMeal
-                state.meal.tray -> state.meal
-                else -> Meal.DINNER
+            if (matches.isNotEmpty()) {
+                val first = matches.first()
+                val meal = when {
+                    first.kind == RecipeKind.BREAKFAST -> Meal.BREAKFAST
+                    askedMeal != null && askedMeal.tray -> askedMeal
+                    state.meal.tray -> state.meal
+                    else -> Meal.DINNER
+                }
+                val date = askedDate ?: state.date
+                if (date !in days) return AssistantAnswer("Bếp Nhà mới lên thực đơn đến ${weekday(days.last()).lowercase(locale)} ${shortDate(days.last())}. Bạn chọn một ngày trong tuần này nhé.")
+                val options = matches.filter { (it.kind == RecipeKind.BREAKFAST) == !meal.tray }.take(3)
+                if (options.isEmpty()) return AssistantAnswer("${first.name} là món cho ${if (meal.tray) "bữa sáng" else "bữa trưa hoặc tối"}. Bạn thử nói rõ bữa nhé.", listOf(first.id))
+                val current = menu(state, date, meal)
+                val label = "${meal.title.lowercase(locale)} ${dayLabel(date, today)}"
+                if (current.any { it.id == options[0].id }) return AssistantAnswer("${options[0].name} đã có trong $label rồi.", listOf(options[0].id))
+                val replaced = current.firstOrNull { it.kind == options[0].kind }
+                val prompt = if (replaced != null) {
+                    "Đổi ${replaced.name.lowercase(locale)} thành ${options[0].name.lowercase(locale)} cho $label nhé?"
+                } else {
+                    "Thêm ${options[0].name.lowercase(locale)} vào $label nhé?"
+                }
+                return AssistantAnswer(
+                    prompt + if (options.size > 1) " Hoặc chọn món khác bên dưới." else "",
+                    changes = options.map { MenuChange(date, meal, it.id) }, date = date, meal = meal)
             }
-            val date = askedDate ?: state.date
-            if (date !in days) return AssistantAnswer("Bếp Nhà mới lên thực đơn đến ${weekday(days.last()).lowercase(locale)} ${shortDate(days.last())}. Bạn chọn một ngày trong tuần này nhé.")
-            val options = matches.filter { (it.kind == RecipeKind.BREAKFAST) == !meal.tray }.take(3)
-            if (options.isEmpty()) return AssistantAnswer("${first.name} là món cho ${if (meal.tray) "bữa sáng" else "bữa trưa hoặc tối"}. Bạn thử nói rõ bữa nhé.", listOf(first.id))
-            val current = menu(state, date, meal)
-            val label = "${meal.title.lowercase(locale)} ${dayLabel(date, today)}"
-            if (current.any { it.id == options[0].id }) return AssistantAnswer("${options[0].name} đã có trong $label rồi.", listOf(options[0].id))
-            val replaced = current.firstOrNull { it.kind == options[0].kind }
-                ?: return AssistantAnswer("Chưa có thực đơn để đổi món cho $label.", listOf(options[0].id))
-            return AssistantAnswer(
-                "Đổi ${replaced.name.lowercase(locale)} thành ${options[0].name.lowercase(locale)} cho $label nhé?" +
-                    if (options.size > 1) " Hoặc chọn món khác bên dưới." else "",
-                changes = options.map { MenuChange(date, meal, it.id) }, date = date, meal = meal)
         }
 
         // 5. Questions about the current meal and the bundled recipes.
-        val current = menu(state)
+        val targetDate = askedDate?.takeIf { it in days } ?: state.date
+        val targetMeal = askedMeal ?: state.meal
+        val current = menu(state, targetDate, targetMeal)
         val named = namedRecipe(q)
         return when {
             named != null -> AssistantAnswer("${named.name} nấu khoảng ${named.minutes} phút. ${named.tip}", listOf(named.id))
-            listOf("truoc", "thu tu", "lich", "may gio").any { hasWord(q, it) } -> AssistantAnswer(
-                "Để ăn lúc ${state.profile.time(state.meal)}, bạn có thể nấu theo lịch:\n\n" +
-                    timeline(state).joinToString("\n") { "${time(it.at)} — ${it.title}" })
+            listOf("truoc", "thu tu", "lich", "may gio").any { hasWord(q, it) } -> {
+                val tasks = timeline(state, targetDate, targetMeal)
+                if (tasks.isEmpty()) AssistantAnswer("${targetMeal.title} ${dayLabel(targetDate, today)} chưa có món nào. Bạn muốn Bếp gợi ý thực đơn không?")
+                else AssistantAnswer(
+                    "Để ăn lúc ${state.profile.time(targetMeal)}, bạn có thể nấu theo lịch:\n\n" +
+                        tasks.joinToString("\n") { "${time(it.at)} — ${it.title}" })
+            }
             listOf("tiet kiem", "re hon", "ngan sach", "re").any { hasWord(q, it) } -> AssistantAnswer(
                 "Bạn thử trứng chiên hành hoặc đậu hũ sốt cà chua. Giá là ước tính và thay đổi theo nơi mua.", listOf("eggs", "tofu"))
             listOf("nhanh", "ban ron", "gap").any { hasWord(q, it) } -> AssistantAnswer(
@@ -849,7 +972,9 @@ class PlannerEngine(
                 val found = q.split(' ').filter { it.length > 2 && it !in setOf("cach", "nau", "cong", "thuc", "minh", "mon") }
                     .let { keys -> recipes.values.filter { recipe -> keys.any { hasWord(words(recipe.name), it) } }.take(4) }
                 if (found.isNotEmpty()) AssistantAnswer("Mình tìm được những món này trong công thức có sẵn:", found.map { it.id })
-                else AssistantAnswer("${state.meal.title} có ${current.joinToString { it.name.lowercase(locale) }}. " +
+                else if (current.isEmpty()) AssistantAnswer("${targetMeal.title} ${dayLabel(targetDate, today)} chưa có món nào. " +
+                    "Bạn có thể nói “lên thực đơn cả tuần”, “tủ lạnh có thịt heo và cà chua”, hoặc “hẹn 10 phút luộc rau”.")
+                else AssistantAnswer("${targetMeal.title} có ${current.joinToString { it.name.lowercase(locale) }}. " +
                     "Bạn có thể nói “tủ lạnh có thịt heo và cà chua”, “ngày mai tôi muốn ăn cá” hoặc “hẹn 10 phút luộc rau”.")
             }
         }

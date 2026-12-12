@@ -7,6 +7,7 @@ import com.google.firebase.FirebaseApp
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.MetadataChanges
 import com.google.firebase.firestore.SetOptions
 import com.google.firebase.firestore.Source
 import kotlinx.coroutines.CoroutineScope
@@ -71,13 +72,14 @@ internal object SyncSections {
     }
 
     /**
-     * True when the family changed something worth keeping on this device. Plans alone do not count: a fresh install
-     * fills the week automatically.
+     * True when the family changed something worth keeping on this device. Because fresh installs start with an empty
+     * meal plan, any planned meal also counts as user data.
      */
     fun hasUserData(state: PlannerState, chat: List<AssistantChatMessage>): Boolean {
-        return state.profile != FamilyProfile() || state.diet != DietProfile() || state.favorites.isNotEmpty() ||
-            state.extras.isNotEmpty() || state.reminders.isNotEmpty() || state.voice != VoiceSettings() ||
-            state.shopping != ShoppingReminder() || ChatStore.keep(chat).isNotEmpty()
+        return state.plans.isNotEmpty() || state.checked.isNotEmpty() || state.done.isNotEmpty() ||
+            state.shopMeals.isNotEmpty() || state.profile != FamilyProfile() || state.diet != DietProfile() ||
+            state.favorites.isNotEmpty() || state.extras.isNotEmpty() || state.reminders.isNotEmpty() ||
+            state.voice != VoiceSettings() || state.shopping != ShoppingReminder() || ChatStore.keep(chat).isNotEmpty()
     }
 
     /** Same data, same string: object keys sorted (Android's JSONObject keeps insertion order), set-like arrays sorted. */
@@ -167,6 +169,7 @@ internal class SyncController(
     private var listener: AutoCloseable? = null
     private var flushJob: Job? = null
     private var bindJob: Job? = null
+    private var retryListenJob: Job? = null
     private var pendingRemote: RemoteData? = null
     private var inFlight = 0
     private var sessionId = 0L
@@ -208,7 +211,9 @@ internal class SyncController(
         }
         bindJob = scope.launch {
             while (uid == account) {
-                val remote = runCatching { backend.fetch(account) }.getOrElse {
+                val remote = runCatching { backend.fetch(account) }.getOrElse { error ->
+                    if (error is kotlinx.coroutines.CancellationException) throw error
+                    if (uid != account) return@launch
                     status = SyncStatus.Waiting
                     delay(retryMs)
                     null
@@ -283,10 +288,21 @@ internal class SyncController(
 
     private fun startListening() {
         val account = uid ?: return
+        retryListenJob?.cancel(); retryListenJob = null
         listener?.close()
         listener = backend.listen(account, onPlanner = { remote -> onRemotePlanner(account, remote) },
             onChat = { remote -> onRemoteChat(account, remote) },
-            onError = { error -> if (uid == account) status = SyncStatus.Failed(error.message ?: "Lỗi đồng bộ") })
+            onError = { error ->
+                if (uid == account) {
+                    status = SyncStatus.Failed(error.message ?: "Lỗi đồng bộ")
+                    listener?.close(); listener = null
+                    retryListenJob?.cancel()
+                    retryListenJob = scope.launch {
+                        delay(retryMs)
+                        if (uid == account && listener == null) startListening()
+                    }
+                }
+            })
         if (status == SyncStatus.Connecting) status = SyncStatus.Synced(clock())
     }
 
@@ -382,7 +398,7 @@ internal class SyncController(
         if (uid != account) return
         val current = base ?: return
         if (remote.messages == current.chat && remote.clearedAt <= current.clearedAt) return
-        val clearedAt = maxOf(current.clearedAt, remote.clearedAt)
+        val clearedAt = maxOf(current.clearedAt, remote.clearedAt, localClearedAt)
         val merged = ChatSyncMerge.merge(host.chat, decodeChat(remote.messages), clearedAt)
         base = current.copy(chat = remote.messages, clearedAt = clearedAt).also(baseStore::save)
         if (merged != host.chat) host.applyRemoteChat(merged)
@@ -397,6 +413,7 @@ internal class SyncController(
         flushJob?.let { job -> job.cancel(); flush() }
         flushJob = null
         bindJob?.cancel(); bindJob = null
+        retryListenJob?.cancel(); retryListenJob = null
         listener?.close(); listener = null
         sessionId++
         localClearedAt = 0L
@@ -437,15 +454,15 @@ internal class FirestoreSyncBackend : SyncBackend {
 
     override fun listen(uid: String, onPlanner: (Map<String, String>) -> Unit, onChat: (RemoteChat) -> Unit,
                         onError: (Exception) -> Unit): AutoCloseable {
-        val planner = doc(uid, PLANNER).addSnapshotListener { snapshot, error ->
+        val planner = doc(uid, PLANNER).addSnapshotListener(MetadataChanges.INCLUDE) { snapshot, error ->
             if (error != null) { onError(error); return@addSnapshotListener }
-            // Our own writes echo locally first; the server copy is identical, so only other devices' changes matter.
-            if (snapshot == null || snapshot.metadata.hasPendingWrites()) return@addSnapshotListener
+            // Ignore local write echoes and offline cache-only snapshots so status never falsely flips to Synced.
+            if (snapshot == null || snapshot.metadata.hasPendingWrites() || snapshot.metadata.isFromCache) return@addSnapshotListener
             snapshot.sections()?.let(onPlanner)
         }
-        val chat = doc(uid, CHAT).addSnapshotListener { snapshot, error ->
+        val chat = doc(uid, CHAT).addSnapshotListener(MetadataChanges.INCLUDE) { snapshot, error ->
             if (error != null) { onError(error); return@addSnapshotListener }
-            if (snapshot == null || snapshot.metadata.hasPendingWrites()) return@addSnapshotListener
+            if (snapshot == null || snapshot.metadata.hasPendingWrites() || snapshot.metadata.isFromCache) return@addSnapshotListener
             snapshot.chat()?.let(onChat)
         }
         return AutoCloseable { planner.remove(); chat.remove() }

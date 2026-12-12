@@ -17,15 +17,25 @@ enum class RecipeKind(val label: String) {
     }
 }
 enum class Screen(val title: String) {
-    TODAY("Hôm nay"), PLAN("Thực đơn"), SHOPPING("Đi chợ"), COOK("Vào bếp"), ASK("Hỏi bếp"),
-    FAMILY("Gia đình của bạn"), FAVORITES("Món đã lưu");
+    TODAY("Trang chủ"),
+    PLAN("Thực đơn"),
+    SHOPPING("Đi chợ"),
+    PROFILE("Cá nhân"),
+    COOK("Nấu cùng tôi"),
+    COOK_PLAN("Lịch nấu 2 bếp"),
+    ACCOUNT("Tài khoản & Đồng bộ"),
+    FAMILY("Thông tin gia đình"),
+    DIET("Chế độ ăn & Dị ứng"),
+    FAVORITES("Món đã lưu"),
+    VOICE("Trợ lý & Giọng nói"),
+    REMINDERS("Thông báo & Nhắc nhở"),
+    SECURITY("Đăng nhập và bảo mật"),
+    DATA("Quản lý dữ liệu"),
+    ABOUT("Thông tin & Dinh dưỡng");
 
-    val isTopLevel: Boolean get() = this == TODAY || this == PLAN || this == SHOPPING || this == COOK
+    val isTopLevel: Boolean get() = this == TODAY || this == PLAN || this == SHOPPING || this == PROFILE
     val isDetail: Boolean get() = !isTopLevel
-    /** "Hôm nay" holds three sub-tabs: discover, shopping and cooking share one bottom-bar entry and one header. */
-    val isTodayHub: Boolean get() = this == TODAY || this == SHOPPING || this == COOK
 }
-enum class AskTab(val title: String) { FRIDGE("Tủ lạnh"), CHAT("Trò chuyện"), TIMER("Hẹn giờ") }
 data class Ingredient(val name: String, val amount: Double, val unit: String, val group: String) {
     val key: String get() = "$name|$unit"
 }
@@ -184,6 +194,8 @@ data class PlannerState(
     val extras: Map<String, List<Ingredient>> = emptyMap(),
     val security: SecuritySettings = SecuritySettings(),
     val account: AccountProfile = AccountProfile(),
+    /** Elder-friendly simplified UI: larger text/targets, calmer fade motion, hides discovery feed on Home. */
+    val simpleMode: Boolean = false,
 ) {
     val key: String get() = PlannerEngine.key(date, meal)
     val shoppingMeals: Set<Meal> get() = shopMeals.ifEmpty { setOf(meal) }
@@ -202,6 +214,8 @@ enum class AlarmKind(val value: String) { MEAL("meal"), TIMER("timer"), SHOPPING
 sealed interface PlannerSheet {
     data class RecipeDetail(val id: String) : PlannerSheet
     data class Swap(val index: Int) : PlannerSheet
+    data class AddDish(val date: LocalDate, val meal: Meal) : PlannerSheet
+    data class PickMealForRecipe(val recipeId: String) : PlannerSheet
     data object Reminder : PlannerSheet
     data object ConflictReview : PlannerSheet
 }
