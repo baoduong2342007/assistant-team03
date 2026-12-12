@@ -22,7 +22,7 @@ enum class Screen(val title: String) {
     SHOPPING("Đi chợ"),
     PROFILE("Cá nhân"),
     COOK("Nấu cùng tôi"),
-    COOK_PLAN("Lịch nấu 2 bếp"),
+    COOK_PLAN("Trình tự nấu"),
     ACCOUNT("Tài khoản & Đồng bộ"),
     FAMILY("Thông tin gia đình"),
     DIET("Chế độ ăn & Dị ứng"),

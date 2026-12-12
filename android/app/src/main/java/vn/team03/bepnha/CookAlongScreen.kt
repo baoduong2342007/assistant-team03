@@ -132,7 +132,21 @@ import vn.team03.bepnha.voice.rememberMicPermission
                         )
                     }
                     if (!compact) back()
+                    if (!compact && vm.shouldShowHint(FeatureHint.COOK_VOICE)) {
+                        AnchoredFeatureHint(
+                            visible = true,
+                            title = "Nấu rảnh tay bằng giọng nói",
+                            bullets = listOf(
+                                tipLine("Bấm " to false, "Micro" to true, " bên dưới khi tay đang bận." to false),
+                                tipLine("Nói " to false, "“tiếp đi”" to true, ", " to false, "“đọc lại”" to true, " hoặc " to false, "“hẹn 10 phút”" to true, "." to false),
+                            ),
+                            pointerAtTop = false,
+                            onDismiss = { vm.dismissFeatureHint(FeatureHint.COOK_VOICE) },
+                            tag = "hint-cook-voice",
+                        )
+                    }
                     KitchenOutlinedButton(onClick = {
+                        vm.dismissFeatureHint(FeatureHint.COOK_VOICE)
                         when {
                             talking -> vm.stopCookLive()
                             listening -> vm.stopListening()

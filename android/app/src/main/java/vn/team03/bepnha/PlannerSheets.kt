@@ -624,7 +624,7 @@ import java.time.LocalTime
 }
 
 /** An email account that is not verified yet: a gentle reminder; the app keeps working and syncing meanwhile. */
-@Composable private fun EmailVerificationBanner(vm: PlannerViewModel, actions: NativeActions) {
+@Composable internal fun EmailVerificationBanner(vm: PlannerViewModel, actions: NativeActions) {
     var sending by rememberSaveable { mutableStateOf(false) }
     var checking by rememberSaveable { mutableStateOf(false) }
     Surface(color = KitchenPeach, shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth().testTag("account-verify-banner")) {
@@ -683,8 +683,8 @@ import java.time.LocalTime
                 Text(
                     when {
                         !account.isSignedIn -> "Đang dùng thử (Khách)"
-                        account.mode == AuthMode.EMAIL -> "Đã đăng nhập bằng email"
-                        else -> "Đã đăng nhập Gmail"
+                        account.mode == AuthMode.EMAIL -> "Tài khoản Email"
+                        else -> "Tài khoản Google"
                     },
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp).testTag("account-status"),
                     style = MaterialTheme.typography.labelMedium,
@@ -749,7 +749,7 @@ import java.time.LocalTime
             }
         } else {
             Text(
-                "Đăng nhập bằng Gmail hoặc Email để đồng bộ thực đơn, dị ứng, món đã lưu và trò chuyện giữa các máy. Thực đơn hiện tại trên máy vẫn được giữ nguyên.",
+                "Đăng nhập bằng Google hoặc Email để đồng bộ thực đơn, dị ứng, món đã lưu và trò chuyện giữa các máy. Thực đơn hiện tại trên máy vẫn được giữ nguyên.",
                 style = MaterialTheme.typography.bodyLarge,
                 color = KitchenMuted,
             )
@@ -768,7 +768,7 @@ import java.time.LocalTime
                     Spacer(Modifier.width(10.dp))
                     Text("Đang đăng nhập…", style = MaterialTheme.typography.bodyLarge)
                 } else {
-                    Text("Đăng nhập bằng Gmail", style = MaterialTheme.typography.bodyLarge)
+                    Text("Đăng nhập bằng Google", style = MaterialTheme.typography.bodyLarge)
                 }
             }
             KitchenOutlinedButton(
@@ -813,31 +813,11 @@ import java.time.LocalTime
     }
 
     if (confirmSignOut) {
-        AlertDialog(
-            onDismissRequest = { confirmSignOut = false },
-            title = { Text("Đăng xuất tài khoản?") },
-            text = {
-                Text(
-                    "Tài khoản ${account.email} sẽ được đăng xuất và máy này ngừng đồng bộ. Thực đơn, dị ứng và món đã lưu trên máy vẫn được giữ nguyên ở chế độ dùng thử; dữ liệu trên tài khoản không bị xóa.",
-                    style = MaterialTheme.typography.bodyLarge,
-                )
-            },
-            dismissButton = {
-                TextButton(onClick = { confirmSignOut = false }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Hủy") }
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        confirmSignOut = false
-                        val token = vm.onGoogleSignOutStarted()
-                        if (token != null) {
-                            vm.stopSync()
-                            actions.signOutGoogle { vm.signOutAccount(token) }
-                        }
-                    },
-                    modifier = Modifier.heightIn(min = 48.dp).testTag("account-sign-out-confirm"),
-                ) { Text("Đăng xuất", color = DietConflictInk) }
-            },
+        SignOutConfirmDialog(
+            vm = vm,
+            actions = actions,
+            confirmTag = "account-sign-out-confirm",
+            onDismiss = { confirmSignOut = false },
         )
     }
 
@@ -861,7 +841,7 @@ import java.time.LocalTime
                         vm.deleteCloudData {
                             val token = vm.onGoogleSignOutStarted()
                             if (token != null) {
-                                actions.signOutGoogle { vm.signOutAccount(token) }
+                                actions.signOutGoogle { vm.signOutAccount(token, clearLocalData = false) }
                             }
                         }
                     },
@@ -870,6 +850,55 @@ import java.time.LocalTime
             },
         )
     }
+}
+
+/** Shared sign-out confirmation dialog warning clearly about unsynced changes before clearing local cache and returning to Login. */
+@Composable internal fun SignOutConfirmDialog(
+    vm: PlannerViewModel,
+    actions: NativeActions,
+    confirmTag: String,
+    onDismiss: () -> Unit,
+) {
+    val account = vm.state.account
+    val unsynced = vm.hasUnsyncedChanges
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Đăng xuất tài khoản?") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (unsynced) {
+                    Surface(color = DietConflictBg, shape = RoundedCornerShape(10.dp)) {
+                        Text(
+                            "Cảnh báo: Máy đang có thay đổi chưa đồng bộ lên ${account.email}. Nếu đăng xuất ngay lúc này, các thay đổi mới nhất trên máy có thể bị mất.",
+                            modifier = Modifier.padding(12.dp),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = DietConflictInk,
+                        )
+                    }
+                }
+                Text(
+                    "Bạn sẽ quay về màn hình Đăng nhập / Đăng ký. Dữ liệu đã đồng bộ vẫn được giữ an toàn trên tài khoản ${account.email}; dữ liệu tạm trên máy sẽ được dọn sạch để sẵn sàng cho tài khoản mới.",
+                    style = MaterialTheme.typography.bodyLarge,
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, modifier = Modifier.heightIn(min = 48.dp)) { Text("Hủy") }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    onDismiss()
+                    val token = vm.onGoogleSignOutStarted()
+                    if (token != null) {
+                        vm.stopSync()
+                        actions.signOutGoogle { vm.signOutAccount(token, clearLocalData = true) }
+                    }
+                },
+                modifier = Modifier.heightIn(min = 48.dp).testTag(confirmTag),
+            ) { Text("Đăng xuất", color = DietConflictInk) }
+        },
+    )
 }
 
 /** First sign-in on a phone that already has its own data while the account has data too. */

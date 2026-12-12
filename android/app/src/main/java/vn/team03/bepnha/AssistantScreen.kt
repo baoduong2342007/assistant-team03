@@ -16,6 +16,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
@@ -39,7 +40,9 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import vn.team03.bepnha.voice.SpeechState
 import vn.team03.bepnha.voice.VoiceState
 import vn.team03.bepnha.voice.rememberMicPermission
@@ -56,8 +59,10 @@ data class AssistantUiState(
     val canRetry: Boolean = false,
     val proposal: List<String> = emptyList(),
     val configured: Boolean = false,
+    val cloudAiEnabled: Boolean = true,
     val suggestions: List<String> = emptyList(),
     val recipeNames: Map<String, String> = emptyMap(),
+    val recipes: Map<String, Recipe> = emptyMap(),
     val timer: KitchenTimerUi? = null,
     val mealSuggestions: List<AssistantMealCard> = emptyList(),
     val mealSuggestionMessageId: String? = null,
@@ -86,6 +91,7 @@ data class AssistantMealCard(
     val dishes: List<String>,
     val available: List<String>,
     val missing: List<String>,
+    val recipeIds: List<String> = emptyList(),
 )
 
 @Composable fun AssistantScreen(vm: PlannerViewModel, actions: NativeActions? = null, active: Boolean = true) {
@@ -105,6 +111,7 @@ data class AssistantMealCard(
             dishes = menu.map { it.name },
             available = available.map { "${it.name} ${PlannerEngine.quantity(it.amount)} ${it.unit}" },
             missing = missing.map { "${it.name} ${PlannerEngine.quantity(it.amount)} ${it.unit}" },
+            recipeIds = menu.map { it.id },
         )
     }
     AssistantContent(
@@ -117,8 +124,11 @@ data class AssistantMealCard(
             busyStatus = vm.assistantStatus, streamingText = vm.assistantStreamingText,
             failedMessageId = vm.failedMessageId, canRetry = vm.canRetryAssistant,
             proposal = vm.assistantProposal?.descriptions.orEmpty(),
-            configured = vm.assistantConfigured, suggestions = vm.assistantSuggestions(),
-            recipeNames = recipeNames, timer = vm.timerUi(),
+            configured = vm.assistantConfigured,
+            cloudAiEnabled = vm.state.security.cloudAiEnabled,
+            suggestions = vm.assistantSuggestions(),
+            recipeNames = recipeNames,
+            recipes = vm.engine.recipes, timer = vm.timerUi(),
             mealSuggestions = meals, canEditProposal = vm.assistantProposal?.canReviseMenu == true,
             mealSuggestionMessageId = vm.assistantMealMessageId,
             revisionTarget = vm.assistantRevisionTarget,
@@ -132,6 +142,7 @@ data class AssistantMealCard(
         ),
         onClearHistory = vm::clearAssistantHistory, onLink = vm::openAssistantLink,
         onMic = {
+            vm.dismissFeatureHint(FeatureHint.ASSISTANT_TOOLS)
             when {
                 heard is VoiceState.Listening -> vm.stopListening()
                 mic.granted -> vm.startListening()
@@ -139,13 +150,22 @@ data class AssistantMealCard(
             }
         },
         onReadAgain = vm::readAgain, onStopSpeaking = vm::stopSpeaking,
-        onQuestion = { vm.assistantQuestion = it }, onSend = vm::submitAssistant,
+        onQuestion = { vm.assistantQuestion = it },
+        onSend = {
+            vm.dismissFeatureHint(FeatureHint.ASSISTANT_TOOLS)
+            vm.submitAssistant()
+        },
         onRetry = vm::retryAssistant, onOffline = vm::lookupFailedOffline,
         onRecipe = vm::openRecipe, onConfirm = vm::confirmAssistantProposal,
         onCancel = vm::cancelAssistantProposal, onCancelTimer = { vm.timerUi()?.let { vm.cancelTimer(it.id) } },
         onChooseMeal = vm::chooseAssistantMeal, onEdit = vm::editAssistantProposal,
         onDropMeal = { vm.dropProposalMeal(it.date, it.meal) }, onUndo = vm::undoAssistant,
-        onOpenFridge = { showFridgeSheet = true },
+        onOpenFridge = {
+            vm.dismissFeatureHint(FeatureHint.ASSISTANT_TOOLS)
+            showFridgeSheet = true
+        },
+        showToolsHint = vm.shouldShowHint(FeatureHint.ASSISTANT_TOOLS),
+        onDismissToolsHint = { vm.dismissFeatureHint(FeatureHint.ASSISTANT_TOOLS) },
         active = active,
     )
     if (showFridgeSheet && active) {
@@ -174,6 +194,8 @@ data class AssistantMealCard(
     onMic: () -> Unit = {}, onReadAgain: () -> Unit = {}, onStopSpeaking: () -> Unit = {},
     onClearHistory: () -> Unit = {}, onLink: (AssistantAction) -> Unit = {},
     onOpenFridge: (() -> Unit)? = null,
+    showToolsHint: Boolean = false,
+    onDismissToolsHint: () -> Unit = {},
     active: Boolean = true,
 ) {
     var confirmClear by rememberSaveable { mutableStateOf(false) }
@@ -251,7 +273,7 @@ data class AssistantMealCard(
                         ) {
                             AssistantMessage(message)
                             if (message.id == ui.mealSuggestionMessageId) {
-                                ui.mealSuggestions.forEach { meal -> MealSuggestionCard(meal, canSend) { onChooseMeal(meal.id) } }
+                                ui.mealSuggestions.forEach { meal -> MealSuggestionCard(meal, ui.recipes, canSend, onRecipe) { onChooseMeal(meal.id) } }
                             }
                             val recipes = message.recipeIds.filter { it in ui.recipeNames }
                             val links = message.links.mapNotNull { action -> AssistantLinks.label(action)?.let { action to it } }
@@ -284,7 +306,7 @@ data class AssistantMealCard(
                     if (ui.mealSuggestions.isNotEmpty() && ui.mealSuggestionMessageId == null) item("meal-suggestions") {
                         Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
                             ui.mealSuggestions.forEach { meal ->
-                                MealSuggestionCard(meal, canSend) { onChooseMeal(meal.id) }
+                                MealSuggestionCard(meal, ui.recipes, canSend, onRecipe) { onChooseMeal(meal.id) }
                             }
                         }
                     }
@@ -301,6 +323,28 @@ data class AssistantMealCard(
                     }
                     if (ui.busy) item("busy") {
                         val streaming = ui.streamingText.isNotBlank()
+                        val defaultThinking = remember {
+                            listOf(
+                                "Bếp Nhà đang suy nghĩ…",
+                                "Đang xem thực đơn nhà mình…",
+                                "Đang chọn món hợp khẩu vị…",
+                                "Đang cân đối nguyên liệu…",
+                            )
+                        }
+                        var thinkingIdx by remember(ui.busy) { mutableIntStateOf(0) }
+                        val isGenericThinking = ui.busyStatus == null || ui.busyStatus == defaultThinking.first()
+                        LaunchedEffect(ui.busy, streaming, isGenericThinking, active) {
+                            if (!active || !ui.busy || streaming || !isGenericThinking) return@LaunchedEffect
+                            while (true) {
+                                kotlinx.coroutines.delay(2600L)
+                                thinkingIdx = (thinkingIdx + 1) % defaultThinking.size
+                            }
+                        }
+                        val statusLabel = when {
+                            streaming -> "Đang trả lời…"
+                            !isGenericThinking -> ui.busyStatus.orEmpty()
+                            else -> defaultThinking[thinkingIdx % defaultThinking.size]
+                        }
                         Column(
                             Modifier.animateItem(fadeInSpec = tween(ComponentMotionMillis), fadeOutSpec = null, placementSpec = null),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -318,27 +362,56 @@ data class AssistantMealCard(
                             ) {
                                 CircularProgressIndicator(Modifier.size(if (streaming) 16.dp else 20.dp), strokeWidth = 2.dp)
                                 Text(
-                                    if (streaming) "Đang trả lời…" else ui.busyStatus ?: "Bếp Nhà đang chuẩn bị câu trả lời…",
+                                    statusLabel,
                                     style = if (streaming) MaterialTheme.typography.bodySmall else MaterialTheme.typography.bodyMedium,
-                                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                                    modifier = if (isGenericThinking && !streaming && thinkingIdx > 0) Modifier
+                                        else Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                                 )
                             }
                         }
                     }
                     if (ui.proposal.isNotEmpty()) item("proposal") {
+                        var showAllProposalDays by rememberSaveable(ui.proposalMeals.firstOrNull()?.date, ui.proposalMeals.size > 3) {
+                            mutableStateOf(false)
+                        }
                         OutlinedCard(
                             Modifier.animateItem(fadeInSpec = tween(ComponentMotionMillis), fadeOutSpec = null, placementSpec = null)
                                 .fillMaxWidth().testTag("assistant-preview"),
                             border = BorderStroke(1.dp, KitchenGreen),
                             colors = CardDefaults.outlinedCardColors(containerColor = KitchenSoft),
                         ) {
-                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                                 Text("Xem lại thay đổi", style = MaterialTheme.typography.titleMedium,
                                     modifier = Modifier.semantics { heading() })
                                 if (ui.proposalMeals.isEmpty()) ui.proposal.forEach { Text(it) } else {
                                     ui.proposalOther.forEach { Text(it) }
-                                    ui.proposalMeals.forEach { group ->
-                                        ProposalMealGroup(group, removable = ui.proposalMeals.size > 1) { onDropMeal(group) }
+                                    val allDates = ui.proposalMeals.map { it.date }.distinct()
+                                    val shouldCollapse = !showAllProposalDays && ui.proposalMeals.size > 3 && allDates.size > 2
+                                    val visibleDates = if (shouldCollapse) allDates.take(2).toSet() else null
+                                    val visibleMeals = if (visibleDates != null) ui.proposalMeals.filter { it.date in visibleDates } else ui.proposalMeals
+                                    visibleMeals.forEach { group ->
+                                        ProposalMealGroup(
+                                            group = group,
+                                            recipes = ui.recipes,
+                                            removable = ui.proposalMeals.size > 1,
+                                            onRecipe = onRecipe,
+                                            onDrop = { onDropMeal(group) },
+                                        )
+                                    }
+                                    if (ui.proposalMeals.size > 3 && allDates.size > 2) {
+                                        val hiddenDays = allDates.size - 2
+                                        val hiddenMeals = ui.proposalMeals.size - visibleMeals.size
+                                        TextButton(
+                                            onClick = { showAllProposalDays = !showAllProposalDays },
+                                            modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp).testTag("assistant-proposal-expand"),
+                                        ) {
+                                            Text(
+                                                if (showAllProposalDays) "Thu gọn danh sách ngày"
+                                                else "Xem thêm $hiddenDays ngày còn lại ($hiddenMeals bữa)",
+                                                style = MaterialTheme.typography.labelLarge,
+                                                color = KitchenGreen,
+                                            )
+                                        }
                                     }
                                     Text("Nguyên liệu và lịch nấu của các bữa này sẽ cập nhật theo món mới.",
                                         style = MaterialTheme.typography.bodySmall, color = KitchenMuted)
@@ -390,6 +463,21 @@ data class AssistantMealCard(
             }
             if (ui.voiceAvailable && !cramped && (ui.listening || ui.voiceNotice != null || ui.speaking || !welcome))
                 VoiceBar(ui, compact, onReadAgain, onStopSpeaking)
+            val imeVisible = WindowInsets.ime.getBottom(androidx.compose.ui.platform.LocalDensity.current) > 0
+            AnchoredFeatureHint(
+                visible = showToolsHint && !compact && !cramped && !imeVisible && ui.proposal.isEmpty(),
+                title = "Mẹo dùng Hỏi bếp",
+                bullets = buildList {
+                    add(tipLine("Chọn " to false, "Tủ lạnh" to true, " để gợi ý mâm từ đồ sẵn có." to false))
+                    if (ui.voiceAvailable) {
+                        add(tipLine("Bấm " to false, "Micro" to true, " để nói tiếng Việt thay vì gõ." to false))
+                    }
+                },
+                pointerAtTop = false,
+                onDismiss = onDismissToolsHint,
+                tag = "hint-assistant-tools",
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+            )
             // Use one composer row on regular phones; stack actions when large text needs more room.
             AssistantComposer(ui, compact, cramped = cramped,
                 inline = inlineComposer,
@@ -428,15 +516,62 @@ data class AssistantMealCard(
     }
 }
 
-@Composable private fun ProposalMealGroup(group: ProposalMealUi, removable: Boolean, onDrop: () -> Unit) {
-    Surface(color = androidx.compose.ui.graphics.Color.White, shape = RoundedCornerShape(12.dp),
+@Composable private fun ProposalMealGroup(
+    group: ProposalMealUi,
+    recipes: Map<String, Recipe>,
+    removable: Boolean,
+    onRecipe: (String) -> Unit,
+    onDrop: () -> Unit,
+) {
+    Surface(color = Color.White, shape = RoundedCornerShape(12.dp),
         modifier = Modifier.fillMaxWidth().testTag("assistant-proposal-${group.date}-${group.meal.value}")) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(group.title, style = MaterialTheme.typography.titleSmall, color = KitchenGreen,
                 modifier = Modifier.semantics { heading() })
-            group.lines.forEach { Text(it) }
+            if (group.dishes.isEmpty()) {
+                group.lines.forEach { Text(it) }
+            } else {
+                group.dishes.forEachIndexed { idx, dish ->
+                    if (idx > 0) HorizontalDivider(color = KitchenLine.copy(alpha = 0.6f))
+                    val recipe = recipes[dish.recipeId]
+                    Row(
+                        modifier = Modifier.fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable(role = Role.Button) { onRecipe(dish.recipeId) }
+                            .padding(vertical = 4.dp)
+                            .testTag("assistant-proposal-dish-${dish.recipeId}"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        if (recipe != null) {
+                            RecipePhoto(recipe, Modifier.size(44.dp).clip(RoundedCornerShape(10.dp)))
+                        }
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                dish.name,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = KitchenInk,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = if (!dish.replacedName.isNullOrBlank()) {
+                                    "Thay cho ${dish.replacedName} · ${dish.minutes} phút"
+                                } else {
+                                    "${dish.kindLabel} · ${dish.minutes} phút"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (!dish.replacedName.isNullOrBlank()) KitchenTerracotta else KitchenMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.size(18.dp), tint = KitchenMuted)
+                    }
+                }
+            }
             if (removable) {
-                TextButton(onClick = onDrop, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)) {
+                TextButton(onClick = onDrop, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
                     Text("Giữ bữa này như cũ")
                 }
             }
@@ -444,7 +579,13 @@ data class AssistantMealCard(
     }
 }
 
-@Composable private fun MealSuggestionCard(meal: AssistantMealCard, enabled: Boolean, onChoose: () -> Unit) {
+@Composable private fun MealSuggestionCard(
+    meal: AssistantMealCard,
+    recipes: Map<String, Recipe>,
+    enabled: Boolean,
+    onRecipe: (String) -> Unit,
+    onChoose: () -> Unit,
+) {
     OutlinedCard(
         Modifier.fillMaxWidth().testTag("assistant-meal-${meal.id}"),
         border = BorderStroke(1.dp, KitchenGreen),
@@ -454,7 +595,29 @@ data class AssistantMealCard(
             Text("Mâm ${meal.id}", style = MaterialTheme.typography.titleMedium,
                 modifier = Modifier.semantics { heading() })
             Text(meal.target, color = KitchenMuted)
-            Text(meal.dishes.joinToString("\n"))
+            val resolved = meal.recipeIds.mapNotNull(recipes::get)
+            if (resolved.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    resolved.forEach { recipe ->
+                        Row(
+                            Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+                                .clickable(role = Role.Button) { onRecipe(recipe.id) }
+                                .padding(vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            RecipePhoto(recipe, Modifier.size(44.dp).clip(RoundedCornerShape(10.dp)))
+                            Column(Modifier.weight(1f)) {
+                                Text(recipe.name, style = MaterialTheme.typography.labelLarge, color = KitchenInk)
+                                Text("${recipe.kind.label} · ${recipe.minutes} phút", style = MaterialTheme.typography.bodySmall, color = KitchenMuted)
+                            }
+                            Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.size(18.dp), tint = KitchenMuted)
+                        }
+                    }
+                }
+            } else {
+                Text(meal.dishes.joinToString("\n"))
+            }
             Text("Nguyên liệu bạn đã nêu, lượng cần cho mâm: ${meal.available.joinToString(", ")}", style = MaterialTheme.typography.bodySmall)
             Text(
                 if (meal.missing.isEmpty()) "Đã nhận ra đủ loại nguyên liệu."
@@ -526,32 +689,12 @@ data class AssistantMealCard(
         }
     }
     Surface(color = MaterialTheme.colorScheme.surface) {
-        if (cramped && ui.proposal.isNotEmpty()) {
-            KitchenButton(onClick = onProposal, modifier = Modifier.fillMaxWidth().padding(8.dp)) { Text("Xem thay đổi") }
-        } else if (inline) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (onOpenFridge != null) {
-                    FilledTonalIconButton(
-                        onClick = onOpenFridge,
-                        enabled = !ui.busy && ui.proposal.isEmpty(),
-                        colors = IconButtonDefaults.filledTonalIconButtonColors(containerColor = KitchenSoft, contentColor = KitchenGreen),
-                        modifier = Modifier.size(48.dp).testTag("assistant-open-fridge"),
-                    ) {
-                        KitchenIcon(KitchenGlyph.FRIDGE, Modifier.size(20.dp), KitchenGreen)
-                    }
-                }
-                input(Modifier.weight(1f))
-                send(Modifier.widthIn(min = 80.dp, max = 128.dp))
-            }
-        } else {
-            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (ui.proposal.isNotEmpty()) Text(if (ui.canEditProposal) "Xem, sửa hoặc xác nhận đề xuất ở trên."
-                    else "Xác nhận hoặc hủy đề xuất để hỏi tiếp.",
-                    style = MaterialTheme.typography.bodySmall, color = KitchenMuted)
-                input(Modifier.fillMaxWidth())
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.fillMaxWidth()) {
+            if (cramped && ui.proposal.isNotEmpty()) {
+                KitchenButton(onClick = onProposal, modifier = Modifier.fillMaxWidth().padding(8.dp)) { Text("Xem thay đổi") }
+            } else if (inline) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (onOpenFridge != null) {
                         FilledTonalIconButton(
                             onClick = onOpenFridge,
@@ -562,8 +705,42 @@ data class AssistantMealCard(
                             KitchenIcon(KitchenGlyph.FRIDGE, Modifier.size(20.dp), KitchenGreen)
                         }
                     }
-                    send(Modifier.weight(1f))
+                    input(Modifier.weight(1f))
+                    send(Modifier.widthIn(min = 80.dp, max = 128.dp))
                 }
+            } else {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (ui.proposal.isNotEmpty()) Text(if (ui.canEditProposal) "Xem, sửa hoặc xác nhận đề xuất ở trên."
+                        else "Xác nhận hoặc hủy đề xuất để hỏi tiếp.",
+                        style = MaterialTheme.typography.bodySmall, color = KitchenMuted)
+                    input(Modifier.fillMaxWidth())
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        if (onOpenFridge != null) {
+                            FilledTonalIconButton(
+                                onClick = onOpenFridge,
+                                enabled = !ui.busy && ui.proposal.isEmpty(),
+                                colors = IconButtonDefaults.filledTonalIconButtonColors(containerColor = KitchenSoft, contentColor = KitchenGreen),
+                                modifier = Modifier.size(48.dp).testTag("assistant-open-fridge"),
+                            ) {
+                                KitchenIcon(KitchenGlyph.FRIDGE, Modifier.size(20.dp), KitchenGreen)
+                            }
+                        }
+                        send(Modifier.weight(1f))
+                    }
+                }
+            }
+            if (!cramped) {
+                Text(
+                    text = if (ui.configured && ui.cloudAiEnabled) "Bếp Nhà là trợ lý AI và có thể mắc sai lầm."
+                    else "Gợi ý tra cứu chỉ mang tính tham khảo.",
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                    color = KitchenMuted,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth()
+                        .padding(start = 16.dp, end = 16.dp, bottom = 6.dp)
+                        .testTag("assistant-ai-disclaimer"),
+                )
             }
         }
     }

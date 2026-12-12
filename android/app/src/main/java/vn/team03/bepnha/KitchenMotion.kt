@@ -456,17 +456,10 @@ internal fun PlannerMotionHost(
                                 ContentTransform(enter, exit, targetContentZIndex = 1f, sizeTransform = null)
                             }
                         }
-                        // Layer 1: Top-level 4-tab switching (Trang chủ ↔ Thực đơn ↔ Đi chợ ↔ Cá nhân).
+                        // Layer 1: Top-level 4-tab switching (pure smooth cross-fade, zero horizontal jerk).
                         else -> {
-                            val duration = 210
-                            val fromOrdinal = (initialState as? PlannerPage.ScreenPage)?.screen?.ordinal ?: 0
-                            val toOrdinal = (targetState as? PlannerPage.ScreenPage)?.screen?.ordinal ?: 0
-                            val forward = toOrdinal >= fromOrdinal
-                            val offset = if (forward) tabShift else -tabShift
-                            val enter = fadeIn(tween(duration, easing = KitchenFastEase)) +
-                                slideInHorizontally(tween(duration, easing = KitchenFastEase)) { offset }
-                            val exit = fadeOut(tween(150, easing = KitchenFastEase)) +
-                                slideOutHorizontally(tween(150, easing = KitchenFastEase)) { -offset }
+                            val enter = fadeIn(tween(180, easing = KitchenFastEase))
+                            val exit = fadeOut(tween(130, easing = KitchenFastEase))
                             (enter togetherWith exit).using(null)
                         }
                     }

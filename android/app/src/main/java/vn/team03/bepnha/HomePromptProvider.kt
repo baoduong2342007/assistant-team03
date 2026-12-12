@@ -40,30 +40,30 @@ object HomePromptProvider {
         hasNextPlan: Boolean,
         nextDishName: String? = null,
     ): List<String> {
-        val greeting = PlannerEngine.homeGreeting(now, name).take(32)
+        val shortName = name.trim().take(10).ifBlank { "bạn" }
         val mealLower = nextMeal.title.lowercase(PlannerEngine.locale)
         val period = periodOf(now)
         return buildList {
             add(
                 when (period) {
-                    Period.MORNING -> "$greeting, sáng nay ăn gì?"
-                    Period.NOON -> "$greeting, trưa nay ăn gì?"
-                    Period.AFTERNOON -> "$greeting, tối nay nấu gì?"
-                    Period.EVENING -> "$greeting, cơm tối xong chưa?"
-                    Period.LATE_NIGHT -> "$greeting, lên món cho ngày mai?"
-                }.take(42),
+                    Period.MORNING -> "Sáng nay ăn gì, $shortName?"
+                    Period.NOON -> "Trưa nay ăn gì, $shortName?"
+                    Period.AFTERNOON -> "Tối nay ăn gì, $shortName?"
+                    Period.EVENING -> "Cơm tối xong chưa?"
+                    Period.LATE_NIGHT -> "Khuya rồi, lên món mai?"
+                }.take(28),
             )
             if (hasNextPlan) {
-                val hint = if (!nextDishName.isNullOrBlank()) "Sắp nấu $nextDishName cho $mealLower?"
-                else "Xem lại thực đơn $mealLower hôm nay?"
-                add(hint.take(42))
+                val hint = if (!nextDishName.isNullOrBlank()) "Sắp nấu ${nextDishName.trim().take(18).trimEnd()}?"
+                else "Xem lại $mealLower hôm nay?"
+                add(hint.take(28))
             } else {
-                add("Chưa có $mealLower cho $people người?")
+                add("Chưa có $mealLower hôm nay?".take(28))
             }
-            add("Tìm món ăn hoặc nguyên liệu...")
-            add("Tủ lạnh còn trứng, cà chua, đậu hũ?")
-            add("Nhờ Bếp soạn thực đơn cả tuần?")
-            add("Tìm món nấu nhanh dưới 30 phút...")
+            add("Tìm món hoặc nguyên liệu...")
+            add("Tủ lạnh còn trứng, đậu hũ?")
+            add("Nhờ Bếp soạn thực đơn tuần?")
+            add("Tìm món nhanh dưới 30p...")
         }.distinct()
     }
 
@@ -86,12 +86,12 @@ object HomePromptProvider {
         val status = if (hasNextPlan) "đã có thực đơn $mealLabel" else "chưa có thực đơn $mealLabel"
         val diet = if (dietSummary.isBlank()) "không có yêu cầu kiêng đặc biệt" else dietSummary
         return buildString {
-            appendLine("Tạo đúng 6 câu gợi ý ngắn tiếng Việt để hiển thị luân phiên trong thanh tìm kiếm của ứng dụng nấu ăn gia đình Bếp Nhà.")
+            appendLine("Tạo đúng 6 câu gợi ý rất ngắn tiếng Việt để hiển thị luân phiên trong thanh tìm kiếm của ứng dụng nấu ăn gia đình Bếp Nhà.")
             appendLine("Ngữ cảnh: hiện là $periodLabel, tên gia đình '$name', $people người ăn, $status, chế độ ăn: $diet.")
             appendLine("Yêu cầu bắt buộc:")
-            appendLine("- Mỗi dòng đúng 1 câu ngắn, tối đa 38 ký tự, tự nhiên, ấm áp.")
+            appendLine("- Mỗi dòng đúng 1 câu rất ngắn, tối đa 26 ký tự (tuyệt đối không viết dài để vừa 1 dòng thanh tìm kiếm), tự nhiên, ấm áp.")
             appendLine("- Không đánh số, không dấu đầu dòng, không ngoặc kép, không emoji.")
-            appendLine("- Đa dạng: chào hỏi, gợi ý hỏi bếp, gợi ý tìm theo nguyên liệu tủ lạnh, gợi ý món nhanh.")
+            appendLine("- Đa dạng: hỏi ăn gì, gợi ý hỏi bếp, gợi ý nguyên liệu tủ lạnh, gợi ý món nhanh.")
         }
     }
 
@@ -102,7 +102,7 @@ object HomePromptProvider {
                 .replace("**", "")
                 .trim('*', '-', '•', ' ', '"', '“', '”', '\'')
         }
-        .filter { it.length in 8..44 && !it.endsWith(":") && !it.startsWith("{") && !it.startsWith("[") }
+        .filter { it.length in 8..28 && !it.endsWith(":") && !it.startsWith("{") && !it.startsWith("[") }
         .distinct()
         .take(6)
         .toList()

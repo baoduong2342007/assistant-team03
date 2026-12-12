@@ -129,8 +129,10 @@ class AuthFlowUiTest {
         )
         setAppContent(vm, actions)
 
-        // Enter as guest.
+        // Enter as guest and skip Home Spotlight.
         compose.onNodeWithTag("welcome-guest").performScrollTo().performClick()
+        compose.onNodeWithTag("spotlight-dock").assertIsDisplayed()
+        compose.onNodeWithTag("spotlight-skip").performClick()
         compose.onNodeWithTag("hero-ask-kitchen").assertIsDisplayed()
 
         // Navigate to Profile -> Account & Sync screen.
@@ -140,18 +142,19 @@ class AuthFlowUiTest {
 
         // Sign in from Account screen and verify signed-in email appears.
         compose.onNodeWithTag("account-google-signin").performClick()
-        compose.onNodeWithTag("account-status").assertTextEquals("Đã đăng nhập Gmail")
+        compose.onNodeWithTag("account-status").assertTextEquals("Tài khoản Google")
         compose.onNodeWithTag("account-email").assertTextEquals("bepnha.family@gmail.com")
 
-        // Sign out via confirmation dialog and return to Guest mode.
+        // Sign out via confirmation dialog and return to Welcome login screen with local cache cleared.
         compose.onNodeWithTag("account-settings-screen").performScrollToNode(hasTestTag("account-sign-out"))
         compose.onNodeWithTag("account-sign-out").assertIsDisplayed().performClick()
         compose.onNodeWithText("Đăng xuất tài khoản?").assertIsDisplayed()
         compose.onNodeWithTag("account-sign-out-confirm").performClick()
-        compose.onNodeWithTag("account-status").assertTextEquals("Đang dùng thử (Khách)")
+        compose.onNodeWithTag("welcome").assertIsDisplayed()
         compose.runOnIdle {
             assertEquals(1, signOutCount)
             assertFalse(vm.state.account.isSignedIn)
+            assertTrue(vm.showWelcome)
         }
     }
 
@@ -165,8 +168,9 @@ class AuthFlowUiTest {
             else done(AuthResult.SignedIn(emailAccount))
         }))
 
-        // Enter as guest and open Profile -> AccountCard.
+        // Enter as guest, skip Home Spotlight, and open Profile -> AccountCard.
         compose.onNodeWithTag("welcome-guest").performScrollTo().performClick()
+        compose.onNodeWithTag("spotlight-skip").performClick()
         compose.onNodeWithTag("hero-ask-kitchen").assertIsDisplayed()
         compose.onNodeWithTag("tab-profile").performClick()
         compose.onNodeWithTag("profile-account-header").performClick()
@@ -195,7 +199,7 @@ class AuthFlowUiTest {
         compose.onNodeWithTag("auth-password").performTextInput("Matkhau123")
         compose.onNodeWithTag("auth-submit").performScrollTo().performClick()
         compose.onNodeWithTag("auth-close").assertDoesNotExist()
-        compose.onNodeWithTag("account-status").assertTextEquals("Đã đăng nhập bằng email")
+        compose.onNodeWithTag("account-status").assertTextEquals("Tài khoản Email")
         compose.onNodeWithTag("account-email").assertTextEquals("nha@example.com")
         compose.runOnIdle { assertEquals(emailAccount, vm.state.account) }
     }
@@ -207,6 +211,7 @@ class AuthFlowUiTest {
         setAppContent(vm, fakeActions(onEmail = { _, _, _, done -> pendingDone = done }))
 
         compose.onNodeWithTag("welcome-guest").performScrollTo().performClick()
+        compose.onNodeWithTag("spotlight-skip").performClick()
         compose.onNodeWithTag("tab-profile").performClick()
         compose.onNodeWithTag("profile-account-header").performClick()
         compose.onNodeWithTag("account-settings-screen").performScrollToNode(hasTestTag("account-email-signin"))

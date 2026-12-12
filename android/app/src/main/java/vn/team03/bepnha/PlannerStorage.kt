@@ -65,8 +65,53 @@ class PlannerStorage(
     fun markWelcomeSeen(): Boolean = synchronized(preferences) {
         welcome.edit().putBoolean("seen", true).commit()
     }
+    /** Atomically marks welcome as seen and persists the initial onboarding state in a single commit. */
+    fun markWelcomeSeenAndSaveOnboarding(onboarding: OnboardingState): Boolean = synchronized(preferences) {
+        welcome.edit()
+            .putBoolean("seen", true)
+            .remove(ONBOARDING_INTRO_PENDING)
+            .putString(ONBOARDING_SPOTLIGHT_STEP_NAME, onboarding.spotlightStep?.name ?: "")
+            .remove(ONBOARDING_SPOTLIGHT_STEP)
+            .putStringSet(ONBOARDING_SEEN_HINTS, onboarding.seenHints.mapTo(mutableSetOf()) { it.key })
+            .commit()
+    }
     fun resetWelcome() = synchronized(preferences) {
-        check(welcome.edit().putBoolean("seen", false).commit()) { "Could not reset welcome state" }
+        check(
+            welcome.edit()
+                .putBoolean("seen", false)
+                .remove(ONBOARDING_INTRO_PENDING)
+                .remove(ONBOARDING_SPOTLIGHT_STEP)
+                .remove(ONBOARDING_SPOTLIGHT_STEP_NAME)
+                .remove(ONBOARDING_SEEN_HINTS)
+                .commit(),
+        ) { "Could not reset welcome state" }
+    }
+
+    /**
+     * Loads local onboarding progress. Existing upgraded users (whose `welcomeSeen()` is already true
+     * without onboarding keys) default to skipping the Home Spotlight while still seeing contextual hints once.
+     */
+    fun loadOnboarding(): OnboardingState = synchronized(preferences) {
+        val spotlightStep = if (welcome.contains(ONBOARDING_SPOTLIGHT_STEP_NAME)) {
+            SpotlightStep.fromName(welcome.getString(ONBOARDING_SPOTLIGHT_STEP_NAME, null))
+        } else {
+            SpotlightStep.fromIndex(welcome.getInt(ONBOARDING_SPOTLIGHT_STEP, -1))
+        }
+        val seenKeys = welcome.getStringSet(ONBOARDING_SEEN_HINTS, emptySet()).orEmpty()
+        val seenHints = seenKeys.mapNotNull(FeatureHint::fromKey).toSet()
+        OnboardingState(
+            spotlightStep = spotlightStep,
+            seenHints = seenHints,
+        )
+    }
+
+    fun saveOnboarding(onboarding: OnboardingState): Boolean = synchronized(preferences) {
+        welcome.edit()
+            .remove(ONBOARDING_INTRO_PENDING)
+            .putString(ONBOARDING_SPOTLIGHT_STEP_NAME, onboarding.spotlightStep?.name ?: "")
+            .remove(ONBOARDING_SPOTLIGHT_STEP)
+            .putStringSet(ONBOARDING_SEEN_HINTS, onboarding.seenHints.mapTo(mutableSetOf()) { it.key })
+            .commit()
     }
 
     fun load(today: LocalDate): PlannerState = synchronized(preferences) {
@@ -109,6 +154,10 @@ class PlannerStorage(
     companion object {
         /** Separate from the planner state so clearing a plan never replays the welcome. */
         const val WELCOME_PREFS = "bep_nha_welcome"
+        private const val ONBOARDING_INTRO_PENDING = "onboarding_intro_pending"
+        private const val ONBOARDING_SPOTLIGHT_STEP = "onboarding_spotlight_step"
+        private const val ONBOARDING_SPOTLIGHT_STEP_NAME = "onboarding_spotlight_step_name"
+        private const val ONBOARDING_SEEN_HINTS = "onboarding_seen_hints"
         private const val STATE = "state"
         private const val STATE_ENC = "state_enc"
         fun alarmJson(alarms: List<NativeAlarm>): String = JSONArray().apply {

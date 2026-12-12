@@ -200,6 +200,7 @@ internal class SyncController(
         }
         stop()
         uid = account
+        base = null
         this.deferEmptyUpload = deferEmptyUpload
         status = SyncStatus.Connecting
         val stored = baseStore.load()?.takeIf { it.uid == account }
@@ -307,6 +308,28 @@ internal class SyncController(
     }
 
     fun onLocalChange() { if (listener != null) scheduleFlush(debounceMs) }
+
+    /** User-triggered manual sync: reconnects without dropping in-flight write tracking, or retries Waiting immediately. */
+    fun syncNow(account: String) {
+        if (uid == account && base?.uid == account && listener == null && bindJob?.isActive != true && status != SyncStatus.NeedsChoice) {
+            startListening()
+            flushJob?.cancel()
+            flush()
+            return
+        }
+        if (uid == account && bindJob?.isActive == true) {
+            stop()
+        }
+        if (uid != account || listener == null) {
+            bind(account, deferEmptyUpload = false)
+            return
+        }
+        flushJob?.cancel()
+        flush()
+        if (inFlight == 0 && status !is SyncStatus.NeedsChoice && status !is SyncStatus.Failed) {
+            status = SyncStatus.Synced(clock())
+        }
+    }
 
     /** When this device last cleared its chat; sent with the next flush so the clear reaches every device. */
     private var localClearedAt = 0L

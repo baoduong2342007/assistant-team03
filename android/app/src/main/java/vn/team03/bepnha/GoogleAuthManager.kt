@@ -63,7 +63,7 @@ internal data class AccountTransition(
 )
 
 internal object AccountSessionLogic {
-    const val SIGNED_OUT_MESSAGE = "Đã đăng xuất. Ứng dụng đang ở chế độ dùng thử trên máy."
+    const val SIGNED_OUT_MESSAGE = "Đã đăng xuất khỏi tài khoản."
 
     fun applyAuthResult(
         current: PlannerState,
@@ -168,7 +168,7 @@ object GoogleAuthManager : AuthGateway {
     const val NOT_CONFIGURED_MESSAGE =
         "Chưa cấu hình đăng nhập Google trên bản cài này. Bạn có thể chọn Dùng thử ngay."
     const val NO_ACCOUNT_MESSAGE =
-        "Máy chưa có tài khoản Google. Hãy thêm Gmail trong Cài đặt hoặc chọn Dùng thử ngay."
+        "Máy chưa có tài khoản Google. Hãy thêm tài khoản Google trong Cài đặt hoặc chọn Dùng thử ngay."
     const val NETWORK_ERROR_MESSAGE =
         "Không có kết nối mạng để đăng nhập Google. Bạn hãy thử lại hoặc chọn Dùng thử ngay."
     const val GENERIC_ERROR_MESSAGE =
@@ -513,7 +513,7 @@ object GoogleAuthManager : AuthGateway {
                 FirebaseAuth.getInstance().signInWithCredential(credential)
                     .addOnSuccessListener { result ->
                         val profile = result.user?.let(::profileOf)
-                        if (profile == null) cont.resumeWithException(IllegalStateException("Missing Gmail user info"))
+                        if (profile == null) cont.resumeWithException(IllegalStateException("Missing Google user info"))
                         else cont.resume(profile)
                     }
                     .addOnFailureListener { error ->

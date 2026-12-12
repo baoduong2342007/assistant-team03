@@ -161,7 +161,7 @@ private val FieldBackground = Color(0xFFF4F1EA)
                     StepButton("+", "Thêm một người", people < 12) { people++ }
                 }
             }
-            Text("Giờ ăn, khẩu vị và dị ứng có thể chỉnh sau trong mục Gia đình.",
+            Text("Giờ ăn, khẩu vị và dị ứng có thể chỉnh sau trong mục Cá nhân.",
                 style = MaterialTheme.typography.bodySmall, color = KitchenMuted)
             Spacer(Modifier.weight(1f, fill = false).heightIn(min = 8.dp))
             Button(onClick = { vm.finishWelcome(name, people) }, shape = RoundedCornerShape(14.dp),

@@ -434,4 +434,33 @@ class CloudSyncTest {
         assertEquals(cloud.favorites, host.state.favorites)
         assertEquals(cloud.profile, host.state.profile)
     }
+
+    @Test fun syncNowOnSecondAccountWhileWaitingDoesNotWritePreviousAccountsDiff() = runTest {
+        val store = MemoryStore()
+        val cloudA = edited()
+        val backend = FakeBackend(RemoteData(SyncSections.sectionsOf(cloudA, day), null))
+        val host = FakeHost(PlannerState(date = day))
+        val sync = controller(backend, host, store)
+
+        // Account A syncs and populates base in memory/store, then stops without forgetting.
+        sync.bind("uid-a"); advanceUntilIdle()
+        assertEquals(cloudA.favorites, host.state.favorites)
+        sync.stop()
+        backend.plannerWrites.clear()
+
+        // Switch to Account B while offline so B enters Waiting with bindJob active.
+        backend.remote = null
+        sync.bind("uid-b")
+        runCurrent()
+        assertEquals(SyncStatus.Waiting, sync.status)
+        assertNull(backend.onPlanner)
+
+        // Tapping "Đồng bộ ngay" on B must NOT flush A's base diff into B or attach a listener.
+        sync.syncNow("uid-b")
+        runCurrent()
+        assertTrue("syncNow on B must not write to B while fetch fails", backend.plannerWrites.isEmpty())
+        assertNull("syncNow on B must not attach listener before first sync completes", backend.onPlanner)
+        assertEquals(SyncStatus.Waiting, sync.status)
+        sync.stop()
+    }
 }
