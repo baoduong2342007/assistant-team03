@@ -142,6 +142,7 @@ data class AssistantMealCard(
         ),
         onClearHistory = vm::clearAssistantHistory, onLink = vm::openAssistantLink,
         onMic = {
+            vm.dismissFeatureHint(FeatureHint.ASSISTANT_TOOLS)
             when {
                 heard is VoiceState.Listening -> vm.stopListening()
                 mic.granted -> vm.startListening()
@@ -149,13 +150,22 @@ data class AssistantMealCard(
             }
         },
         onReadAgain = vm::readAgain, onStopSpeaking = vm::stopSpeaking,
-        onQuestion = { vm.assistantQuestion = it }, onSend = vm::submitAssistant,
+        onQuestion = { vm.assistantQuestion = it },
+        onSend = {
+            vm.dismissFeatureHint(FeatureHint.ASSISTANT_TOOLS)
+            vm.submitAssistant()
+        },
         onRetry = vm::retryAssistant, onOffline = vm::lookupFailedOffline,
         onRecipe = vm::openRecipe, onConfirm = vm::confirmAssistantProposal,
         onCancel = vm::cancelAssistantProposal, onCancelTimer = { vm.timerUi()?.let { vm.cancelTimer(it.id) } },
         onChooseMeal = vm::chooseAssistantMeal, onEdit = vm::editAssistantProposal,
         onDropMeal = { vm.dropProposalMeal(it.date, it.meal) }, onUndo = vm::undoAssistant,
-        onOpenFridge = { showFridgeSheet = true },
+        onOpenFridge = {
+            vm.dismissFeatureHint(FeatureHint.ASSISTANT_TOOLS)
+            showFridgeSheet = true
+        },
+        showToolsHint = vm.shouldShowHint(FeatureHint.ASSISTANT_TOOLS),
+        onDismissToolsHint = { vm.dismissFeatureHint(FeatureHint.ASSISTANT_TOOLS) },
         active = active,
     )
     if (showFridgeSheet && active) {
@@ -184,6 +194,8 @@ data class AssistantMealCard(
     onMic: () -> Unit = {}, onReadAgain: () -> Unit = {}, onStopSpeaking: () -> Unit = {},
     onClearHistory: () -> Unit = {}, onLink: (AssistantAction) -> Unit = {},
     onOpenFridge: (() -> Unit)? = null,
+    showToolsHint: Boolean = false,
+    onDismissToolsHint: () -> Unit = {},
     active: Boolean = true,
 ) {
     var confirmClear by rememberSaveable { mutableStateOf(false) }
@@ -451,6 +463,21 @@ data class AssistantMealCard(
             }
             if (ui.voiceAvailable && !cramped && (ui.listening || ui.voiceNotice != null || ui.speaking || !welcome))
                 VoiceBar(ui, compact, onReadAgain, onStopSpeaking)
+            val imeVisible = WindowInsets.ime.getBottom(androidx.compose.ui.platform.LocalDensity.current) > 0
+            AnchoredFeatureHint(
+                visible = showToolsHint && !compact && !cramped && !imeVisible && ui.proposal.isEmpty(),
+                title = "Mẹo nhanh khi hỏi Bếp",
+                body = if (ui.voiceAvailable) {
+                    "Không cần gõ chữ dài — bạn có thể bấm nút Tủ lạnh để chọn đồ sẵn có, hoặc bấm Micro để nói tiếng Việt."
+                } else {
+                    "Bạn có thể bấm nút Tủ lạnh bên dưới để chọn nhanh đồ sẵn có, Bếp sẽ gợi ý mâm cơm phù hợp."
+                },
+                pointerLabel = if (ui.voiceAvailable) "↓ Nút Tủ lạnh & Micro ở ngay bên dưới" else "↓ Nút Tủ lạnh ở ngay bên dưới",
+                pointerAtTop = false,
+                onDismiss = onDismissToolsHint,
+                tag = "hint-assistant-tools",
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+            )
             // Use one composer row on regular phones; stack actions when large text needs more room.
             AssistantComposer(ui, compact, cramped = cramped,
                 inline = inlineComposer,

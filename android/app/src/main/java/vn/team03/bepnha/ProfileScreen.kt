@@ -62,6 +62,9 @@ import java.time.LocalTime
     val dietSummary = remember(diet) {
         diet.describe().ifBlank { "Chưa thiết lập" }
     }
+    LaunchedEffect(diet.isEmpty) {
+        if (!diet.isEmpty) vm.dismissFeatureHint(FeatureHint.PROFILE_DIET)
+    }
     val syncPillText = when {
         !account.isSignedIn -> "Đăng nhập để đồng bộ"
         vm.syncStatus is SyncStatus.Synced -> "Đã đồng bộ"
@@ -158,6 +161,22 @@ import java.time.LocalTime
             }
         }
 
+        // Stage 3: Contextual first-time hint right above "Chế độ ăn & Dị ứng" when diet is not set yet
+        if (vm.shouldShowHint(FeatureHint.PROFILE_DIET) && diet.isEmpty) {
+            item("profile-diet-hint") {
+                AnchoredFeatureHint(
+                    visible = true,
+                    title = "Cài khẩu vị & dị ứng cho cả nhà",
+                    body = "Chọn sẵn ít muối, ít đường, ăn mềm hoặc món dị ứng để mọi gợi ý của Bếp đều an toàn cho sức khỏe.",
+                    pointerLabel = "↓ Thẻ Chế độ ăn & Dị ứng ở ngay bên dưới",
+                    pointerAtTop = false,
+                    onDismiss = { vm.dismissFeatureHint(FeatureHint.PROFILE_DIET) },
+                    tag = "hint-profile-diet",
+                    warmAccent = true,
+                )
+            }
+        }
+
         // Tier 2: 2 Featured Bento Cards ("Gia đình" & "Chế độ ăn & Dị ứng")
         item("profile-bento") {
             val familyCard: @Composable (Modifier) -> Unit = { mod ->
@@ -185,7 +204,10 @@ import java.time.LocalTime
                     glyph = KitchenGlyph.BOWL,
                     testTag = "profile-bento-diet",
                     modifier = mod,
-                    onClick = { vm.navigate(Screen.DIET) },
+                    onClick = {
+                        vm.dismissFeatureHint(FeatureHint.PROFILE_DIET)
+                        vm.navigate(Screen.DIET)
+                    },
                 )
             }
             if (fontScale > 1.45f) {
@@ -263,6 +285,13 @@ import java.time.LocalTime
                     }
                     Switch(checked = vm.state.simpleMode, onCheckedChange = null)
                 }
+                BorderlessSettingsRow(
+                    icon = Icons.Outlined.PlayArrow,
+                    title = "Hướng dẫn sử dụng",
+                    subtitle = "Xem lại 3 nút chính và mẹo từng màn hình",
+                    testTag = "profile-row-tutorial",
+                    onClick = vm::replayTutorialFromProfile,
+                )
                 BorderlessSettingsRow(
                     icon = Icons.Outlined.Delete,
                     title = "Quản lý dữ liệu trên máy",

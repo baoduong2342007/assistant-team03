@@ -77,8 +77,17 @@ import kotlinx.coroutines.isActive
         )
         return
     }
-    SyncChoiceDialog(vm)
     if (vm.showWelcome) { WelcomeFlow(vm, actions); return }
+    if (vm.showOnboardingIntro) {
+        OnboardingIntroScreen(
+            simpleMode = vm.state.simpleMode,
+            onToggleSimpleMode = vm::setSimpleMode,
+            onStartSpotlight = { vm.finishOnboardingIntro(startSpotlight = true) },
+            onSkip = { vm.finishOnboardingIntro(startSpotlight = false) },
+        )
+        return
+    }
+    SyncChoiceDialog(vm)
     key(vm.localDataVersion) { UnlockedPlannerApp(vm, actions) }
 }
 
@@ -95,8 +104,17 @@ import kotlinx.coroutines.isActive
     LaunchedEffect(vm.message) {
         vm.message?.let { message -> snackbar.showSnackbar(message); vm.clearMessage(message) }
     }
-    LaunchedEffect(vm.effect) {
+    val cooking = vm.cookAlong != null
+    val todayBrowsing = !cooking && !vm.assistantVisible && vm.screen == Screen.TODAY && vm.todayBrowsing
+    val bannerlessHome = !cooking && !vm.assistantVisible && vm.screen == Screen.TODAY && !todayBrowsing
+    val spotlight = vm.activeHomeSpotlight
+    val showBottomBar = !cooking && !vm.assistantVisible && !todayBrowsing && vm.screen.isTopLevel && !imeOpen &&
+        (spotlight == null || spotlight == SpotlightStep.BOTTOM_NAV)
+    LaunchedEffect(vm.effect, spotlight) {
         val effect = vm.effect ?: return@LaunchedEffect
+        if (spotlight != null && (effect is PlannerEffect.Notifications || effect is PlannerEffect.ExactAlarms)) {
+            return@LaunchedEffect
+        }
         vm.consumeEffect(effect)
         when (effect) {
             is PlannerEffect.Share -> actions.share(effect.text)
@@ -105,10 +123,6 @@ import kotlinx.coroutines.isActive
             PlannerEffect.ExactAlarms -> actions.exactAlarms()
         }
     }
-    val cooking = vm.cookAlong != null
-    val todayBrowsing = !cooking && !vm.assistantVisible && vm.screen == Screen.TODAY && vm.todayBrowsing
-    val bannerlessHome = !cooking && !vm.assistantVisible && vm.screen == Screen.TODAY && !todayBrowsing
-    val showBottomBar = !cooking && !vm.assistantVisible && !todayBrowsing && vm.screen.isTopLevel && !imeOpen
     val page = when {
         cooking -> PlannerPage.Cooking
         vm.assistantVisible -> PlannerPage.Chat
@@ -121,11 +135,15 @@ import kotlinx.coroutines.isActive
     if (activeSheet != null) SideEffect { closingSheet = activeSheet }
     val shownSheet = activeSheet ?: closingSheet
     val keyboard = LocalSoftwareKeyboardController.current
-    val timer = if (vm.assistantVisible || cooking) null else vm.timerUi()
+    val hideTimersForBottomDock = spotlight != null && spotlight != SpotlightStep.BOTTOM_NAV
+    val timer = if (vm.assistantVisible || cooking || hideTimersForBottomDock) null else vm.timerUi()
 
     BackHandler(enabled = todayBrowsing && shownSheet == null && !imeOpen) {
         keyboard?.hide()
         vm.back()
+    }
+    BackHandler(enabled = spotlight != null && vm.sheet == null && !imeOpen) {
+        if (spotlight == SpotlightStep.ASK_MEAL) vm.skipSpotlight() else vm.previousSpotlight()
     }
 
     val topBarAction: (@Composable () -> Unit)? = when {
@@ -160,14 +178,18 @@ import kotlinx.coroutines.isActive
         assistant = vm.assistantVisible || cooking,
         showBack = cooking || vm.assistantVisible || todayBrowsing || vm.screen.isDetail,
         showBottomBar = showBottomBar,
-        bottomBarResetKey = listOf(vm.screen, vm.planWeekMode, vm.state.plans.size, vm.state.date, vm.state.meal),
+        bottomBarResetKey = listOf(vm.screen, vm.planWeekMode, vm.state.plans.size, vm.state.date, vm.state.meal, spotlight),
         topBarAction = topBarAction,
         padContent = false,
         timer = timer,
-        extraTimers = if (!vm.assistantVisible && !cooking && vm.state.timers.size > 1) ({ TimerBar(vm) }) else null,
+        extraTimers = if (!vm.assistantVisible && !cooking && !hideTimersForBottomDock && vm.state.timers.size > 1) ({ TimerBar(vm) }) else null,
         onBack = { keyboard?.hide(); vm.back() },
         onTab = vm::selectTab,
         onCancelTimer = { timer?.let { vm.cancelTimer(it.id) } },
+        spotlight = spotlight,
+        onSpotlightPrev = vm::previousSpotlight,
+        onSpotlightNext = vm::advanceSpotlight,
+        onSpotlightSkip = vm::skipSpotlight,
         snackbarHost = { SnackbarHost(snackbar) },
     ) { padding ->
         PlannerMotionHost(
@@ -276,6 +298,10 @@ private data class TopBarContent(val showBack: Boolean, val title: String, val s
     onTab: (Screen) -> Unit = {},
     onCancelTimer: () -> Unit = {},
     extraTimers: (@Composable () -> Unit)? = null,
+    spotlight: SpotlightStep? = null,
+    onSpotlightPrev: () -> Unit = {},
+    onSpotlightNext: () -> Unit = {},
+    onSpotlightSkip: () -> Unit = {},
     snackbarHost: @Composable () -> Unit = {},
     padContent: Boolean = true,
     content: @Composable (PaddingValues) -> Unit,
@@ -290,8 +316,8 @@ private data class TopBarContent(val showBack: Boolean, val title: String, val s
         val headerColor by animateColorAsState(headerColorTarget, tween(220, easing = KitchenFastEase), label = "header color")
         val pageColor by animateColorAsState(if (assistant) KitchenSurface else KitchenPaper, tween(220, easing = KitchenFastEase), label = "page color")
 
-        // In Simple Mode (elder-friendly), keep the 4-tab bar visible so navigation never disappears unexpectedly.
-        val barVisible = showBottomBar && (simpleMode || bottomBarScroll.visible)
+        // In Simple Mode (elder-friendly) or during Spotlight, keep the 4-tab bar visible so navigation never disappears unexpectedly.
+        val barVisible = showBottomBar && (simpleMode || spotlight != null || bottomBarScroll.visible)
         val barHideFraction by animateFloatAsState(
             targetValue = if (barVisible) 0f else 1f,
             animationSpec = if (motion) tabSpring else snap(),
@@ -302,6 +328,10 @@ private data class TopBarContent(val showBack: Boolean, val title: String, val s
         val extraHidePx = with(density) { 40.dp.toPx() } + navBarInsetPx
         var barHeightPx by remember { mutableIntStateOf(0) }
         var timerHeightPx by remember { mutableIntStateOf(0) }
+        var spotlightDockHeightPx by remember { mutableIntStateOf(0) }
+        val bottomDockActive = spotlight != null && spotlight != SpotlightStep.BOTTOM_NAV
+        val bottomDockHeightDp = with(density) { if (bottomDockActive) spotlightDockHeightPx.toDp() else 0.dp }
+        LaunchedEffect(bottomDockActive) { if (!bottomDockActive) spotlightDockHeightPx = 0 }
         val showTopBar = !hideTopBar && !compactKeyboard
         val currentTopBar = TopBarContent(showBack, title, subtitle)
         var frozenTopBar by remember { mutableStateOf(currentTopBar) }
@@ -386,7 +416,11 @@ private data class TopBarContent(val showBack: Boolean, val title: String, val s
                             .then(if (showBottomBar && !simpleMode) Modifier.nestedScroll(bottomBarScroll.connection) else Modifier),
                         containerColor = pageColor,
                         snackbarHost = {
-                            Box(Modifier.padding(bottom = (if (barVisible) 88.dp else 12.dp) + timerHeightDp)) { snackbarHost() }
+                            val bottomClearance = maxOf(
+                                (if (barVisible) 88.dp else 12.dp) + timerHeightDp,
+                                if (bottomDockActive) bottomDockHeightDp + 8.dp else 0.dp,
+                            )
+                            Box(Modifier.padding(bottom = bottomClearance)) { snackbarHost() }
                         },
                     ) { padding ->
                         val adjustedPadding = PaddingValues(
@@ -432,7 +466,8 @@ private data class TopBarContent(val showBack: Boolean, val title: String, val s
                         }
                     }
                     if (showBottomBar) {
-                        Box(
+                        val navHighlighted = spotlight == SpotlightStep.BOTTOM_NAV
+                        Column(
                             Modifier.fillMaxWidth()
                                 .onSizeChanged { barHeightPx = it.height }
                                 .graphicsLayer {
@@ -440,11 +475,38 @@ private data class TopBarContent(val showBack: Boolean, val title: String, val s
                                     alpha = (1f - barHideFraction).coerceIn(0f, 1f)
                                 }
                                 .inactiveContent(!barVisible),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            KitchenNavigation(selected = selected, onSelect = onTab)
+                            if (navHighlighted) {
+                                SpotlightBadge("👇 4 mục chính ở đây", KitchenGreen)
+                            }
+                            Box(
+                                Modifier.fillMaxWidth()
+                                    .then(
+                                        if (navHighlighted) Modifier.padding(horizontal = 8.dp)
+                                            .spotlightTarget(true, KitchenGreen, RoundedCornerShape(32.dp))
+                                        else Modifier,
+                                    ),
+                            ) {
+                                KitchenNavigation(selected = selected, onSelect = onTab)
+                            }
                         }
                     }
                 }
+            }
+
+            if (spotlight != null) {
+                val atTop = spotlight == SpotlightStep.BOTTOM_NAV
+                SpotlightDock(
+                    step = spotlight,
+                    atTop = atTop,
+                    onPrev = onSpotlightPrev,
+                    onNext = onSpotlightNext,
+                    onSkip = onSpotlightSkip,
+                    modifier = Modifier.align(if (atTop) Alignment.TopCenter else Alignment.BottomCenter)
+                        .onSizeChanged { if (!atTop) spotlightDockHeightPx = it.height },
+                )
             }
         }
     }

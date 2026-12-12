@@ -54,6 +54,20 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
     internal var localDataVersion by mutableIntStateOf(0); private set
     @Volatile private var dataVersionCounter = 0
     var showWelcome by mutableStateOf(!storage.welcomeSeen()); private set
+    var onboarding by mutableStateOf(storage.loadOnboarding()); private set
+    val showOnboardingIntro: Boolean get() = !showWelcome && onboarding.introPending
+    val activeHomeSpotlight: SpotlightStep?
+        get() = if (
+            !showWelcome &&
+            !onboarding.introPending &&
+            !syncNeedsChoice &&
+            screen == Screen.TODAY &&
+            !todayBrowsing &&
+            !assistantVisible &&
+            cookAlong == null &&
+            sheet == null
+        ) onboarding.spotlightStep else null
+    fun shouldShowHint(hint: FeatureHint): Boolean = onboarding.shouldShowHint(hint)
     var authBusy by mutableStateOf(false); private set
     var authSigningOut by mutableStateOf(false); private set
     var wipeInProgress by mutableStateOf(false); private set
@@ -197,6 +211,8 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
         data class SaveChat(val messages: List<AssistantChatMessage>, val version: Int) : LocalWrite
         data class ClearChat(val version: Int) : LocalWrite
         data class MarkWelcomeSeen(val dataVersion: Int) : LocalWrite
+        data class MarkWelcomeSeenAndOnboarding(val snapshot: OnboardingState, val dataVersion: Int) : LocalWrite
+        data class SaveOnboarding(val snapshot: OnboardingState, val dataVersion: Int) : LocalWrite
         data class SignOutStaleAuth(val expectedUid: String, val requiredEpoch: Int) : LocalWrite
         data class SignOutUnauthenticated(val requiredEpoch: Int) : LocalWrite
         data class SignOutClean(val dataVersion: Int) : LocalWrite
@@ -579,6 +595,21 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
                             }
                         }
                     }
+                    is LocalWrite.MarkWelcomeSeenAndOnboarding -> {
+                        if (write.dataVersion == dataVersionCounter) {
+                            val saved = runCatching { storage.markWelcomeSeenAndSaveOnboarding(write.snapshot) }.getOrDefault(false)
+                            if (!saved) withContext(Dispatchers.Main) {
+                                if (write.dataVersion == localDataVersion) {
+                                    message = "Chưa lưu được trạng thái chào mừng. Bạn hãy thử lại nếu màn hình chào mừng xuất hiện lại."
+                                }
+                            }
+                        }
+                    }
+                    is LocalWrite.SaveOnboarding -> {
+                        if (write.dataVersion == dataVersionCounter) {
+                            runCatching { storage.saveOnboarding(write.snapshot) }
+                        }
+                    }
                     is LocalWrite.SignOutStaleAuth -> {
                         runCatching {
                             GoogleAuthManager.signOutIfStale(application, write.expectedUid) {
@@ -835,17 +866,68 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
         passwordResetSentTo = null
         pendingWelcomeAccount = null
         showWelcome = true
+        onboarding = OnboardingState()
         message = null
         localDataVersion++
         dataVersionCounter = localDataVersion
         writes.trySend(LocalWrite.Wipe(dataVersionCounter))
     }
     fun selectTab(next: Screen) {
+        if (activeHomeSpotlight == SpotlightStep.BOTTOM_NAV) {
+            updateOnboarding(onboarding.onSpotlightTargetTapped(SpotlightStep.BOTTOM_NAV))
+        }
         if (assistantVisible) finishAssistant(restoreRecipe = false)
         sheet = null
         if (next == Screen.TODAY) exitTodayBrowse()
         if ((next == Screen.COOK || next == Screen.COOK_PLAN) && screen != next) syncCookToToday()
         nav = nav.selectTab(next)
+    }
+
+    private fun updateOnboarding(next: OnboardingState) {
+        if (next == onboarding) return
+        onboarding = next
+        writes.trySend(LocalWrite.SaveOnboarding(next, dataVersionCounter))
+    }
+
+    fun finishOnboardingIntro(startSpotlight: Boolean) {
+        if (startSpotlight) {
+            if (assistantVisible) finishAssistant(restoreRecipe = false)
+            if (cookAlong != null) exitCookAlong()
+            sheet = null
+            exitTodayBrowse()
+            nav = nav.selectTab(Screen.TODAY)
+        }
+        updateOnboarding(onboarding.finishIntro(startSpotlight))
+    }
+
+    fun advanceSpotlight() {
+        updateOnboarding(onboarding.nextSpotlight())
+    }
+
+    fun previousSpotlight() {
+        updateOnboarding(onboarding.previousSpotlight())
+    }
+
+    fun skipSpotlight() {
+        updateOnboarding(onboarding.skipSpotlight())
+    }
+
+    fun onSpotlightTargetActivated(step: SpotlightStep) {
+        updateOnboarding(onboarding.onSpotlightTargetTapped(step))
+    }
+
+    fun dismissFeatureHint(hint: FeatureHint) {
+        updateOnboarding(onboarding.dismissHint(hint))
+    }
+
+    /** Stage 4: jumps back to Home, restarts the 3-step spotlight, and re-enables all Stage 3 hints. */
+    fun replayTutorialFromProfile() {
+        if (assistantVisible) finishAssistant(restoreRecipe = false)
+        if (cookAlong != null) exitCookAlong()
+        sheet = null
+        exitTodayBrowse()
+        nav = nav.selectTab(Screen.TODAY)
+        updateOnboarding(onboarding.replayTutorial())
     }
     private fun rollOverDayIfNeeded(current: PlannerState): PlannerState {
         val currentDay = PlannerEngine.today()
@@ -2095,6 +2177,8 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
     fun signOutAccount(token: Int? = null, clearLocalData: Boolean = true) {
         if (token != null && token != authEpoch) return
         if (!clearLocalData) {
+            syncNeedsChoice = false
+            sync?.forget()
             stopSync()
             bumpAuthEpoch()
             activeSignInEpoch = null
@@ -2161,6 +2245,7 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
         passwordResetSentTo = null
         pendingWelcomeAccount = null
         showWelcome = true
+        onboarding = OnboardingState()
         message = AccountSessionLogic.SIGNED_OUT_MESSAGE
         localDataVersion++
         dataVersionCounter = localDataVersion
@@ -2184,10 +2269,17 @@ class PlannerViewModel(application: Application, private val savedState: SavedSt
             )
         }
         if (next != state) update(next)
+        val completingFirstWelcome = showWelcome
         pendingWelcomeAccount = null
         authError = null
         showWelcome = false
-        writes.trySend(LocalWrite.MarkWelcomeSeen(dataVersionCounter))
+        if (completingFirstWelcome) {
+            val nextOnboarding = onboarding.startForNewUser()
+            onboarding = nextOnboarding
+            writes.trySend(LocalWrite.MarkWelcomeSeenAndOnboarding(nextOnboarding, dataVersionCounter))
+        } else {
+            writes.trySend(LocalWrite.MarkWelcomeSeen(dataVersionCounter))
+        }
         if (bindSync && state.account.isSignedIn) bindSyncIfSignedIn()
     }
     fun saveReminder(time: LocalTime, enabled: Boolean, meal: Meal = state.meal, date: LocalDate = state.date, silent: Boolean = false) {

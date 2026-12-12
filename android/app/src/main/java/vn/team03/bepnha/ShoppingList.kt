@@ -101,6 +101,19 @@ private const val OTHER_GROUP = "Khác"
             }
         }
         item("meals") { ShoppingMealPicker(vm, meals) }
+        if (vm.shouldShowHint(FeatureHint.SHOPPING_TOOLS)) {
+            item("shopping-hint") {
+                AnchoredFeatureHint(
+                    visible = true,
+                    title = "Mẹo đi chợ một lượt",
+                    body = "Chạm các bữa ở trên để gộp nguyên liệu cả ngày vào 1 danh sách, và bấm Thêm món khi cần mua thêm đồ ngoài.",
+                    pointerLabel = "↑ Chọn gộp nhiều bữa ở ngay bên trên",
+                    pointerAtTop = true,
+                    onDismiss = { vm.dismissFeatureHint(FeatureHint.SHOPPING_TOOLS) },
+                    tag = "hint-shopping-tools",
+                )
+            }
+        }
         if (items.isEmpty()) {
             item("empty-shopping") {
                 KitchenPanel(Modifier.testTag("shopping-empty")) {
@@ -125,7 +138,7 @@ private const val OTHER_GROUP = "Khác"
                             },
                             second = { mod ->
                                 OutlinedButton(
-                                    onClick = { adding = true },
+                                    onClick = { vm.dismissFeatureHint(FeatureHint.SHOPPING_TOOLS); adding = true },
                                     shape = RoundedCornerShape(12.dp),
                                     border = BorderStroke(1.dp, KitchenCardBorder),
                                     modifier = mod.heightIn(min = 48.dp).testTag("shopping-add"),
@@ -176,7 +189,7 @@ private const val OTHER_GROUP = "Khác"
                             )
                         }
                         Row(Modifier.padding(end = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(onClick = { adding = true }, shape = RoundedCornerShape(12.dp), contentPadding = PaddingValues(horizontal = 8.dp),
+                            Button(onClick = { vm.dismissFeatureHint(FeatureHint.SHOPPING_TOOLS); adding = true }, shape = RoundedCornerShape(12.dp), contentPadding = PaddingValues(horizontal = 8.dp),
                                 modifier = Modifier.weight(1f).heightIn(min = 44.dp).testTag("shopping-add")) {
                                 Icon(Icons.Outlined.Add, null, Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
@@ -249,10 +262,16 @@ private const val OTHER_GROUP = "Khác"
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             items(Meal.entries, key = { it.value }) { meal ->
-                MealPill(meal.short, meal in meals, "shop-${meal.value}", Modifier) { vm.toggleShopMeal(meal) }
+                MealPill(meal.short, meal in meals, "shop-${meal.value}", Modifier) {
+                    vm.dismissFeatureHint(FeatureHint.SHOPPING_TOOLS)
+                    vm.toggleShopMeal(meal)
+                }
             }
             item("whole-day") {
-                MealPill("Cả ngày", wholeDay, "shop-day", Modifier, vm::shopWholeDay)
+                MealPill("Cả ngày", wholeDay, "shop-day", Modifier) {
+                    vm.dismissFeatureHint(FeatureHint.SHOPPING_TOOLS)
+                    vm.shopWholeDay()
+                }
             }
         }
     } else {
@@ -261,9 +280,15 @@ private const val OTHER_GROUP = "Khác"
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Meal.entries.forEach { meal ->
-                MealPill(meal.short, meal in meals, "shop-${meal.value}", Modifier.weight(1f)) { vm.toggleShopMeal(meal) }
+                MealPill(meal.short, meal in meals, "shop-${meal.value}", Modifier.weight(1f)) {
+                    vm.dismissFeatureHint(FeatureHint.SHOPPING_TOOLS)
+                    vm.toggleShopMeal(meal)
+                }
             }
-            MealPill("Cả ngày", wholeDay, "shop-day", Modifier.weight(1.25f), vm::shopWholeDay)
+            MealPill("Cả ngày", wholeDay, "shop-day", Modifier.weight(1.25f)) {
+                vm.dismissFeatureHint(FeatureHint.SHOPPING_TOOLS)
+                vm.shopWholeDay()
+            }
         }
     }
 }

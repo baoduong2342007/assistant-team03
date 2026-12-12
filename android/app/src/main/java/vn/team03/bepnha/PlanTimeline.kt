@@ -67,7 +67,24 @@ private val HeaderCenter = 28.dp
 @Composable fun WeekScreen(vm: PlannerViewModel) {
     val week = vm.planWeekMode
     Column(Modifier.fillMaxSize()) {
-        PlanModeTabs(week, vm::setPlanWeek, Modifier.padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 4.dp))
+        PlanModeTabs(
+            week = week,
+            onWeek = {
+                vm.dismissFeatureHint(FeatureHint.PLAN_MODES)
+                vm.setPlanWeek(it)
+            },
+            modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 4.dp),
+        )
+        AnchoredFeatureHint(
+            visible = vm.shouldShowHint(FeatureHint.PLAN_MODES),
+            title = "Mẹo xem & đổi thực đơn nhanh",
+            body = "Bạn có thể chuyển xem theo Ngày hoặc cả Tuần ở trên, bấm vào món để xem cách nấu hoặc chọn Đổi món.",
+            pointerLabel = "↑ Chuyển Ngày hoặc Tuần ở ngay bên trên",
+            pointerAtTop = true,
+            onDismiss = { vm.dismissFeatureHint(FeatureHint.PLAN_MODES) },
+            tag = "hint-plan-modes",
+            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 6.dp),
+        )
         KitchenContentTransition(
             target = week,
             label = "plan mode",
@@ -239,7 +256,7 @@ private val HeaderCenter = 28.dp
                             )
                             dishes.forEachIndexed { index, recipe ->
                                 DropdownMenuItem(text = { Text("Đổi ${recipe.name.lowercase(PlannerEngine.locale)}") },
-                                    onClick = { menuOpen = false; vm.selectMeal(meal); vm.openSwap(index) })
+                                    onClick = { menuOpen = false; vm.dismissFeatureHint(FeatureHint.PLAN_MODES); vm.selectMeal(meal); vm.openSwap(index) })
                             }
                             dishes.forEach { recipe ->
                                 DropdownMenuItem(text = { Text("Bỏ ${recipe.name.lowercase(PlannerEngine.locale)}") },
@@ -331,7 +348,7 @@ private val HeaderCenter = 28.dp
 
 @Composable private fun TimelineDish(vm: PlannerViewModel, meal: Meal, index: Int, recipe: Recipe) {
     val assessment = remember(recipe.id, vm.state.diet, vm.state.date, meal) { vm.assessRecipe(recipe, vm.state.date, meal) }
-    Column(Modifier.fillMaxWidth().clickable(role = Role.Button) { vm.openRecipe(recipe.id) }
+    Column(Modifier.fillMaxWidth().clickable(role = Role.Button) { vm.dismissFeatureHint(FeatureHint.PLAN_MODES); vm.openRecipe(recipe.id) }
         .padding(horizontal = 16.dp, vertical = 10.dp).testTag("timeline-dish-${recipe.id}"),
         verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -343,7 +360,7 @@ private val HeaderCenter = 28.dp
             }
             if (assessment.blocked) {
                 TextButton(
-                    onClick = { vm.openMealSwap(vm.state.date, meal, index) },
+                    onClick = { vm.dismissFeatureHint(FeatureHint.PLAN_MODES); vm.openMealSwap(vm.state.date, meal, index) },
                     contentPadding = PaddingValues(horizontal = 8.dp),
                     modifier = Modifier.testTag("timeline-swap-${meal.value}-${recipe.id}"),
                 ) { Text("Đổi món", color = DietConflictInk) }
